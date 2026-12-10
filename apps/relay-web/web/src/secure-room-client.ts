@@ -97,11 +97,6 @@ export function secureInviteFromLocation(
   };
 }
 
-/** Remove invite material only after React has retained the parsed invite. */
-export function hideSecureInviteFromLocation(): void {
-  history.replaceState(null, "", location.pathname + location.search);
-}
-
 function encodeJson(value: unknown): ArrayBuffer {
   return textEncoder.encode(JSON.stringify(value)).buffer;
 }
@@ -295,13 +290,25 @@ export function parseSecureStreamEvent(payload: unknown): ParsedSecureEvent {
 async function openSocket(
   routeId: string,
   relayOrigin?: string,
+  signal?: AbortSignal,
 ): Promise<WebSocket> {
+  signal?.throwIfAborted();
   const ws = new WebSocket(
     relayOrigin
       ? `${relayOrigin}/v2/rooms/${encodeURIComponent(routeId)}/ws`
       : relayWebSocketUrl(`/v2/rooms/${encodeURIComponent(routeId)}/ws`),
   );
   return new Promise((resolve, reject) => {
+    const abort = () => ws.close();
+    signal?.addEventListener("abort", abort, { once: true });
+    ws.addEventListener(
+      "close",
+      () => {
+        signal?.removeEventListener("abort", abort);
+        reject(new Error("secure room socket closed"));
+      },
+      { once: true },
+    );
     ws.addEventListener("open", () => resolve(ws), { once: true });
     ws.addEventListener(
       "error",
@@ -315,8 +322,9 @@ export async function connectSecureRoom(
   invite: SecureInvite,
   displayName: string,
   handlers: Handlers,
+  signal?: AbortSignal,
 ): Promise<SecureRoomSession> {
-  const ws = await openSocket(invite.routeId, invite.relayOrigin);
+  const ws = await openSocket(invite.routeId, invite.relayOrigin, signal);
   let sessionId: string | null = null;
   let expectedHostSeq = 1;
   let clientSeq = 0;
@@ -363,8 +371,10 @@ export async function connectSecureRoom(
         }),
       );
     },
-    close(code?: number, reason?: string) {
-      ws.close(code, reason);
+    close() {
+      // The SDK may supply codes that only a server can send. The browser
+      // must still close the transport so the room can reconnect.
+      ws.close();
     },
   };
 
@@ -395,12 +405,12 @@ export async function connectSecureRoom(
       handlers.onError(
         error instanceof Error ? error : new Error(String(error)),
       );
-      ws.close(1003, "invalid secure record");
+      ws.close();
     }
   });
-  ws.addEventListener("close", () => {
+  ws.addEventListener("close", ({ code, reason }) => {
     rejectRequests();
-    transport.onclose?.(1000, "closed");
+    transport.onclose?.(code, reason);
     handlers.onClose();
   });
   ws.addEventListener("error", () => {

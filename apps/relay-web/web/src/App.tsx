@@ -33,12 +33,17 @@ import {
 import { shouldFollowTimeline } from "./scroll";
 import {
   connectSecureRoom,
-  hideSecureInviteFromLocation,
   secureInviteFromLocation,
   type SecureEvent,
 } from "./secure-room-client";
+import {
+  persistSecureRoomIdentity,
+  readSecureRoomIdentity,
+} from "./secure-invite";
 
 import { tokenFromPath } from "./room-path";
+
+const SECURE_WELCOME_TIMEOUT_MS = 20_000;
 
 function isParticipant(value: unknown): value is RoomParticipant {
   if (typeof value !== "object" || value === null) return false;
@@ -52,7 +57,8 @@ function isParticipant(value: unknown): value is RoomParticipant {
 
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
-  const secureInvite = useRef(secureInviteFromLocation(token));
+  const [identity] = useState(() => readSecureRoomIdentity(token));
+  const secureInvite = useRef(identity.invite);
   const secureSession = useRef<Awaited<
     ReturnType<typeof connectSecureRoom>
   > | null>(null);
@@ -69,7 +75,7 @@ export default function App() {
   const [participants, setParticipants] = useState<RoomParticipant[]>([
     { id: "host", name: "Host", role: "host" },
   ]);
-  const [name, setName] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(identity.name);
   const [state, setState] = useState<"connecting" | "live" | "reconnecting">(
     "connecting",
   );
@@ -80,8 +86,6 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [fatal, setFatal] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
-  const retry = useRef(1000);
-  const timer = useRef<number | null>(null);
   const streamPosition = useRef(0);
   const continueAssistant = useRef(false);
   const timeline = useRef<HTMLElement>(null);
@@ -89,8 +93,18 @@ export default function App() {
   const initiallyScrolled = useRef(false);
 
   useEffect(() => {
-    if (secureInvite.current) hideSecureInviteFromLocation();
+    if (secureInvite.current) persistSecureRoomIdentity(secureInvite.current);
   }, []);
+
+  useEffect(() => {
+    function openPastedInvitation() {
+      // Pasting the full URL into an existing room tab can navigate only the
+      // fragment. Load the new invitation even when the path is unchanged.
+      if (secureInviteFromLocation(token)) location.reload();
+    }
+    window.addEventListener("hashchange", openPastedInvitation);
+    return () => window.removeEventListener("hashchange", openPastedInvitation);
+  }, [token]);
 
   const scrollToLatest = useCallback((force = false) => {
     if (force) followTimeline.current = true;
@@ -161,6 +175,7 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    if (identity.missingInvite) return;
     if (!token) {
       setFatal(true);
       return;
@@ -168,38 +183,65 @@ export default function App() {
     if (!customRelayConfirmed) return;
     let disposed = false;
     let socket: WebSocket | null = null;
+    let activeAttempt: AbortController | null = null;
+    let retryDelay = 1000;
+    let reconnectTimer: number | undefined;
+    let welcomeTimer: number | undefined;
+    const retryConnection = () => {
+      setState("reconnecting");
+      reconnectTimer = window.setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15_000);
+    };
     const connect = () => {
-      if (!name) return;
+      if (disposed || !name) return;
       if (secureInvite.current) {
-        void connectSecureRoom(secureInvite.current, name, {
-          onWelcome(welcome) {
-            retry.current = 1000;
-            setState("live");
-            setRoom(welcome.room);
-            setQuestions(welcome.room.questions ?? []);
-            setParticipants(welcome.participants.filter(isParticipant));
-            setItems(projectTimeline(welcome.history));
-            setWorking(welcome.working);
-            setImageSupport(welcome.images);
-            continueAssistant.current = false;
+        const invite = secureInvite.current;
+        const attempt = new AbortController();
+        activeAttempt = attempt;
+        const isCurrent = () => !disposed && activeAttempt === attempt;
+        const reconnectSecure = () => {
+          if (!isCurrent()) return;
+          activeAttempt = null;
+          attempt.abort();
+          window.clearTimeout(welcomeTimer);
+          secureSession.current = null;
+          cacheRef.current?.close();
+          cacheRef.current = null;
+          setImageCache(null);
+          retryConnection();
+        };
+        welcomeTimer = window.setTimeout(
+          reconnectSecure,
+          SECURE_WELCOME_TIMEOUT_MS,
+        );
+        void connectSecureRoom(
+          invite,
+          name,
+          {
+            onWelcome(welcome) {
+              if (!isCurrent()) return;
+              window.clearTimeout(welcomeTimer);
+              persistSecureRoomIdentity(invite, name);
+              retryDelay = 1000;
+              setState("live");
+              setRoom(welcome.room);
+              setQuestions(welcome.room.questions ?? []);
+              setParticipants(welcome.participants.filter(isParticipant));
+              setItems(projectTimeline(welcome.history));
+              setWorking(welcome.working);
+              setImageSupport(welcome.images);
+              continueAssistant.current = false;
+            },
+            onEvent(frame) {
+              if (isCurrent()) applyLiveFrame(frame);
+            },
+            onClose: reconnectSecure,
+            onError: reconnectSecure,
           },
-          onEvent: applyLiveFrame,
-          onClose() {
-            if (disposed) return;
-            setState("reconnecting");
-            secureSession.current = null;
-            cacheRef.current?.close();
-            cacheRef.current = null;
-            setImageCache(null);
-            timer.current = window.setTimeout(connect, retry.current);
-            retry.current = Math.min(retry.current * 2, 15_000);
-          },
-          onError() {
-            setError("Received an unreadable live update.");
-          },
-        })
+          attempt.signal,
+        )
           .then((session) => {
-            if (disposed) {
+            if (!isCurrent()) {
               session.close();
               return;
             }
@@ -208,12 +250,12 @@ export default function App() {
             cacheRef.current = new RoomImageCache(session);
             setImageCache(cacheRef.current);
           })
-          .catch(() => !disposed && setFatal(true));
+          .catch(reconnectSecure);
         return;
       }
       socket = roomSocket(token);
       socket.onopen = () => {
-        retry.current = 1000;
+        retryDelay = 1000;
         setState("live");
         socket?.send(JSON.stringify({ type: "hello", name }));
         void sync().catch(() => !disposed && setFatal(true));
@@ -240,25 +282,32 @@ export default function App() {
       };
       socket.onclose = () => {
         if (disposed) return;
-        setState("reconnecting");
-        timer.current = window.setTimeout(connect, retry.current);
-        retry.current = Math.min(retry.current * 2, 15_000);
+        retryConnection();
       };
       socket.onerror = () => socket?.close();
     };
     void sync()
       .then(connect)
-      .catch(() => setFatal(true));
+      .catch(() => !disposed && setFatal(true));
     return () => {
       disposed = true;
+      activeAttempt?.abort();
       socket?.close();
       secureSession.current?.close();
       secureSession.current = null;
       cacheRef.current?.close();
       cacheRef.current = null;
-      if (timer.current) window.clearTimeout(timer.current);
+      window.clearTimeout(reconnectTimer);
+      window.clearTimeout(welcomeTimer);
     };
-  }, [applyLiveFrame, customRelayConfirmed, name, sync, token]);
+  }, [
+    applyLiveFrame,
+    customRelayConfirmed,
+    identity.missingInvite,
+    name,
+    sync,
+    token,
+  ]);
 
   async function send(
     message: string,
@@ -339,6 +388,17 @@ export default function App() {
     }
   }
 
+  if (identity.missingInvite)
+    return (
+      <main className="room-error">
+        <RoomMark />
+        <h1>Open the full invitation</h1>
+        <p>
+          Copy the original link from Share session in Paseo, or ask the host to
+          send it again.
+        </p>
+      </main>
+    );
   if (fatal)
     return (
       <main className="room-error">
@@ -415,6 +475,12 @@ export default function App() {
             }}
           >
             <div className="conversation">
+              {!room && state === "reconnecting" && (
+                <p className="working" role="status">
+                  Waiting for the host to reconnect. If the room has ended, ask
+                  the host for a new link.
+                </p>
+              )}
               <Timeline
                 items={items}
                 questions={questions}

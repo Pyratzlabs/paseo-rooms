@@ -146,9 +146,9 @@ test("secure rooms submit only through their encrypted session", () => {
   assert.match(app, /event\.type === "permission_resolved"/);
 });
 
-test("secure invite material is retained through React render before hiding", () => {
-  assert.match(app, /hideSecureInviteFromLocation/);
-  assert.match(secureClient, /export function hideSecureInviteFromLocation/);
+test("the room loads and saves encrypted invite identity around the welcome", () => {
+  assert.match(app, /readSecureRoomIdentity\(token\)/);
+  assert.match(app, /persistSecureRoomIdentity\(invite, name\)/);
   assert.match(
     secureClient,
     /export function secureInviteFromLocation[\s\S]*?relayOrigin: relayOrigin \?\? undefined/,

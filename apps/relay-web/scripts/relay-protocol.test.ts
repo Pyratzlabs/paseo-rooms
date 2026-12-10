@@ -494,6 +494,15 @@ test("ws relay in both directions", async () => {
 test("unknown room capabilities are 404 while public presentation remains available", async () => {
   assert.equal((await fetch(`${base}/api/rooms/nope`)).status, 404);
   assert.equal((await fetch(`${base}/r/nope`)).status, 404);
+  const offlineRoute = `o_${"a".repeat(43)}`;
+  const offlinePage = await fetch(`${base}/r/${offlineRoute}`);
+  assert.equal(offlinePage.status, 200);
+  assert.match(await offlinePage.text(), /Shared session \| Paseo Rooms/);
+  const offlineSocket = await openV2BrowserWs(offlineRoute).then(
+    () => null,
+    (error: { status?: number }) => error,
+  );
+  assert.equal(offlineSocket?.status, 404);
   assert.equal(
     (await fetch(`${base}/api/rooms`, { method: "POST", body: "{}" })).status,
     404,

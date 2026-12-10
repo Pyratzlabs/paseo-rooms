@@ -21,7 +21,7 @@
     "test:local-server": "node --import tsx --test scripts/local-server-lifecycle.test.ts",
     "test:relay-client": "node --import tsx --test scripts/relay-client.test.ts scripts/relay-outbound.test.ts",
     "test:e2ee": "node --import tsx --test scripts/paseo-e2ee.test.ts scripts/secure-room.test.ts scripts/room-attachments.test.ts",
-    "test:secure-client": "node --import tsx --test scripts/secure-room-client.test.ts",
+    "test:secure-client": "node --import tsx --test scripts/secure-room-client.test.ts scripts/secure-invite.test.ts",
     "test:relay-origin": "node --import tsx --test scripts/relay-origin.test.ts",
     "test:relay-target": "node --import tsx --test scripts/relay-target.test.ts",
     "test:e2ee-browser": "PASEO_E2EE_SMOKE=1 vite build --config web/vite.config.ts && node --test scripts/e2ee-browser-build.test.mjs",

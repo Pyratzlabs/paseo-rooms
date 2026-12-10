@@ -116,10 +116,13 @@ The invitation shape is:
 https://client.example/r/<route-id>#v=2&i=<invite-secret>&hp=<host-public-key>&relay=wss%3A%2F%2Frelay.example
 ```
 
-The fragment is never sent to the relay. The client parses it locally, keeps
-it only in memory, and immediately calls `history.replaceState` to remove it
-from visible browser history. The route ID is the only relay-visible room
-identifier.
+The fragment is never sent to the relay. The client stores the invite in the
+tab's session storage for the current room history entry before removing the
+fragment from the address bar. After the host accepts the guest, that entry also
+stores their display name so a refresh can rejoin automatically. A custom relay
+still asks the guest to confirm before connecting. When session storage is
+unavailable, the client leaves the fragment in the address bar to allow a
+refresh. The route ID is the only relay-visible room identifier.
 
 `relay` is optional additive v2.1 invite metadata. When present, it is the
 canonical `wss://` relay origin selected by the host when creating the room;
@@ -133,7 +136,7 @@ configured relay fallback for backwards compatibility.
 
 The public relay may expose only:
 
-- `GET /r/<route-id>` for the static room shell while a host owns the route;
+- `GET /r/<route-id>` for the static room shell, including for protected room routes whose hosts are offline;
 - `WS /v2/rooms/<route-id>/ws` for canonical outer records.
 
 The outer record is strict canonical JSON, forwarded without interpretation:
