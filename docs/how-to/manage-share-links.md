@@ -10,7 +10,7 @@ Create links from the relevant agent's **Share session** panel. A link identifie
 
 ## Revoke access
 
-Choose **Revoke link** in the same panel. Revocation removes the room from the host and unregisters its route from the relay. New visits receive an invalid-or-expired-link response; connected participants are disconnected.
+Choose **Revoke link** in the same panel. Revocation removes the room from the host, unregisters its route from the relay, and disconnects participants. A revoked invitation cannot reconnect. Ask the host for a new link to rejoin.
 
 ## Treat links as secrets
 
