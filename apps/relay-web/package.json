@@ -39,7 +39,7 @@
   "dependencies": {
     "@getpaseo/client": "0.20.3",
     "@getpaseo/relay": "0.20.3",
-    "dompurify": "3.4.16",
+    "dompurify": "3.5.0",
     "mermaid": "12.1.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
