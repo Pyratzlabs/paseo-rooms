@@ -12,7 +12,11 @@ import {
   sendToAgent,
   subscribeAgent,
 } from "./paseo.js";
-import { publicStreamEvent } from "./public-events.js";
+import {
+  publicStreamEvent,
+  publicTimelineItem,
+  requiresRoomSnapshot,
+} from "./public-events.js";
 import {
   getRoom,
   isSecureRoom,
@@ -24,6 +28,7 @@ import { RoomPresence, sanitizeParticipantName } from "./presence.js";
 import { parseV2OuterRecord, type V2OuterRecord } from "./relay/protocol.js";
 import { type RoomSocket } from "./relay-client.js";
 import type { RoomQuestionResponse } from "./questions.js";
+import { ANSWER_RECEIPTS_CAPABILITY } from "../shared/room-protocol.js";
 import {
   IMAGE_CAPABILITY,
   isObject,
@@ -316,11 +321,21 @@ async function roomSnapshot(
     },
     history: (await deps.fetchFullHistory(room.agentId)).map((entry) => ({
       ...entry,
-      item: decorateRoomItem(room, entry.item),
+      item: decorateRoomItem(room, publicTimelineItem(entry.item)),
     })),
     participants,
     working: info?.status === "running",
   };
+}
+
+function hasSecureRoomCapacity(token: string): boolean {
+  const totalClients = [...liveSecureRooms.values()].reduce(
+    (sum, room) => sum + room.clients.size,
+    0,
+  );
+  return (
+    (liveSecureRooms.get(token)?.clients.size ?? 0) < 32 && totalClients < 128
+  );
 }
 
 function getLiveSecureRoom(room: SecureRoom): SecureLiveRoom {
@@ -336,6 +351,13 @@ function getLiveSecureRoom(room: SecureRoom): SecureLiveRoom {
     liveSecureRooms.set(room.token, live);
   }
   return live;
+}
+
+function retireLiveSecureRoom(token: string, live: SecureLiveRoom): void {
+  if (liveSecureRooms.get(token) === live) liveSecureRooms.delete(token);
+  const unsubscribe = live.unsubscribe;
+  live.unsubscribe = null;
+  unsubscribe?.();
 }
 
 async function sendSecure(
@@ -598,27 +620,24 @@ async function handleClientRecord(
   }
 
   const questionId = payloadString(record.payload, "questionId");
-  if (!questionId) return;
-  if (record.kind === "answer") {
-    const actionId = payloadString(record.payload, "actionId");
-    if (actionId)
-      await clientOperation(client, (signal) =>
-        answerQuestion(client.room, questionId, { actionId }, signal),
-      );
-    return;
-  }
-  const answers = payloadAnswers(record.payload);
-  if (answers) {
-    await clientOperation(client, (signal) =>
-      answerQuestion(
-        client.room,
-        questionId,
-        {
-          answers,
-        },
-        signal,
-      ),
-    );
+  const requestId = payloadString(record.payload, "requestId");
+  const actionId =
+    record.kind === "answer" ? payloadString(record.payload, "actionId") : null;
+  const answers =
+    record.kind === "answer_prompts" ? payloadAnswers(record.payload) : null;
+  const response = actionId ? { actionId } : answers ? { answers } : null;
+  const accepted =
+    questionId && response
+      ? await clientOperation(client, (signal) =>
+          answerQuestion(client.room, questionId, response, signal),
+        ).catch(() => false)
+      : false;
+  if (validId(requestId) && !client.closed) {
+    await sendSecure(live, client, "response", {
+      requestId,
+      ok: accepted,
+      ...(accepted ? {} : { code: "answer_rejected" }),
+    });
   }
 }
 
@@ -640,14 +659,7 @@ export async function openSecureRoomSocket(
   if (!room) return false;
 
   const pendingCount = pendingHandshakes.get(room.token) ?? 0;
-  const allClients = [...liveSecureRooms.values()].reduce(
-    (sum, value) => sum + value.clients.size,
-    0,
-  );
-  if (
-    (liveSecureRooms.get(room.token)?.clients.size ?? 0) >= 32 ||
-    allClients >= 128
-  ) {
+  if (!hasSecureRoomCapacity(room.token)) {
     socket.close(1013, "room busy");
     return true;
   }
@@ -678,8 +690,8 @@ export async function openSecureRoomSocket(
     else pendingHandshakes.delete(room.token);
   };
 
-  const live = getLiveSecureRoom(room);
   const transport = secureTransport(socket);
+  let admittedRoom: SecureLiveRoom | null = null;
   let client: SecureClient | null = null;
   let admissionStarted = false;
   let settleAdmission = () => {};
@@ -688,8 +700,9 @@ export async function openSecureRoomSocket(
   const removeClient = () => {
     settleAdmission();
     const leaving = client;
+    const live = admittedRoom;
     if (leaving) cancelClientWork(leaving);
-    if (!leaving || !live.clients.delete(leaving)) return;
+    if (!leaving || !live?.clients.delete(leaving)) return;
     leaving.closed = true;
     disconnectAttachments(room, leaving.memberId);
     if (live.presence.leave(leaving)) {
@@ -698,11 +711,7 @@ export async function openSecureRoomSocket(
         participants: live.presence.list(),
       });
     }
-    if (live.clients.size === 0) {
-      live.unsubscribe?.();
-      live.unsubscribe = null;
-      liveSecureRooms.delete(room.token);
-    }
+    if (live.clients.size === 0) retireLiveSecureRoom(room.token, live);
   };
   let onPlaintext = (data: string | ArrayBuffer): void => {
     const bytes = recordByteLength(data);
@@ -768,7 +777,14 @@ export async function openSecureRoomSocket(
       channel.close();
       return;
     }
+    if (!hasSecureRoomCapacity(room.token)) {
+      channel.close(1013, "room busy");
+      return;
+    }
 
+    // A previous live room can be retired while this socket is handshaking.
+    const live = getLiveSecureRoom(room);
+    admittedRoom = live;
     client = {
       socket,
       channel,
@@ -863,8 +879,10 @@ export async function openSecureRoomSocket(
     if (!live.unsubscribe && !live.subscribing) {
       live.subscribing = deps
         .subscribeAgent(room.agentId, ({ event, timestamp }) => {
-          if (event.type === "replacement") {
-            // Secure clients reconnect and receive a fresh encrypted welcome.
+          if (liveSecureRooms.get(room.token) !== live) return;
+          if (requiresRoomSnapshot(event)) {
+            // A reconnect can start before the old sockets report closure.
+            retireLiveSecureRoom(room.token, live);
             for (const member of live.clients) member.close();
             return;
           }
@@ -898,13 +916,21 @@ export async function openSecureRoomSocket(
         });
     }
     if (live.subscribing) await live.subscribing;
-    if (client.closed || getRoom(room.token) !== room) return;
+    if (
+      client.closed ||
+      getRoom(room.token) !== room ||
+      liveSecureRooms.get(room.token) !== live
+    )
+      return;
 
     const welcomePayload = boundedWelcomePayload(live, client, {
       memberId: client.memberId,
       resumeSecret: null,
       nextClientSeq: 1,
-      capabilities: client.images ? { [IMAGE_CAPABILITY]: true } : {},
+      capabilities: {
+        [ANSWER_RECEIPTS_CAPABILITY]: true,
+        ...(client.images ? { [IMAGE_CAPABILITY]: true } : {}),
+      },
       ...(await roomSnapshot(room, live.presence.list(), deps)),
     });
     await sendSecure(live, client, "welcome", welcomePayload);
@@ -939,13 +965,12 @@ export async function openSecureRoomSocket(
 }
 
 export function closeSecureRoom(token: string): void {
+  const live = liveSecureRooms.get(token);
+  if (live) retireLiveSecureRoom(token, live);
   for (const socket of pendingSockets.get(token) ?? [])
     socket.close(1000, "room closed");
-  const live = liveSecureRooms.get(token);
   if (!live) return;
   for (const client of live.clients) client.close();
-  live.unsubscribe?.();
-  liveSecureRooms.delete(token);
 }
 
 function getSecureRoomFromPath(token: string): SecureRoom | undefined {

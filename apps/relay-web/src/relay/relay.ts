@@ -230,7 +230,7 @@ function staticDocument(res: http.ServerResponse, file: string): boolean {
 }
 
 function docsDocument(res: http.ServerResponse, pieces: string[]): boolean {
-  if (pieces.some((piece) => !/^[A-Za-z0-9._-]+$/.test(piece))) return false;
+  if (pieces.some((piece) => !/^[A-Za-z0-9._~-]+$/.test(piece))) return false;
   const root = path.join(PUBLIC_DIR, "docs");
   const target = path.resolve(root, ...pieces);
   if (target !== root && !target.startsWith(`${root}${path.sep}`)) return false;

@@ -58,11 +58,14 @@ test("the public root is a responsive, accessible Paseo Rooms landing page", () 
   );
   assert.match(
     landing,
-    /<h1>Bring a second engineer into the conversation\.<\/h1>/,
+    /<h1 id="headline">Share a live coding session\.<\/h1>/,
   );
-  assert.match(landing, /Collaborative agent work/);
-  assert.match(landing, /room-plan-approval\.png/);
-  assert.match(landing, /room-question\.png/);
+  assert.match(
+    landing,
+    /Invite teammates or clients to follow the work and give feedback in their browser\./,
+  );
+  assert.match(landing, /room-conversation-v5\.png/);
+  assert.match(landing, /room-question-v5\.png/);
   assert.match(landing, /made-tommy-medium\.woff2/);
   assert.match(landing, /href="\/docs\/"/);
   assert.match(landing, /@media \(max-width:\s*720px\)/);
@@ -70,6 +73,32 @@ test("the public root is a responsive, accessible Paseo Rooms landing page", () 
   assert.match(server, /parts\[0\] === "landing"/);
   assert.match(relay, /staticDocument\(res, "index\.html"\)/);
   assert.match(relay, /safeAsset\(\s*res,\s*"landing"/);
+});
+
+test("the public landing advertises the same share image on Open Graph and Twitter", async () => {
+  const imageUrl = "https://paseo-rooms.pyratz.com/landing/paseo-rooms-og.png";
+  assert.ok(landing.includes(`property="og:image" content="${imageUrl}"`));
+  assert.ok(landing.includes(`name="twitter:image" content="${imageUrl}"`));
+  const image = await readFile(
+    new URL("../public/landing/paseo-rooms-og.png", import.meta.url),
+  );
+  assert.equal(image.readUInt32BE(16), 1200);
+  assert.equal(image.readUInt32BE(20), 630);
+});
+
+test("the public header keeps navigation focused on Paseo Rooms", () => {
+  const header = landing.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)?.[1];
+  assert.ok(header);
+  assert.equal((header.match(/<nav\b/g) ?? []).length, 1);
+  assert.match(header, /Paseo Rooms home/);
+  assert.match(header, /<strong>Pyratz<\/strong> Intelligence/);
+  assert.match(header, /href="\/docs\/"/);
+  assert.match(header, /href="https:\/\/github\.com\/Pyratzlabs\/paseo-rooms"/);
+  assert.match(header, /href="\/docs\/how-to\/install-the-plugin"/);
+  assert.doesNotMatch(
+    header,
+    /pyratzcorp\.com\/(?:assistant|en\/(?!intelligence"))/,
+  );
 });
 
 test("the public relay owns the built documentation site", () => {
@@ -106,8 +135,15 @@ test("secure rooms submit only through their encrypted session", () => {
   );
   assert.match(app, /if \(secureInvite\.current\) \{/);
   assert.match(app, /await session\.sendMessage\(message\)/);
-  assert.match(app, /await session\.answer\(question\.id, actionId\)/);
-  assert.match(app, /await session\.answerPrompts\(question\.id, answers\)/);
+  assert.match(
+    app,
+    /if \(!\(await session\.answer\(question\.id, actionId\)\)\) return/,
+  );
+  assert.match(
+    app,
+    /if \(!\(await session\.answerPrompts\(question\.id, answers\)\)\) return/,
+  );
+  assert.match(app, /event\.type === "permission_resolved"/);
 });
 
 test("secure invite material is retained through React render before hiding", () => {
@@ -192,6 +228,6 @@ test("the React room uses Paseo-aligned semantic tokens and responsive layout", 
     assert.match(styles, new RegExp(token));
   }
   assert.match(styles, /@media \(max-width: 700px\)/);
-  assert.match(styles, /grid-template-columns: minmax\(0, 1fr\) auto/);
+  assert.match(styles, /grid-template-rows: minmax\(0, 1fr\) auto/);
   assert.match(styles, /prefers-color-scheme: dark/);
 });

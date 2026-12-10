@@ -32,7 +32,7 @@ plugin-system findings, and the security model.
 - A running Paseo daemon (desktop app or `paseo` CLI) on
   `ws://127.0.0.1:6767/ws` (override with `PASEO_URL`, and `PASEO_PASSWORD` if
   your daemon requires it).
-- Node.js ≥ 20.12.
+- Node.js 22.16 or later.
 
 ## Run the demo
 
@@ -109,16 +109,20 @@ The Paseo plugin that adds a **Share session** action to the agent context
 lives in [`apps/paseo-plugin`](apps/paseo-plugin). It boots the local room
 server if it is not running, then mints a share URL for the focused agent.
 
-For development, install the plugin from this checkout root:
+For development, prepare the plugin from this checkout root and install it:
 
 ```bash
+npm ci --ignore-scripts --no-audit --no-fund
+npm run verify:plugin-distribution
 paseo plugin install "$PWD"
-paseo plugin reload paseo-rooms
+paseo plugin ls paseo-rooms
 ```
 
-Paseo 0.12.0 or newer within the 0.12 series is required on both the daemon and
-connected app. All 0.12.x patch releases are accepted; 0.13 requires a compatibility
-review. The plugin declares its supported version range and builds separate
+After editing the plugin sources, run `npm run build:plugin` and
+`paseo plugin reload paseo-rooms`.
+
+This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
+and connected app. Newer minor releases require a compatibility review. The plugin declares its supported version range and builds separate
 client/server bundles from the
 monorepo sources. Check the command that will install the
 plugin—not merely an older shell alias—with:
@@ -127,9 +131,9 @@ plugin—not merely an older shell alias—with:
 paseo --version
 ```
 
-Paseo prepares, validates, and compiles the checkout before activation. The
-plugin then runs the matching local room runtime in its own process; no
-checkout-path setting, detached process, or systemd unit is required. The
+Paseo validates and compiles the prepared checkout before activation. The
+plugin runs the matching local room runtime in its own process, with no
+checkout-path setting, detached process, or systemd unit required. The
 first visit to **Share session** starts the loopback listener; plugin reload,
 disable, update, and daemon shutdown stop it. A Git-hosted release channel and
 package-management flow are planned, but are not the supported installation

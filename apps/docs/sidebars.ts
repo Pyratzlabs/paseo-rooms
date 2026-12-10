@@ -2,19 +2,24 @@ import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
 
 const sidebars: SidebarsConfig = {
   docs: [
-    "intro",
+    { type: "doc", id: "intro", label: "Manual overview" },
     {
       type: "category",
-      label: "Tutorials",
-      items: ["tutorials/share-your-first-room"],
+      label: "Start here",
+      collapsible: false,
+      items: ["how-to/install-the-plugin", "tutorials/share-your-first-room"],
     },
     {
       type: "category",
-      label: "How-to guides",
+      label: "Share and manage rooms",
+      collapsible: false,
+      items: ["how-to/manage-share-links", "how-to/choose-a-client-and-relay"],
+    },
+    {
+      type: "category",
+      label: "Self-hosting",
+      collapsible: false,
       items: [
-        "how-to/install-the-plugin",
-        "how-to/manage-share-links",
-        "how-to/choose-a-client-and-relay",
         "how-to/run-your-own-relay",
         "how-to/publish-github-pages",
         "how-to/migrate-hosted-domain",
@@ -22,15 +27,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
-      label: "Reference",
-      items: ["protocol-v2"],
-    },
-    {
-      type: "category",
-      label: "Explanation",
+      label: "Architecture and safety",
+      collapsible: false,
       items: [
-        "explanation/architecture",
         "explanation/security-and-privacy",
+        "explanation/architecture",
+        "protocol-v2",
         "explanation/why-rooms",
       ],
     },

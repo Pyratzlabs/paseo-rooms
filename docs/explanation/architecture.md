@@ -28,6 +28,10 @@ Each participant has its own encrypted channel to the host. The relay sees routi
 
 Messages and supported structured decisions pass through a host-side allowlist. A browser cannot choose an arbitrary agent ID or call arbitrary daemon operations. A message can nevertheless lead the shared agent to use tools on its host, subject to that agent's permissions.
 
+Guests can answer supported provider questions and make the ordinary implement or dismiss decision on Claude and Codex plans. Use Paseo for secret-marked inputs, OMP HTML forms, ACP forms with prefilled free-text values, shell or tool approvals, permission-mode changes, and forms the room cannot represent. OpenCode v2 forms with a single field and explicit choices can be answered in Rooms. Codex async questions and Pi multiselect questions offer the listed choices in Rooms, with free-text answers available in Paseo. The host checks a response against the current request before forwarding it.
+
+Rooms strips prompt and answer details from recognized question tool events and history entries. A host message beginning with the Codex async answer header `Answers to your questions:` followed by a blank line appears as “Question answered privately.” Other ordinary messages are shared. Reconnecting guests receive the current pending requests alongside conversation history.
+
 ## Browser delivery and relay routing are separate
 
 By default, room links open the independently published GitHub Pages client. The configured product site, documentation, and default relay use `paseo-rooms.pyratz.com`. The **Pyratz Labs** client preset serves the room UI from the relay origin instead. A custom client and a custom relay can also be selected independently.

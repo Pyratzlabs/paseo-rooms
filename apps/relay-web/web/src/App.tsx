@@ -23,7 +23,8 @@ import {
 import { Timeline } from "./components/Timeline";
 import { Composer } from "./components/Composer";
 import { NameGate } from "./components/NameGate";
-import { Participants } from "./components/Participants";
+import { Participants, ParticipantsMenu } from "./components/Participants";
+import { IntelligenceBrand, RoomMark } from "./components/RoomMark";
 import { RoomImageCache } from "./image-cache";
 import {
   configuredRelayTarget,
@@ -297,7 +298,7 @@ export default function App() {
       if (secureInvite.current) {
         const session = secureSession.current;
         if (!session) throw new Error("secure room is not ready");
-        await session.answer(question.id, actionId);
+        if (!(await session.answer(question.id, actionId))) return;
       } else {
         await api.answer(token, question.id, actionId);
       }
@@ -323,7 +324,7 @@ export default function App() {
       if (secureInvite.current) {
         const session = secureSession.current;
         if (!session) throw new Error("secure room is not ready");
-        await session.answerPrompts(question.id, answers);
+        if (!(await session.answerPrompts(question.id, answers))) return;
       } else {
         await api.answerPrompts(token, question.id, answers);
       }
@@ -341,6 +342,7 @@ export default function App() {
   if (fatal)
     return (
       <main className="room-error">
+        <RoomMark />
         <h1>Invalid or expired share link</h1>
         <p>Ask the host for a new link.</p>
       </main>
@@ -348,6 +350,7 @@ export default function App() {
   if (!customRelayConfirmed && secureInvite.current?.relayOrigin)
     return (
       <main className="room-error relay-confirmation">
+        <RoomMark />
         <h1>Connect to a custom relay?</h1>
         <p>
           This link requests a relay other than the one configured for this
@@ -365,12 +368,12 @@ export default function App() {
       <div className="app onboarding-app">
         <header className="room-header">
           <div className="header">
-            <div className="mark" aria-hidden="true">
-              P
-            </div>
+            <RoomMark />
             <div className="title-wrap">
-              <h1>{room?.label || "Shared session"}</h1>
+              <span className="room-brand">Paseo Rooms</span>
+              <h1>{room?.label || "Shared session invitation"}</h1>
             </div>
+            <IntelligenceBrand />
           </div>
         </header>
         <NameGate onContinue={setName} />
@@ -378,66 +381,64 @@ export default function App() {
     );
   const liveText =
     state === "live"
-      ? "live"
+      ? "Live"
       : state === "reconnecting"
-        ? "reconnecting…"
-        : "connecting…";
+        ? "Reconnecting…"
+        : "Connecting…";
   return (
-    <div className="app">
+    <div className="app live-room">
       <header className="room-header">
         <div className="header">
-          <div className="mark" aria-hidden="true">
-            P
-          </div>
+          <RoomMark />
           <div className="title-wrap">
+            <span className="room-brand">Paseo Rooms</span>
             <h1>{room?.label || "Shared session"}</h1>
-            <div className="status">
-              {[room?.agent?.provider, room?.agent?.status]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
           </div>
-          <span className={`live ${state}`} aria-live="polite">
+          <span className={`connection-status ${state}`} aria-live="polite">
             <i className="dot" aria-hidden="true" />
             {liveText}
           </span>
+          <ParticipantsMenu participants={participants} />
+          <IntelligenceBrand />
         </div>
       </header>
       <div className="room-body">
         <Participants participants={participants} />
-        <main
-          className="timeline"
-          aria-busy={!room}
-          ref={timeline}
-          onScroll={(event) => {
-            const element = event.currentTarget;
-            followTimeline.current = shouldFollowTimeline(element);
-          }}
-        >
-          <div className="conversation">
-            <Timeline
-              items={items}
-              questions={questions}
-              onAnswer={answer}
-              onAnswerPrompts={answerPrompts}
-              answering={answering}
-              imageCache={imageCache}
-            />
-            {working && (
-              <div className="working">
-                <i className="pulse" />
-                Agent is working…
-              </div>
-            )}
-          </div>
-        </main>
+        <div className="room-thread">
+          <main
+            className="timeline"
+            aria-busy={!room}
+            ref={timeline}
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              followTimeline.current = shouldFollowTimeline(element);
+            }}
+          >
+            <div className="conversation">
+              <Timeline
+                items={items}
+                questions={questions}
+                onAnswer={answer}
+                onAnswerPrompts={answerPrompts}
+                answering={answering}
+                imageCache={imageCache}
+              />
+              {working && (
+                <div className="working" role="status">
+                  <i className="pulse" aria-hidden="true" />
+                  Agent is working…
+                </div>
+              )}
+            </div>
+          </main>
+          <Composer
+            onSend={send}
+            error={error}
+            images={Boolean(secureInvite.current) && imageSupport}
+            connected={state === "live"}
+          />
+        </div>
       </div>
-      <Composer
-        onSend={send}
-        error={error}
-        images={Boolean(secureInvite.current) && imageSupport}
-        connected={state === "live"}
-      />
     </div>
   );
 }
