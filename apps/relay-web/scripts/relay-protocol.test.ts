@@ -407,10 +407,7 @@ test("register + full http round-trip", async () => {
   // Presentation is served by the public relay, not relayed to the laptop.
   const landing = await fetch(`${base}/`);
   assert.equal(landing.status, 200);
-  assert.match(
-    await landing.text(),
-    /Bring a second engineer into the conversation/,
-  );
+  assert.match(await landing.text(), /Share a live coding session/);
 
   const forwardedBeforeStatic = laptop.received.filter(
     (f) => f.type === "http_request",

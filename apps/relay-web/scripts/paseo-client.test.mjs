@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import test from "node:test";
 
-// Exercise the adapter with a public SDK handle. Any attempt to create a
-// separate internal permission client fails instead of hiding behind a mock.
+// Exercise the public SDK for messages and the correlated RPC for answers.
 const bundle = await build({
   stdin: {
     contents:
@@ -59,7 +58,22 @@ const bundle = await build({
           export function clearPending() { pending = []; }
           export function restorePending() { pending = [{ id: "question", kind: "question", title: "Choose", actions: [{ id: "yes", label: "Yes", behavior: "allow" }] }]; }
         `
-              : `export class DaemonClient { constructor() { throw new Error("Internal permission client must not be used"); } }`,
+              : path === "@getpaseo/client/internal/daemon-client"
+                ? `
+          import { createPaseoClient } from "@getpaseo/client";
+          export class DaemonClient {
+            constructor(config) {
+              const client = createPaseoClient(config);
+              client.fetchAgent = ({ agentId }) => client.agents.ref(agentId).refresh();
+              client.respondToPermissionAndWait = (agentId, requestId, response, timeout) => {
+                client.permissionTimeout = timeout;
+                return client.agents.ref(agentId).respondToPermission({ requestId, response });
+              };
+              return client;
+            }
+          }
+        `
+                : `throw new Error("Unexpected SDK import");`,
           loader: "js",
         }));
       },
@@ -72,7 +86,7 @@ const adapter = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`
 );
 
-test("answers questions through the public agent handle and reuses its connection", async () => {
+test("validates answers and releases each isolated permission connection", async () => {
   assert.equal(
     await adapter.answerRoomQuestion("agent", "question", { actionId: "yes" }),
     true,
@@ -83,6 +97,7 @@ test("answers questions through the public agent handle and reuses its connectio
       requestId: "question",
       response: { behavior: "allow", selectedActionId: "yes" },
     },
+    "close",
   ]);
   assert.equal(
     await adapter.answerRoomQuestion("agent", "question", {
@@ -96,12 +111,31 @@ test("answers questions through the public agent handle and reuses its connectio
     false,
   );
   assert.equal(
-    adapter.calls.length,
-    2,
+    adapter.calls.filter((value) => value?.requestId).length,
+    1,
     "invalid or stale answers never reach the daemon",
   );
   await adapter.closePaseoConnections();
   assert.equal(adapter.calls.at(-1), "close");
+});
+
+test("keeps the answer connection open until the daemon confirms the response", async () => {
+  adapter.restorePending();
+  adapter.dispatchBehavior({ permission: true });
+  try {
+    const answering = adapter.answerRoomQuestion("agent", "question", { actionId: "yes" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const isolated = adapter.instances.at(-1);
+    assert.equal(isolated.permissionCount, 1);
+    assert.equal(isolated.permissionTimeout, 15_000);
+    assert.equal(isolated.closed, false);
+    isolated.finishPermission();
+    assert.equal(await answering, true);
+    assert.equal(isolated.closed, true);
+  } finally {
+    adapter.dispatchBehavior();
+    await adapter.closePaseoConnections();
+  }
 });
 
 test("forwards original image bytes and a supplied message ID through the public SDK handle", async () => {

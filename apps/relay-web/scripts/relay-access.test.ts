@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { createRelay, type Relay } from "../src/relay/relay.js";
@@ -26,11 +26,24 @@ async function host(
   return socket;
 }
 async function claim(socket: WebSocket, route: object) {
-  const response = once(socket, "message");
-  socket.send(
-    JSON.stringify({ v: 1, type: "register", tokens: [], routes: [route] }),
-  );
-  return JSON.parse(String((await response)[0]));
+  const messages = on(socket, "message", {
+    signal: AbortSignal.timeout(2000),
+    close: ["close"],
+  });
+  try {
+    socket.send(
+      JSON.stringify({ v: 1, type: "register", tokens: [], routes: [route] }),
+    );
+    for await (const [data] of messages) {
+      const frame = JSON.parse(String(data));
+      if (frame.type === "registered" || frame.type === "register_rejected") {
+        return frame;
+      }
+    }
+    throw new Error("relay closed before acknowledging the route");
+  } finally {
+    await messages.return?.();
+  }
 }
 async function rejected(relay: Relay, key?: string, forwarded?: string) {
   const socket = new WebSocket(`ws://127.0.0.1:${relay.port}/host`, {

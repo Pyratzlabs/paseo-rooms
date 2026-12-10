@@ -1,4 +1,54 @@
+import { useId } from "react";
 import type { RoomParticipant } from "../api";
+import egg from "./participant-egg.svg";
+
+function ParticipantAvatar({ id }: { id: string }) {
+  const tint = [...id].reduce(
+    (value, character) => (value * 31 + character.charCodeAt(0)) % 24,
+    0,
+  );
+  return (
+    <span
+      className="participant-avatar"
+      aria-hidden="true"
+      style={{
+        background: `linear-gradient(150deg, hsl(${266 + tint} 74% 57%), #571e9a)`,
+      }}
+    >
+      <img src={egg} width="19" height="25" alt="" />
+    </span>
+  );
+}
+
+function ParticipantList({
+  participants,
+}: {
+  participants: RoomParticipant[];
+}) {
+  return (
+    <>
+      <div className="participants-heading">
+        <span>People</span>
+        <span className="participant-count">{participants.length}</span>
+      </div>
+      <ul className="participant-list">
+        {participants.map((participant) => (
+          <li key={participant.id}>
+            <ParticipantAvatar id={participant.id} />
+            <span className="participant-label">
+              <span className="participant-name" title={participant.name}>
+                {participant.name}
+              </span>
+              {participant.role === "host" && participant.name !== "Host" && (
+                <span className="participant-role">Host</span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 export function Participants({
   participants,
@@ -7,23 +57,36 @@ export function Participants({
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
-      <div className="participants-heading">
-        <span>People</span>
-        <span>{participants.length}</span>
-      </div>
-      <ul>
-        {participants.map((participant) => (
-          <li key={participant.id} className={participant.role}>
-            <span className="participant-avatar" aria-hidden="true">
-              {participant.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="participant-name">{participant.name}</span>
-            {participant.role === "host" && (
-              <span className="participant-role">Host</span>
-            )}
-          </li>
-        ))}
-      </ul>
+      <ParticipantList participants={participants} />
     </aside>
+  );
+}
+
+export function ParticipantsMenu({
+  participants,
+}: {
+  participants: RoomParticipant[];
+}) {
+  const popover = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="participants-trigger"
+        popoverTarget={popover}
+        aria-label={`People in this room (${participants.length})`}
+      >
+        <ParticipantAvatar id="room-people" />
+        <span className="participant-count">{participants.length}</span>
+      </button>
+      <aside
+        className="participants-popover"
+        id={popover}
+        popover="auto"
+        aria-label="People in this room"
+      >
+        <ParticipantList participants={participants} />
+      </aside>
+    </>
   );
 }

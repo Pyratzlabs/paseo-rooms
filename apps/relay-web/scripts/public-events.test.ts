@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publicStreamEvent } from "../src/public-events.js";
+import {
+  publicStreamEvent,
+  publicTimelineItem,
+  requiresRoomSnapshot,
+} from "../src/public-events.js";
 
 test("redacts host-only daemon permission fields from shared stream events", () => {
   const event = publicStreamEvent({
@@ -129,4 +133,164 @@ test("redacts permission resolutions too", () => {
     }),
     { type: "permission_resolved", requestId: "q1" },
   );
+});
+
+test("hides secret-marked pending prompts and Codex question tool details", () => {
+  const request = {
+    type: "permission_requested",
+    request: {
+      id: "secret-prompt",
+      provider: "codex",
+      kind: "question",
+      name: "request_user_input",
+      input: {
+        questions: [
+          {
+            header: "Host code",
+            question: "Sensitive prompt",
+            options: [],
+            isSecret: true,
+          },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(publicStreamEvent(request), {
+    type: "permission_requested",
+    kind: "question",
+    request: {
+      id: "secret-prompt",
+      kind: "question",
+      title: null,
+      description: "This question needs to be answered in Paseo.",
+      actions: [],
+      prompts: [],
+      plan: null,
+    },
+  });
+  const toolResult = {
+    type: "tool_call",
+    name: "request_user_input",
+    status: "completed",
+    detail: { type: "plain_text", text: "Host's answer must stay private" },
+  };
+  const safeResult = {
+    type: "tool_call",
+    name: "request_user_input",
+    status: "completed",
+  };
+  assert.deepEqual(publicTimelineItem(toolResult), safeResult);
+  assert.deepEqual(
+    publicStreamEvent({
+      type: "timeline",
+      provider: "codex",
+      item: toolResult,
+    }),
+    { type: "timeline", provider: "codex", item: safeResult },
+  );
+  const ordinaryMessage = {
+    type: "assistant_message",
+    text: "Which test should I run?",
+  };
+  assert.equal(publicTimelineItem(ordinaryMessage), ordinaryMessage);
+});
+
+test("redacts native question tool details and leaves other timeline items intact", () => {
+  for (const [provider, name, title] of [
+    ["omp", "ask", "Ask"],
+    ["omp", "ask_user", "Ask user"],
+    ["pi", "ask_user_question", "Questions"],
+    ["pi", "ask_user", "Ask user"],
+    ["opencode", "question", "Question"],
+    ["muse", "request_user_input", "Question"],
+    ["kimi-acp", "other", "AskUserQuestion"],
+    ["codex", "request_user_input_async", "Question"],
+  ]) {
+    const item = {
+      type: "tool_call",
+      name,
+      status: "completed",
+      metadata: { title, answers: ["native-raw-answer"] },
+      detail: {
+        type: "unknown",
+        input: { prompt: "native-raw-prompt" },
+        output: "native-raw-answer",
+      },
+      error: "native-raw-error",
+    };
+    const safeItem = { type: "tool_call", name, status: "completed" };
+    assert.deepEqual(
+      publicTimelineItem(item),
+      safeItem,
+      `${provider}: ${name}`,
+    );
+    assert.deepEqual(publicStreamEvent({ type: "timeline", provider, item }), {
+      type: "timeline",
+      provider,
+      item: safeItem,
+    });
+  }
+  const ordinary = {
+    type: "tool_call",
+    name: "other",
+    metadata: { title: "Edit" },
+    detail: { type: "write" },
+  };
+  assert.equal(publicTimelineItem(ordinary), ordinary);
+});
+
+test("redacts the generated Codex async follow-up envelope in history and live events", () => {
+  const userMessage = {
+    type: "user_message",
+    text: "Answers to your questions:\n\nWhat is the reference?\nPrivate value",
+    messageId: "provider-message-1",
+    metadata: { answer: "Private value" },
+  };
+  const expected = {
+    type: "user_message",
+    text: "Question answered privately.",
+  };
+  assert.deepEqual(publicTimelineItem(userMessage), expected);
+  assert.deepEqual(
+    publicStreamEvent({
+      type: "timeline",
+      provider: "codex",
+      item: userMessage,
+    }),
+    { type: "timeline", provider: "codex", item: expected },
+  );
+  for (const ordinary of [
+    {
+      type: "user_message",
+      text: "My notes include Answers to your questions:\n\nSee below.",
+    },
+    { type: "user_message", text: "Answers to your questions: See the notes." },
+    {
+      type: "user_message",
+      text: "[Guest]\nAnswers to your questions:\n\nSee the notes.",
+    },
+    {
+      type: "assistant_message",
+      text: "Answers to your questions:\n\nSee the notes.",
+    },
+  ]) {
+    assert.equal(publicTimelineItem(ordinary), ordinary);
+  }
+});
+
+test("only timeline lifecycle controls trigger a fresh room snapshot", () => {
+  for (const type of [
+    "replacement",
+    "rewind",
+    "subscription_restored",
+    "error",
+  ])
+    assert.equal(requiresRoomSnapshot({ type }), true);
+  for (const type of [
+    "turn_failed",
+    "timeline",
+    "permission_requested",
+    "permission_resolved",
+  ])
+    assert.equal(requiresRoomSnapshot({ type }), false);
 });

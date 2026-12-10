@@ -198,7 +198,10 @@ Browser-to-host kinds are allowlisted: collaborator message, structured
 question response, exact plan decision, and presence controls. The host
 never accepts an arbitrary daemon method, agent ID, tool call, or permission
 resolution from the browser. It re-reads authoritative pending Paseo state
-before acting.
+before acting. A host that advertises `answerReceipts` in its welcome can
+acknowledge `answer` and `answer_prompts` records with a `requestId` using the
+encrypted `response` envelope. Guests keep the question available after a
+rejected answer. Guests on earlier hosts wait for `permission_resolved`.
 
 Host-to-browser records carry the initial timeline/history/question snapshot,
 subsequent timeline events, presence snapshots, and status. The encrypted

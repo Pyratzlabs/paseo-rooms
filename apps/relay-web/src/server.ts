@@ -43,7 +43,11 @@ import {
   sendToAgent,
   subscribeAgent,
 } from "./paseo.js";
-import { publicStreamEvent } from "./public-events.js";
+import {
+  publicStreamEvent,
+  publicTimelineItem,
+  requiresRoomSnapshot,
+} from "./public-events.js";
 import type { RoomQuestionResponse } from "./questions.js";
 import { MAX_V2_RECORD_BYTES } from "./relay/protocol.js";
 import {
@@ -170,9 +174,9 @@ async function joinRoom(room: Room, socket: RoomSocket): Promise<void> {
     live.unsubscribe = await subscribeAgent(
       room.agentId,
       ({ event, timestamp }) => {
-        if (event.type === "replacement") {
+        if (requiresRoomSnapshot(event)) {
           // Rejoining fetches a fresh snapshot after Paseo invalidates history.
-          for (const ws of live!.sockets) ws.close(1012, "timeline replaced");
+          for (const ws of live!.sockets) ws.close(1012, "refresh room");
           return;
         }
         const frame = JSON.stringify({
@@ -319,7 +323,7 @@ function publicAssetResponse(pieces: string[]): ApiResponse {
 
 /** Static documentation built by Docusaurus into the public relay bundle. */
 function docsResponse(pieces: string[]): ApiResponse {
-  if (pieces.some((piece) => !/^[A-Za-z0-9._-]+$/.test(piece)))
+  if (pieces.some((piece) => !/^[A-Za-z0-9._~-]+$/.test(piece)))
     return notFound();
   const root = path.join(PUBLIC_DIR, "docs");
   const target = path.resolve(root, ...pieces);
@@ -618,7 +622,12 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
 
       if (req.method === "GET" && rest === "history") {
         const entries = await fetchFullHistory(room.agentId);
-        return json(200, { entries });
+        return json(200, {
+          entries: entries.map((entry) => ({
+            ...entry,
+            item: publicTimelineItem(entry.item),
+          })),
+        });
       }
 
       if (req.method === "POST" && /^questions\/[^/]+\/respond$/.test(rest)) {

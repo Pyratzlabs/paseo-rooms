@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   IMAGE_MIME_TYPES,
   MAX_IMAGE_BYTES,
@@ -6,6 +6,7 @@ import {
   type SubmissionReceipt,
 } from "../../../shared/room-attachments.js";
 import { validateImage } from "../../../src/image-validation.js";
+import "./composer.css";
 
 export function Composer({
   onSend,
@@ -37,6 +38,7 @@ export function Composer({
     selection = useRef(0),
     validatingRef = useRef(false),
     sendingRef = useRef(false);
+  const helpId = useId();
   useEffect(() => {
     if (!textarea.current) return;
     textarea.current.style.height = "auto";
@@ -155,6 +157,13 @@ export function Composer({
     }
   }
   const locked = sending || uncertain || validating;
+  const sendLabel = validating
+    ? "Checking image…"
+    : sending
+      ? "Sending…"
+      : uncertain
+        ? "Check delivery"
+        : "Send";
   return (
     <form
       className="composer"
@@ -164,20 +173,21 @@ export function Composer({
         void submit();
       }}
     >
-      <div className="composer-inner">
+      <div className="composer-surface">
         {(error || attachmentError) && (
-          <div className="send-error" role="alert">
+          <div className="composer-error" role="alert">
             {attachmentError || error}
           </div>
         )}
         {uncertain && !sending && (
-          <div className="uncertain-draft">
+          <div className="composer-delivery">
             <p>
               Sending this image again could duplicate a message. You can
               discard this draft to continue chatting.
             </p>
             <button
               type="button"
+              className="composer-discard"
               onClick={() => {
                 setMessage("");
                 setFile(null);
@@ -191,14 +201,17 @@ export function Composer({
           </div>
         )}
         {file && (
-          <div className="attachment-preview">
-            {preview && <img src={preview} alt="Image ready to attach" />}
-            <span>
-              {file.name || "Pasted image"}
+          <div className="composer-attachment">
+            {preview && <img src={preview} alt="" />}
+            <span className="composer-file">
+              <span title={file.name || "Pasted image"}>
+                {file.name || "Pasted image"}
+              </span>
               <small>{Math.ceil(file.size / 1024)} KiB</small>
             </span>
             <button
               type="button"
+              className="composer-icon"
               disabled={locked}
               onClick={() => {
                 selection.current++;
@@ -206,14 +219,24 @@ export function Composer({
                 setAttachmentError(null);
               }}
               aria-label="Remove attached image"
+              title="Remove attached image"
             >
-              Remove ×
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="m7 7 10 10M17 7 7 17" />
+              </svg>
             </button>
           </div>
         )}
         {progress !== null && (
-          <div className="upload-progress" role="status">
-            <progress value={progress} max={100} />
+          <div className="composer-progress" role="status">
+            <progress value={progress} max={100} aria-label="Image upload" />
             <span>
               {progress === 100
                 ? "Waiting for agent acceptance…"
@@ -221,7 +244,39 @@ export function Composer({
             </span>
           </div>
         )}
-        <div className="fields">
+        <textarea
+          className="composer-input"
+          ref={textarea}
+          value={message}
+          disabled={locked}
+          onChange={(event) => setMessage(event.target.value)}
+          onPaste={(event) => {
+            if (!images || locked) return;
+            const image = Array.from(event.clipboardData.items).find(
+              (item) => item.kind === "file" && item.type.startsWith("image/"),
+            );
+            const candidate = image?.getAsFile();
+            if (candidate) {
+              event.preventDefault();
+              void attach(candidate);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              void submit();
+            }
+          }}
+          rows={2}
+          placeholder="Message the agent…"
+          aria-label="Message the agent"
+          aria-describedby={helpId}
+        />
+        <div className="composer-toolbar">
           {images && (
             <>
               <input
@@ -237,7 +292,7 @@ export function Composer({
               />
               <button
                 type="button"
-                className="attach-image"
+                className="composer-icon composer-attach"
                 disabled={locked || !connected}
                 onClick={() => picker.current?.click()}
                 aria-label="Attach image"
@@ -247,65 +302,52 @@ export function Composer({
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.8"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <path d="m9 16 7-7a3 3 0 0 0-4-4L4 13a5 5 0 0 0 7 7l9-9a7 7 0 0 0-10-10L2 9" />
+                  <path d="m10 15 6.5-6.5a2.1 2.1 0 0 0-3-3L6 13a4 4 0 0 0 5.7 5.7l7.5-7.5" />
                 </svg>
               </button>
             </>
           )}
-          <textarea
-            ref={textarea}
-            value={message}
-            disabled={locked}
-            onChange={(event) => setMessage(event.target.value)}
-            onPaste={(event) => {
-              if (!images || locked) return;
-              const image = Array.from(event.clipboardData.items).find(
-                (item) =>
-                  item.kind === "file" && item.type.startsWith("image/"),
-              );
-              const candidate = image?.getAsFile();
-              if (candidate) {
-                event.preventDefault();
-                void attach(candidate);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-                void submit();
-              }
-            }}
-            rows={1}
-            placeholder="Message the agent…"
-            aria-label="Message the agent"
-          />
+          {(validating || (sending && progress === null)) && (
+            <span className="composer-status" role="status">
+              {sendLabel}
+            </span>
+          )}
           <button
             type="submit"
+            className="composer-send"
+            aria-label={sendLabel}
+            title={sendLabel}
             disabled={
               sending || validating || !connected || (!message.trim() && !file)
             }
           >
-            {validating
-              ? "Checking image…"
-              : sending
-                ? "Sending…"
-                : uncertain
-                  ? "Check delivery"
-                  : "Send"}
+            {uncertain && !sending ? (
+              <span>{sendLabel}</span>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 19V5m-6 6 6-6 6 6" />
+              </svg>
+            )}
           </button>
         </div>
-        <p className="help">
-          Enter to send · Shift + Enter for a new line
-          {images ? " · One image up to 2 MiB" : ""}
-        </p>
       </div>
+      <p className="composer-help" id={helpId}>
+        Enter to send · Shift + Enter for a new line
+        {images ? " · One image up to 2 MiB" : ""}
+      </p>
     </form>
   );
 }

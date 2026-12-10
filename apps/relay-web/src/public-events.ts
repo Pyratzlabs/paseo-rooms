@@ -1,8 +1,66 @@
 import { projectRoomQuestion } from "./questions.js";
 
+const questionTools = new Set([
+  "AskUserQuestion",
+  "request_user_input",
+  "request_user_input_async",
+  "ask",
+  "ask_user",
+  "ask_user_question",
+  "question",
+]);
+const codexAsyncAnswerPrefix = "Answers to your questions:\n\n";
+
+/** Paseo can include raw questions and answers in tool details and metadata. */
+export function publicTimelineItem(item: unknown): unknown {
+  if (!item || typeof item !== "object") return item;
+  const message = item as { type?: unknown; text?: unknown };
+  // Paseo 0.20.3 records the Codex async follow-up as unmarked user text.
+  if (
+    message.type === "user_message" &&
+    typeof message.text === "string" &&
+    message.text.startsWith(codexAsyncAnswerPrefix)
+  )
+    return { type: "user_message", text: "Question answered privately." };
+
+  const tool = item as {
+    type?: unknown;
+    name?: unknown;
+    status?: unknown;
+    metadata?: { title?: unknown };
+  };
+  if (
+    tool.type !== "tool_call" ||
+    typeof tool.name !== "string" ||
+    (!questionTools.has(tool.name) &&
+      !(
+        typeof tool.metadata?.title === "string" &&
+        questionTools.has(tool.metadata.title)
+      ))
+  )
+    return item;
+  // Every guest can read the shared timeline, including on encrypted channels.
+  return {
+    type: "tool_call",
+    name: tool.name,
+    status: typeof tool.status === "string" ? tool.status : undefined,
+  };
+}
+
+/** The SDK does not backfill history after a gap or another observer's rewind. */
+export function requiresRoomSnapshot(event: { type: string }): boolean {
+  return ["replacement", "rewind", "subscription_restored", "error"].includes(
+    event.type,
+  );
+}
+
 /** Redact daemon permission internals before WebSocket fan-out to a room URL. */
 export function publicStreamEvent(event: unknown): unknown {
   if (!event || typeof event !== "object") return event;
+  if ((event as { type?: unknown }).type === "timeline") {
+    const item = (event as { item?: unknown }).item;
+    return { ...event, item: publicTimelineItem(item) };
+  }
   if ((event as { type?: unknown }).type === "permission_resolved") {
     const requestId = (event as { requestId?: unknown }).requestId;
     return {

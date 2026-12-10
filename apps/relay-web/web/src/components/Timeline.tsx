@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
 import type { DisplayItem } from "../timeline";
@@ -39,6 +39,7 @@ export function Timeline({
         if (item.kind === "assistant")
           return (
             <article className="message assistant-message" key={item.id}>
+              <span className="author">Agent</span>
               <Markdown text={item.text} />
             </article>
           );
@@ -53,7 +54,8 @@ export function Timeline({
           return (
             <section className="activity" key={item.id}>
               <div className="activity-label">
-                ◌ <span>{item.label}</span>
+                <i className="activity-mark" aria-hidden="true" />
+                <span>{item.label}</span>
               </div>
               <div className="todo">
                 {item.todos?.map((todo, index) => (
@@ -64,13 +66,16 @@ export function Timeline({
               </div>
             </section>
           );
+        if (item.kind === "activity" && item.label === "Agent activity")
+          return null;
         return (
           <section
             className={`activity ${item.kind === "error" ? "error" : ""}`}
             key={item.id}
           >
             <div className="activity-label">
-              ◌ <span>{"label" in item ? item.label : "Agent activity"}</span>
+              <i className="activity-mark" aria-hidden="true" />
+              <span>{"label" in item ? item.label : "Agent activity"}</span>
             </div>
           </section>
         );
@@ -81,8 +86,10 @@ export function Timeline({
           key={question.id}
           data-question-id={question.id}
         >
-          <h2>{question.title || "The agent has a question"}</h2>
-          {question.description && <p>{question.description}</p>}
+          <hgroup className="question-heading">
+            <h2>{question.title || "The agent has a question"}</h2>
+            {question.description && <p>{question.description}</p>}
+          </hgroup>
           {question.kind === "plan" && question.plan ? (
             <PlanApproval
               actions={question.actions}
@@ -96,7 +103,7 @@ export function Timeline({
               disabled={answering === question.id}
               onSubmit={(answers) => onAnswerPrompts(question, answers)}
             />
-          ) : (
+          ) : question.actions.length ? (
             <div className="question-actions">
               {question.actions.map((action) => (
                 <button
@@ -111,7 +118,7 @@ export function Timeline({
                 </button>
               ))}
             </div>
-          )}
+          ) : null}
         </section>
       ))}
     </>
@@ -168,8 +175,10 @@ function PromptQuestions({
   const [activePrompt, setActivePrompt] = useState(0);
   const prompt = question.prompts[activePrompt];
   const answered = question.prompts.map(
-    (_, index) =>
-      (selected[index]?.length ?? 0) > 0 || Boolean(other[index]?.trim()),
+    (item, index) =>
+      (selected[index]?.length ?? 0) > 0 ||
+      Boolean(other[index]?.trim()) ||
+      item.allowEmpty === true,
   );
   const complete = answered.every(Boolean);
 
@@ -192,6 +201,25 @@ function PromptQuestions({
   }
 
   const activeComplete = answered[activePrompt] ?? false;
+  const textInputProps = {
+    "aria-label": prompt.options.length
+      ? `${prompt.header} other answer`
+      : prompt.header,
+    className: "other-answer",
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      writeOther(activePrompt, event.target.value, prompt.multiSelect),
+    placeholder:
+      prompt.placeholder ??
+      (prompt.options.length ? "Other..." : "Your answer..."),
+    value: other[activePrompt] ?? "",
+  };
+  const submitLabel =
+    question.prompts.length === 1 &&
+    prompt.allowEmpty &&
+    !selected[0]?.length &&
+    !other[0]?.trim()
+      ? (prompt.dismissLabel ?? "Submit answers")
+      : "Submit answers";
 
   return (
     <div className="prompt-questions">
@@ -201,7 +229,7 @@ function PromptQuestions({
             <button
               aria-selected={activePrompt === index}
               className={activePrompt === index ? "active" : undefined}
-              key={item.question}
+              key={`${index}:${item.header}`}
               onClick={() => setActivePrompt(index)}
               role="tab"
               type="button"
@@ -232,17 +260,12 @@ function PromptQuestions({
             </label>
           );
         })}
-        {prompt.allowOther && (
-          <input
-            aria-label={`${prompt.header} other answer`}
-            className="other-answer"
-            onChange={(event) =>
-              writeOther(activePrompt, event.target.value, prompt.multiSelect)
-            }
-            placeholder="Other..."
-            value={other[activePrompt] ?? ""}
-          />
-        )}
+        {prompt.allowOther &&
+          (prompt.multiline ? (
+            <textarea {...textInputProps} rows={5} />
+          ) : (
+            <input {...textInputProps} type="text" />
+          ))}
       </fieldset>
       {activePrompt < question.prompts.length - 1 ? (
         <button
@@ -270,7 +293,7 @@ function PromptQuestions({
           }
           type="button"
         >
-          {disabled ? "Sending..." : "Submit answers"}
+          {disabled ? "Sending…" : submitLabel}
         </button>
       )}
     </div>

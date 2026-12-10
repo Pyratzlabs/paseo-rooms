@@ -1,0 +1,141 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["npm"],
+  "includePaths": [
+    "package.json",
+    "apps/docs/package.json",
+    "apps/paseo-plugin/package.json",
+    "apps/relay-web/package.json"
+  ],
+  "timezone": "Europe/Madrid",
+  "schedule": ["* * * * 1"],
+  "updateNotScheduled": false,
+  "branchConcurrentLimit": 2,
+  "prConcurrentLimit": 2,
+  "automerge": false,
+  "rangeStrategy": "bump",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "automerge": false,
+    "dependencyDashboardApproval": false,
+    "groupName": null,
+    "branchConcurrentLimit": 0,
+    "prConcurrentLimit": 0
+  },
+  "packageRules": [
+    {
+      "description": "Read the root workspace layout and leave its dependency overrides to maintainers",
+      "matchFileNames": ["/^package\\.json$/"],
+      "enabled": false
+    },
+    {
+      "description": "Read the desktop plugin workspace for the Paseo SDK only",
+      "matchFileNames": ["apps/paseo-plugin/package.json"],
+      "enabled": false
+    },
+    {
+      "description": "Batch compatible browser and docs dependencies on Mondays",
+      "matchUpdateTypes": ["minor", "patch", "pin"],
+      "groupName": "Paseo Rooms weekly frontend dependencies",
+      "groupSlug": "weekly-frontend",
+      "groupSingleUpdates": true,
+      "prPriority": 1
+    },
+    {
+      "description": "Review major releases in a separate window",
+      "matchUpdateTypes": ["major"],
+      "groupName": null,
+      "schedule": ["* * * * 4"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Treat pre-1.0 minor releases as potentially breaking",
+      "matchCurrentVersion": "<1.0.0",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "prPriority": 0,
+      "schedule": ["* * * * 4"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Treat 0.0.x patches as potentially breaking",
+      "matchCurrentVersion": "<0.1.0",
+      "matchUpdateTypes": ["patch"],
+      "groupName": null,
+      "prPriority": 0,
+      "schedule": ["* * * * 4"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "@types/react",
+        "@types/react-dom"
+      ],
+      "matchUpdateTypes": ["major"],
+      "groupName": "React"
+    },
+    {
+      "matchPackageNames": ["@docusaurus/**"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "Docusaurus"
+    },
+    {
+      "matchPackageNames": ["vite", "@vitejs/**"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "Vite"
+    },
+    {
+      "matchPackageNames": [
+        "eslint",
+        "@eslint/**",
+        "eslint-plugin-*",
+        "typescript-eslint"
+      ],
+      "matchUpdateTypes": ["major"],
+      "groupName": "ESLint"
+    },
+    {
+      "description": "Review relay runtime and type changes separately from browser dependencies",
+      "matchPackageNames": ["ws", "@types/ws", "@types/node", "tsx"],
+      "groupName": null,
+      "prPriority": 0,
+      "schedule": ["* * * * 4"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchPackageNames": ["ws", "@types/ws"],
+      "groupName": "WebSocket runtime",
+      "groupSlug": "websocket-runtime"
+    },
+    {
+      "description": "Review the synchronized Paseo SDK pins together",
+      "matchFileNames": [
+        "apps/paseo-plugin/package.json",
+        "apps/relay-web/package.json"
+      ],
+      "matchPackageNames": [
+        "@getpaseo/client",
+        "@getpaseo/plugin",
+        "@getpaseo/relay"
+      ],
+      "enabled": true,
+      "groupName": "Paseo Rooms SDK",
+      "groupSlug": "paseo-sdk",
+      "groupSingleUpdates": true,
+      "ignoreUnstable": true,
+      "rangeStrategy": "pin",
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "schedule": ["* * * * 4"],
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "prPriority": 0,
+      "prBodyNotes": [
+        "Check that the client, plugin and relay versions match the intended Paseo release. Review compatibility before changing the supported host range in `paseo-plugin.json`."
+      ]
+    }
+  ]
+}

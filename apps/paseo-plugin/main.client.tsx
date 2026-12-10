@@ -46,6 +46,9 @@ function loadClientOriginPreference(): {
 const ThemeSchema = z.object({
   colors: z.object({
     surface0: z.string(),
+    surface1: z.string().optional(),
+    surface2: z.string().optional(),
+    border: z.string().optional(),
     foreground: z.string(),
     foregroundMuted: z.string(),
     accent: z.string(),
@@ -54,7 +57,11 @@ const ThemeSchema = z.object({
   }),
 });
 
-export function SharePanel({ theme, agentId }: PluginAgentPanelProps) {
+export function SharePanel({
+  theme,
+  layout,
+  params: { agentId },
+}: PluginAgentPanelProps) {
   const { colors } = ThemeSchema.parse(theme);
   const agent = useAgent(agentId, ({ title, status }) => ({ title, status }));
   const callShare = useRpc(shareSessionRpc);
@@ -166,46 +173,132 @@ export function SharePanel({ theme, agentId }: PluginAgentPanelProps) {
     [],
   );
 
+  const compact = layout?.compact;
+  const surface = colors.surface1 ?? colors.surface0;
+  const controlSurface = colors.surface2 ?? surface;
+  const line = colors.border ?? colors.foregroundMuted;
   const styles = useMemo(
     () => ({
+      scroll: { flex: 1, backgroundColor: colors.surface0 },
       screen: {
-        padding: 24,
-        gap: 16,
-        backgroundColor: colors.surface0,
+        width: "100%" as const,
+        maxWidth: 620,
+        alignSelf: "center" as const,
+        padding: compact ? 16 : 28,
+        gap: 24,
       },
-      title: { color: colors.foreground, fontSize: 20 },
-      detail: { color: colors.foregroundMuted },
-      url: { color: colors.foreground, fontSize: 16, flexShrink: 1 },
-      room: {
-        gap: 6,
-        padding: 12,
+      section: { gap: 10 },
+      heading: { gap: 5 },
+      title: {
+        color: colors.foreground,
+        fontSize: compact ? 23 : 26,
+        fontWeight: "700" as const,
+        letterSpacing: -0.6,
+      },
+      label: {
+        color: colors.foreground,
+        fontSize: 14,
+        fontWeight: "600" as const,
+      },
+      detail: {
+        color: colors.foregroundMuted,
+        fontSize: 13,
+        lineHeight: 19,
+      },
+      card: {
+        gap: 12,
+        padding: compact ? 14 : 18,
+        borderWidth: 1,
+        borderColor: line,
+        borderRadius: 14,
+        backgroundColor: surface,
+      },
+      url: {
+        color: colors.foreground,
+        fontSize: 12,
+        lineHeight: 18,
+        fontFamily: layout?.platform === "ios" ? "Menlo" : "monospace",
+        padding: 10,
+        backgroundColor: controlSurface,
+        borderRadius: 8,
+      },
+      primary: {
+        alignSelf: "flex-start" as const,
+        width: compact ? ("100%" as const) : undefined,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+        minHeight: 44,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
         borderRadius: 10,
-        backgroundColor: colors.surface0,
+        backgroundColor: colors.accent,
       },
-      button: { padding: 14, borderRadius: 10, backgroundColor: colors.accent },
-      buttonText: {
+      primaryText: {
         color: colors.accentForeground,
+        fontSize: 14,
+        fontWeight: "600" as const,
         textAlign: "center" as const,
       },
-      revoke: { color: colors.statusDanger, paddingVertical: 6 },
-      error: { color: colors.statusDanger },
-      picker: {
-        gap: 6,
-        padding: 12,
-        borderRadius: 10,
-        backgroundColor: colors.surface0,
+      action: {
+        alignSelf: "flex-start" as const,
+        justifyContent: "center" as const,
+        minHeight: 40,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 8,
       },
-      pickerOption: { paddingVertical: 8 },
-      pickerOptionSelected: { color: colors.accent },
+      activeAction: { backgroundColor: controlSurface },
+      control: {
+        justifyContent: "center" as const,
+        minHeight: 42,
+        padding: 10,
+        borderRadius: 8,
+        borderColor: line,
+        borderWidth: 1,
+        backgroundColor: controlSurface,
+      },
+      row: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        flexWrap: "wrap" as const,
+        gap: 6,
+      },
+      controlRow: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 8,
+      },
+      grow: { flex: 1 },
+      choices: { gap: 2 },
+      choice: {
+        justifyContent: "center" as const,
+        minHeight: 40,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 8,
+      },
+      choiceSelected: { backgroundColor: controlSurface },
+      choiceText: { color: colors.accent, fontWeight: "600" as const },
+      dangerText: {
+        color: colors.statusDanger,
+        fontSize: 13,
+        lineHeight: 19,
+      },
       input: {
         color: colors.foreground,
+        backgroundColor: controlSurface,
         borderWidth: 1,
-        borderColor: colors.foregroundMuted,
+        borderColor: line,
         borderRadius: 8,
-        padding: 10,
+        minHeight: 42,
+        fontSize: 14,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
       },
+      disabled: { opacity: 0.5 },
+      pressed: { opacity: 0.8 },
     }),
-    [colors],
+    [colors, compact, controlSurface, layout?.platform, line, surface],
   );
 
   const handleShare = () => {
@@ -221,276 +314,366 @@ export function SharePanel({ theme, agentId }: PluginAgentPanelProps) {
     });
   };
 
+  const shareDisabled =
+    !normalizedRelayOrigin ||
+    !policy ||
+    Boolean(needsKey && !relayKey) ||
+    shareMutation.isPending ||
+    forgetMutation.isPending;
+
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.screen}>
-      <Text style={styles.title}>Share session</Text>
-      <Text style={styles.detail}>{agent?.title ?? agentId}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Advanced sharing settings"
-        accessibilityState={{ expanded: advanced }}
-        onPress={() => setAdvanced(!advanced)}
-      >
-        <Text style={styles.detail}>
-          {advanced ? "▾" : "▸"} Advanced settings
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.screen}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.title}>
+          Share session
         </Text>
-      </Pressable>
-      {advanced ? (
-        <>
-          <View style={styles.picker}>
-            <Text style={styles.detail}>Open room with</Text>
+        <Text numberOfLines={2} style={styles.detail}>
+          {agent?.title ?? "Current session"}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.heading}>
+          <Text accessibilityRole="header" style={styles.label}>
+            Create an invitation
+          </Text>
+          <Text style={styles.detail}>
+            Invite a teammate or client to follow this conversation and respond
+            in their browser.
+          </Text>
+        </View>
+        {relayQuery.isPending && normalizedRelayOrigin ? (
+          <Text accessibilityLiveRegion="polite" style={styles.detail}>
+            Checking relay access…
+          </Text>
+        ) : null}
+        {relayQuery.error ? (
+          <View style={styles.section}>
+            <Text accessibilityRole="alert" style={styles.dangerText}>
+              Could not discover relay access. Check the address in Advanced
+              settings. For an older private relay, select Legacy private relay.
+            </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Choose room client"
-              onPress={() => setClientMenuOpen((open) => !open)}
+              onPress={() => void relayQuery.refetch()}
+              style={({ pressed }) => [
+                styles.action,
+                styles.activeAction,
+                pressed && styles.pressed,
+              ]}
             >
-              <Text style={styles.url}>{selectedPreset.label} ▾</Text>
+              <Text style={styles.label}>Retry relay discovery</Text>
             </Pressable>
-            {isClientMenuOpen ? (
-              <View>
-                {CLIENT_ORIGIN_PRESETS.map((preset) => (
+          </View>
+        ) : null}
+        {advanced && policy?.registration === "open" ? (
+          <Text style={styles.detail}>
+            The public relay requires no registration key.
+          </Text>
+        ) : null}
+        {policy?.registration === "key" && (advanced || needsKey) ? (
+          <View style={styles.section}>
+            <Text style={styles.detail}>
+              {policy.hasSavedKey
+                ? "A key for this private relay is available on this machine."
+                : "This private relay requires a registration key from its operator."}
+            </Text>
+            {(!policy.hasSavedKey || advanced) &&
+            policy.keySource !== "environment" ? (
+              <>
+                <TextInput
+                  accessibilityLabel="Relay registration key"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={setRelayKey}
+                  placeholder={
+                    policy.hasSavedKey
+                      ? "Replacement key (optional)"
+                      : "Registration key"
+                  }
+                  placeholderTextColor={colors.foregroundMuted}
+                  secureTextEntry
+                  style={styles.input}
+                  value={relayKey}
+                />
+                {policy.rememberSupported ? (
                   <Pressable
-                    key={preset.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{
-                      selected: preset.id === clientChoice,
-                    }}
-                    accessibilityLabel={`Use ${preset.label} room client`}
-                    onPress={() => {
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: rememberKey }}
+                    onPress={() => setRememberKey(!rememberKey)}
+                    style={({ pressed }) => [
+                      styles.action,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.label}>
+                      {rememberKey ? "☑" : "☐"} Remember key on this machine
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.detail}>
+                    Enter the key when creating a link. Secure saving is
+                    unavailable on this platform.
+                  </Text>
+                )}
+              </>
+            ) : null}
+            {advanced && policy.hasSavedKey ? (
+              policy.keySource === "environment" ? (
+                <Text style={styles.detail}>
+                  This key is managed by the machine configuration.
+                </Text>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={forgetMutation.isPending || shareMutation.isPending}
+                  onPress={() =>
+                    forgetMutation.mutate({ relayOrigin: policy.relayOrigin })
+                  }
+                  style={({ pressed }) => [
+                    styles.action,
+                    (forgetMutation.isPending || shareMutation.isPending) &&
+                      styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.dangerText}>Forget saved key</Text>
+                </Pressable>
+              )
+            ) : null}
+          </View>
+        ) : null}
+        <View style={styles.row}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create a share link for this agent"
+            accessibilityState={{
+              disabled: shareDisabled,
+              busy: shareMutation.isPending,
+            }}
+            disabled={shareDisabled}
+            onPress={handleShare}
+            style={({ pressed }) => [
+              styles.primary,
+              shareDisabled && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.primaryText}>
+              {shareMutation.isPending ? "Creating link…" : "Create share link"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Advanced sharing settings"
+            accessibilityState={{ expanded: advanced }}
+            onPress={() => setAdvanced(!advanced)}
+            style={({ pressed }) => [
+              styles.action,
+              advanced && styles.activeAction,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.label}>
+              Advanced settings {advanced ? "▾" : "▸"}
+            </Text>
+          </Pressable>
+        </View>
+        {advanced ? (
+          <View style={styles.section}>
+            <Text style={styles.detail}>Settings affect new links only.</Text>
+            <View style={styles.section}>
+              <Text style={styles.label}>Open room with</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Choose room client"
+                accessibilityState={{ expanded: isClientMenuOpen }}
+                onPress={() => setClientMenuOpen((open) => !open)}
+                style={({ pressed }) => [
+                  styles.control,
+                  styles.controlRow,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.label, styles.grow]}>
+                  {selectedPreset.label}
+                </Text>
+                <Text style={styles.detail}>
+                  {isClientMenuOpen ? "▴" : "▾"}
+                </Text>
+              </Pressable>
+              {isClientMenuOpen ? (
+                <View accessibilityRole="radiogroup" style={styles.choices}>
+                  {CLIENT_ORIGIN_PRESETS.map((preset) => (
+                    <Pressable
+                      key={preset.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{
+                        selected: preset.id === clientChoice,
+                      }}
+                      accessibilityLabel={`Use ${preset.label} room client`}
+                      onPress={() => {
+                        updateClientOriginPreference({
+                          choice: preset.id,
+                          customOrigin,
+                        });
+                        setClientMenuOpen(false);
+                      }}
+                      style={({ pressed }) => [
+                        styles.choice,
+                        preset.id === clientChoice && styles.choiceSelected,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.label,
+                          preset.id === clientChoice && styles.choiceText,
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {clientChoice === "custom" ? (
+                <>
+                  <TextInput
+                    accessibilityLabel="Custom room client URL"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    onChangeText={(value) =>
                       updateClientOriginPreference({
-                        choice: preset.id,
-                        customOrigin,
-                      });
-                      setClientMenuOpen(false);
+                        choice: "custom",
+                        customOrigin: value,
+                      })
+                    }
+                    placeholder="https://rooms.example.com"
+                    placeholderTextColor={colors.foregroundMuted}
+                    style={styles.input}
+                    value={customOrigin}
+                  />
+                  {customOriginError ? (
+                    <Text accessibilityRole="alert" style={styles.dangerText}>
+                      Enter an HTTPS URL, or an HTTP loopback URL for local
+                      testing.
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+            </View>
+            <View style={styles.section}>
+              <Text style={styles.label}>Relay for new links</Text>
+              <TextInput
+                accessibilityLabel="Relay endpoint for new rooms"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                onChangeText={(value) => {
+                  setRelayOrigin(value);
+                  setRelayKey("");
+                  try {
+                    localStorage.setItem(RELAY_PREFERENCE_KEY, value);
+                  } catch {
+                    // Preference persistence is optional.
+                  }
+                }}
+                placeholder="Default relay (configured on this machine)"
+                placeholderTextColor={colors.foregroundMuted}
+                style={styles.input}
+                value={relayOrigin}
+              />
+              {relayOriginError ? (
+                <Text accessibilityRole="alert" style={styles.dangerText}>
+                  Enter a WSS URL, or a WS loopback URL for local testing.
+                </Text>
+              ) : null}
+              <Text style={styles.label}>Relay access</Text>
+              <View accessibilityRole="radiogroup" style={styles.choices}>
+                {(["auto", "legacy-key"] as const).map((mode) => (
+                  <Pressable
+                    key={mode}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: relayMode === mode }}
+                    onPress={() => {
+                      setRelayMode(mode);
+                      setRelayKey("");
+                      try {
+                        localStorage.setItem(RELAY_MODE_PREFERENCE_KEY, mode);
+                      } catch {
+                        /* Optional preference. */
+                      }
                     }}
-                    style={styles.pickerOption}
+                    style={({ pressed }) => [
+                      styles.choice,
+                      relayMode === mode && styles.choiceSelected,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <Text
-                      style={
-                        preset.id === clientChoice
-                          ? styles.pickerOptionSelected
-                          : styles.detail
-                      }
+                      style={[
+                        styles.label,
+                        relayMode === mode && styles.choiceText,
+                      ]}
                     >
-                      {preset.id === clientChoice ? "✓ " : ""}
-                      {preset.label}
+                      {mode === "auto"
+                        ? "Automatic discovery"
+                        : "Legacy private relay"}
                     </Text>
                   </Pressable>
                 ))}
               </View>
-            ) : null}
-            {clientChoice === "custom" ? (
-              <>
-                <TextInput
-                  accessibilityLabel="Custom room client URL"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  onChangeText={(value) =>
-                    updateClientOriginPreference({
-                      choice: "custom",
-                      customOrigin: value,
-                    })
-                  }
-                  placeholder="https://rooms.example.com"
-                  placeholderTextColor={colors.foregroundMuted}
-                  style={styles.input}
-                  value={customOrigin}
-                />
-                {customOriginError ? (
-                  <Text style={styles.error}>
-                    Enter an HTTPS URL, or an HTTP loopback URL for local
-                    testing.
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
-          </View>
-          <View style={styles.picker}>
-            <Text style={styles.detail}>Relay for new links</Text>
-            <TextInput
-              accessibilityLabel="Relay endpoint for new rooms"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              onChangeText={(value) => {
-                setRelayOrigin(value);
-                setRelayKey("");
-                try {
-                  localStorage.setItem(RELAY_PREFERENCE_KEY, value);
-                } catch {
-                  // Preference persistence is optional.
-                }
-              }}
-              placeholder="Default relay (configured on this machine)"
-              placeholderTextColor={colors.foregroundMuted}
-              style={styles.input}
-              value={relayOrigin}
-            />
-            {relayOriginError ? (
-              <Text style={styles.error}>
-                Enter a WSS URL, or a WS loopback URL for local testing.
-              </Text>
-            ) : null}
-            <Text style={styles.detail}>Relay access</Text>
-            {(["auto", "legacy-key"] as const).map((mode) => (
-              <Pressable
-                key={mode}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: relayMode === mode }}
-                onPress={() => {
-                  setRelayMode(mode);
-                  setRelayKey("");
-                  try {
-                    localStorage.setItem(RELAY_MODE_PREFERENCE_KEY, mode);
-                  } catch {
-                    /* Optional preference. */
-                  }
-                }}
-              >
-                <Text
-                  style={
-                    relayMode === mode
-                      ? styles.pickerOptionSelected
-                      : styles.detail
-                  }
-                >
-                  {relayMode === mode ? "✓ " : ""}
-                  {mode === "auto"
-                    ? "Automatic discovery"
-                    : "Legacy private relay"}
-                </Text>
-              </Pressable>
-            ))}
-            <Text style={styles.detail}>
-              Use legacy mode only for an older relay that requires a
-              registration key. Settings affect new links only.
-            </Text>
-          </View>
-        </>
-      ) : null}
-      {relayQuery.isPending && normalizedRelayOrigin ? (
-        <Text style={styles.detail}>Checking relay access…</Text>
-      ) : null}
-      {relayQuery.error ? (
-        <View style={{ gap: 8 }}>
-          <Text style={styles.error}>
-            Could not discover relay access. Check the address in Advanced
-            settings. For an older private relay, select Legacy private relay.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void relayQuery.refetch()}
-          >
-            <Text style={styles.detail}>Retry relay discovery</Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {policy?.registration === "open" ? (
-        <Text style={styles.detail}>
-          Public relay · no registration key needed.
-        </Text>
-      ) : null}
-      {policy?.registration === "key" ? (
-        <View style={{ gap: 8 }}>
-          <Text style={styles.detail}>
-            {policy.hasSavedKey
-              ? "Private relay · key available on this machine."
-              : "This private relay requires a registration key from its operator."}
-          </Text>
-          {(!policy.hasSavedKey || advanced) &&
-          policy.keySource !== "environment" ? (
-            <>
-              <TextInput
-                accessibilityLabel="Relay registration key"
-                autoCapitalize="none"
-                autoCorrect={false}
-                onChangeText={setRelayKey}
-                placeholder={
-                  policy.hasSavedKey
-                    ? "Replacement key (optional)"
-                    : "Registration key"
-                }
-                placeholderTextColor={colors.foregroundMuted}
-                secureTextEntry
-                style={styles.input}
-                value={relayKey}
-              />
-              {policy.rememberSupported ? (
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: rememberKey }}
-                  onPress={() => setRememberKey(!rememberKey)}
-                >
-                  <Text style={styles.detail}>
-                    {rememberKey ? "☑" : "☐"} Remember key on this machine
-                  </Text>
-                </Pressable>
-              ) : (
-                <Text style={styles.detail}>
-                  Enter the key when creating a link. Secure saving is
-                  unavailable on this platform.
-                </Text>
-              )}
-            </>
-          ) : null}
-          {advanced && policy.hasSavedKey ? (
-            policy.keySource === "environment" ? (
               <Text style={styles.detail}>
-                This key is managed by the machine configuration.
+                Choose legacy mode for an older relay that requires a
+                registration key.
               </Text>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                disabled={forgetMutation.isPending || shareMutation.isPending}
-                onPress={() =>
-                  forgetMutation.mutate({ relayOrigin: policy.relayOrigin })
-                }
-              >
-                <Text style={styles.revoke}>Forget saved key</Text>
-              </Pressable>
-            )
-          ) : null}
-        </View>
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Create a share link for this agent"
-        disabled={
-          !normalizedRelayOrigin ||
-          !policy ||
-          Boolean(needsKey && !relayKey) ||
-          shareMutation.isPending ||
-          forgetMutation.isPending
-        }
-        onPress={handleShare}
-        style={styles.button}
-      >
-        <Text style={styles.buttonText}>
-          {shareMutation.isPending ? "Minting link…" : "Create share link"}
+            </View>
+          </View>
+        ) : null}
+        {shareMutation.data?.startedServer ? (
+          <Text accessibilityLiveRegion="polite" style={styles.detail}>
+            The local room server started when you created the link.
+          </Text>
+        ) : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={styles.dangerText}>
+            {error instanceof Error
+              ? error.message
+              : "The share link operation failed. Please try again."}
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={styles.section}>
+        <Text accessibilityRole="header" style={styles.label}>
+          Active links
         </Text>
-      </Pressable>
-      {sharesQuery.isLoading ? (
-        <Text style={styles.detail}>Loading share links…</Text>
-      ) : null}
-      {sharesQuery.data?.rooms.length ? (
-        <View style={{ gap: 8 }}>
-          <Text style={styles.detail}>Active links</Text>
-          {sharesQuery.data.rooms.map((room) => (
-            <View key={room.token} style={styles.room}>
-              <Text style={styles.detail}>{room.label}</Text>
-              {/* Selectable so the URL can be copied by hand — the plugin API
-                  exposes no clipboard or toast surface. */}
-              <Text selectable style={styles.url}>
-                {selectedClientOrigin
-                  ? (rebaseRoomUrl(room.url, selectedClientOrigin) ?? room.url)
-                  : room.url}
-              </Text>
-              {confirmingToken === room.token ? (
-                <View style={{ gap: 6 }}>
-                  <Text style={styles.detail}>
-                    Anyone using this link will lose access.
-                  </Text>
+        {sharesQuery.isLoading ? (
+          <Text accessibilityLiveRegion="polite" style={styles.detail}>
+            Loading share links…
+          </Text>
+        ) : null}
+        {sharesQuery.data?.rooms.map((room) => (
+          <View key={room.token} style={styles.card}>
+            <Text style={styles.label}>{room.label}</Text>
+            {/* Keep the complete URL selectable so guests can receive the invitation. */}
+            <Text selectable style={styles.url}>
+              {selectedClientOrigin
+                ? (rebaseRoomUrl(room.url, selectedClientOrigin) ?? room.url)
+                : room.url}
+            </Text>
+            {confirmingToken === room.token ? (
+              <View style={styles.section}>
+                <Text style={styles.detail}>
+                  Anyone using this link will lose access.
+                </Text>
+                <View style={styles.row}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Confirm revoking link for ${room.label}`}
@@ -499,50 +682,51 @@ export function SharePanel({ theme, agentId }: PluginAgentPanelProps) {
                       revokeMutation.mutate({ agentId, token: room.token });
                       setConfirmingToken(null);
                     }}
+                    style={({ pressed }) => [
+                      styles.action,
+                      styles.activeAction,
+                      revokeMutation.isPending && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <Text style={styles.revoke}>
-                      {revokeMutation.isPending
-                        ? "Revoking link…"
-                        : "Confirm revoke"}
-                    </Text>
+                    <Text style={styles.dangerText}>Confirm revoke</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Cancel revoking link for ${room.label}`}
                     disabled={revokeMutation.isPending}
                     onPress={() => setConfirmingToken(null)}
+                    style={({ pressed }) => [
+                      styles.action,
+                      revokeMutation.isPending && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <Text style={styles.detail}>Cancel</Text>
+                    <Text style={styles.label}>Cancel</Text>
                   </Pressable>
                 </View>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Revoke link for ${room.label}`}
-                  disabled={revokeMutation.isPending}
-                  onPress={() => setConfirmingToken(room.token)}
-                >
-                  <Text style={styles.revoke}>Revoke link</Text>
-                </Pressable>
-              )}
-            </View>
-          ))}
-        </View>
-      ) : sharesQuery.isSuccess ? (
-        <Text style={styles.detail}>No active links yet.</Text>
-      ) : null}
-      {shareMutation.data?.startedServer ? (
-        <Text style={styles.detail}>
-          (the local room server was started for you)
-        </Text>
-      ) : null}
-      {error ? (
-        <Text style={styles.error}>
-          {error instanceof Error
-            ? error.message
-            : "The share link operation failed. Please try again."}
-        </Text>
-      ) : null}
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Revoke link for ${room.label}`}
+                disabled={revokeMutation.isPending}
+                onPress={() => setConfirmingToken(room.token)}
+                style={({ pressed }) => [
+                  styles.action,
+                  revokeMutation.isPending && styles.disabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.dangerText}>Revoke link</Text>
+              </Pressable>
+            )}
+          </View>
+        ))}
+        {sharesQuery.isSuccess && !sharesQuery.data.rooms.length ? (
+          <Text style={styles.detail}>No active links yet.</Text>
+        ) : null}
+      </View>
     </ScrollView>
   );
 }

@@ -19,6 +19,7 @@ import {
   type UploadedImage,
   type SubmissionReceipt,
 } from "../../shared/room-attachments.js";
+import { ANSWER_RECEIPTS_CAPABILITY } from "../../shared/room-protocol.js";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -38,6 +39,7 @@ export interface SecureWelcome {
   participants: RoomParticipant[];
   working: boolean;
   images: boolean;
+  answerReceipts: boolean;
 }
 
 export type SecureEvent =
@@ -69,8 +71,9 @@ export interface SecureRoomSession {
     progress: (value: number) => void,
   ): Promise<SubmissionReceipt>;
   readImage(image: RoomImage, signal?: AbortSignal): Promise<Blob>;
-  answer(questionId: string, actionId: string): Promise<void>;
-  answerPrompts(questionId: string, answers: unknown[]): Promise<void>;
+  // Legacy hosts confirm answers through the permission_resolved stream event.
+  answer(questionId: string, actionId: string): Promise<boolean>;
+  answerPrompts(questionId: string, answers: unknown[]): Promise<boolean>;
   close(): void;
 }
 
@@ -247,14 +250,16 @@ function parseWelcome(payload: unknown): SecureWelcome | null {
   const participants = Array.isArray(payload.participants)
     ? payload.participants.filter(isParticipant)
     : [];
+  const capabilities = isObject(payload.capabilities)
+    ? payload.capabilities
+    : null;
   return {
     room: payload.room,
     history,
     participants,
     working: payload.working === true,
-    images:
-      isObject(payload.capabilities) &&
-      payload.capabilities[IMAGE_CAPABILITY] === true,
+    images: capabilities?.[IMAGE_CAPABILITY] === true,
+    answerReceipts: capabilities?.[ANSWER_RECEIPTS_CAPABILITY] === true,
   };
 }
 
@@ -317,6 +322,7 @@ export async function connectSecureRoom(
   let clientSeq = 0;
   const seenIds: string[] = [];
   let imageSupport = false;
+  let answerReceipts = false;
   let closed = false;
   let outgoing = Promise.resolve();
   let queued = 0;
@@ -417,6 +423,7 @@ export async function connectSecureRoom(
           const welcome = parseWelcome(record.payload);
           if (!welcome) throw new Error("invalid secure welcome");
           imageSupport = welcome.images;
+          answerReceipts = welcome.answerReceipts;
           handlers.onWelcome(welcome);
           return;
         }
@@ -515,7 +522,6 @@ export async function connectSecureRoom(
     kind: string,
     payload: Record<string, unknown>,
   ): Promise<unknown> {
-    if (!imageSupport) throw new Error("images_unsupported");
     if (requests.size >= 4) throw new Error("connection_busy");
     const requestId = randomId();
     return new Promise((resolve, reject) => {
@@ -533,6 +539,19 @@ export async function connectSecureRoom(
       });
     });
   }
+
+  async function sendAnswer(
+    kind: "answer" | "answer_prompts",
+    payload: Record<string, unknown>,
+  ): Promise<boolean> {
+    if (answerReceipts) {
+      await request(kind, payload);
+      return true;
+    }
+    await send(kind, payload);
+    return false;
+  }
+
   function receipt(value: unknown): SubmissionReceipt {
     if (
       !isObject(value) ||
@@ -551,6 +570,7 @@ export async function connectSecureRoom(
     submissionKey: string,
     progress: (value: number) => void,
   ): Promise<SubmissionReceipt> {
+    if (!imageSupport) throw new Error("images_unsupported");
     if (textEncoder.encode(message).length > MAX_MESSAGE_BYTES)
       throw new Error("message_too_large");
     try {
@@ -625,6 +645,7 @@ export async function connectSecureRoom(
     image: RoomImage,
     signal?: AbortSignal,
   ): Promise<Blob> {
+    if (!imageSupport) throw new Error("images_unsupported");
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     for (
       let offset = 0;
@@ -662,9 +683,10 @@ export async function connectSecureRoom(
     sendMessage: (message) => send("message", { message }),
     sendImageMessage,
     readImage,
-    answer: (questionId, actionId) => send("answer", { questionId, actionId }),
+    answer: (questionId, actionId) =>
+      sendAnswer("answer", { questionId, actionId }),
     answerPrompts: (questionId, answers) =>
-      send("answer_prompts", { questionId, answers }),
+      sendAnswer("answer_prompts", { questionId, answers }),
     close: () => {
       rejectRequests();
       channel.close();

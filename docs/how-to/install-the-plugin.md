@@ -10,9 +10,9 @@ does not require a separate checkout path or a `roomsPath` configuration file.
 
 ## Requirements
 
-The plugin requires Paseo 0.12.0 or newer within the 0.12 series on both the daemon
-and connected app. All 0.12.x patch releases are accepted without a manifest update;
-0.13 requires a compatibility review. Older versions are unsupported.
+This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
+and connected app. Newer minor releases require a compatibility review. Use
+Node.js 22.16 or later to build the plugin. Guests join rooms in their browser.
 Check the Paseo command that you will use for installation:
 
 ```bash
@@ -32,17 +32,20 @@ Clone a trusted revision, then install the root plugin on the machine that runs 
 git clone https://github.com/Pyratzlabs/paseo-rooms.git ~/paseo-rooms
 ```
 
-The examples below use that local checkout:
+Build from the checkout before installing it. Paseo uses the manifest's build
+commands for managed installations, and directory installations use the bundles
+already present in the checkout.
 
 ```bash
-paseo plugin install "$HOME/paseo-rooms"
-paseo plugin reload paseo-rooms
+cd "$HOME/paseo-rooms"
+npm ci --ignore-scripts --no-audit --no-fund
+npm run verify:plugin-distribution
+paseo plugin install "$PWD"
+paseo plugin ls paseo-rooms
 ```
 
-Paseo runs the manifest's preparation commands, validates the plugin, and then
-activates it. If preparation or startup fails, it keeps the current running
-plugin. Re-run `paseo plugin reload paseo-rooms` after changing a local
-checkout.
+Paseo validates and activates the prepared plugin. After changing the checkout,
+run `npm run build:plugin` and `paseo plugin reload paseo-rooms`.
 
 ## Verify
 
@@ -79,9 +82,8 @@ paseo plugin reload paseo-rooms
 Keep using the directory shown by `paseo plugin ls`; adjust the path above if
 you installed elsewhere. Do not install the same plugin ID again to update it.
 Prepare dependencies and matching distribution bundles before reloading a
-changed directory checkout. The install manifest also performs these steps
-when a directory is first installed.
-The unqualified name `paseo-rooms` is not a published npm package.
+changed directory checkout. Reloading stops the local room runtime and ends its
+active rooms.
 
 Changes to default origins apply to new links. An explicitly saved relay or
 client in Advanced settings remains selected until you change it.

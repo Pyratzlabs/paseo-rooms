@@ -2,20 +2,21 @@
 
 The **Share session** Paseo extension and its laptop-side room runtime are
 distributed together from the repository root. The root `paseo-plugin.json`
-prepares the exact monorepo revision before Paseo validates, compiles, and
-activates the plugin.
+declares how to prepare the monorepo for managed installations.
 
 ## Install
 
-Paseo 0.12.0 or newer within the 0.12 series is required on both the daemon and
-connected app. All 0.12.x patch releases are accepted; 0.13 requires a compatibility
-review. Older versions are unsupported. The supported installation path is a
-trusted local checkout:
+This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
+and connected app. Newer minor releases require a compatibility review. Build
+from a trusted local checkout before installing:
 
 ```sh
+cd /path/to/paseo-rooms
 paseo --version
-paseo plugin install /path/to/paseo-rooms
-paseo plugin status paseo-rooms
+npm ci --ignore-scripts --no-audit --no-fund
+npm run verify:plugin-distribution
+paseo plugin install "$PWD"
+paseo plugin ls paseo-rooms
 ```
 
 The plugin owns the room server in its daemon-side process. It starts one
@@ -24,9 +25,8 @@ keeps the admin token server-side, and closes the listener when Paseo reloads, u
 or timed-out connection closes the listener so sharing can be retried. No
 checkout path, detached child process, or `roomsPath` configuration is required.
 
-After changing that checkout, apply it with `paseo plugin reload paseo-rooms`.
-Git-hosted release installation and package management are deliberately
-postponed until there is a stable release workflow.
+After changing that checkout, run `npm run build:plugin` and
+`paseo plugin reload paseo-rooms`.
 
 ## Runtime settings
 
@@ -63,7 +63,7 @@ is parsed as dotenv data, not executed as a shell script.
 ## Updates and debugging
 
 ```sh
-paseo plugin update paseo-rooms
+paseo plugin ls paseo-rooms
 paseo plugin logs paseo-rooms
 ```
 
@@ -78,5 +78,5 @@ restarts the in-memory room runtime, so existing share links are invalidated.
 `server/plugin.js` artifacts. The root runtime entries load those artifacts.
 This preserves the monorepo layout while satisfying Paseo's directory
 boundaries; the browser bundle never contains the local room server.
-The manifest runs this build before verification on installation and reload.
-Edit the workspace sources, not the generated bundles.
+Directory installs and reloads use the current build output. Edit the workspace
+sources and regenerate the bundles before reloading.

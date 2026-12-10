@@ -35,7 +35,7 @@ test("secure stream parser distinguishes supported, unsupported, and malformed e
 });
 
 test(
-  "browser secure client uses ACK chunks, lazy reads and stable SDK receipts over a real encrypted socket",
+  "browser secure client handles question and image receipts over an encrypted socket",
   { timeout: 8000 },
   async () => {
     const { WebSocketServer } = await import("ws");
@@ -52,6 +52,7 @@ test(
     assert.ok(typeof address === "object" && address);
     let sent = 0;
     let allowed = false;
+    const answers: unknown[] = [];
     let metadata: import("../shared/room-attachments.js").RoomImage | undefined;
     wss.on("connection", (ws, req) => {
       void openSecureRoomSocket(
@@ -67,7 +68,11 @@ test(
           onClose: (handler) => ws.on("close", handler),
         },
         () => allowed,
-        async () => true,
+        async (_room, questionId, payload) => {
+          if (questionId === "stale") return false;
+          answers.push(payload);
+          return true;
+        },
         {
           agentInfo: async () => null,
           fetchFullHistory: async () => [],
@@ -125,6 +130,7 @@ test(
       {
         onWelcome(value) {
           assert.equal(value.images, true);
+          assert.equal(value.answerReceipts, true);
           ready();
         },
         onEvent() {},
@@ -136,6 +142,17 @@ test(
     );
     try {
       await welcomed;
+      await assert.rejects(
+        session.answer("stale", "approve"),
+        /answer_rejected/,
+      );
+      assert.equal(await session.answer("approval", "approve"), true);
+      const prompts = [{ questionIndex: 0, optionLabels: ["Proceed"] }];
+      assert.equal(await session.answerPrompts("prompt", prompts), true);
+      assert.deepEqual(answers, [
+        { actionId: "approve" },
+        { answers: prompts },
+      ]);
       await assert.rejects(
         session.sendMessage("x".repeat(70 * 1024)),
         /message_too_large/,
@@ -182,6 +199,173 @@ test(
       session.close();
       closeSecureRoom(room.token);
       deleteRoom(room.token);
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+    }
+  },
+);
+
+test(
+  "answer receipts work without image support and preserve the legacy answer payload",
+  { timeout: 5000 },
+  async () => {
+    const { WebSocketServer } = await import("ws");
+    const { createDaemonChannel, exportPublicKey, generateKeyPair } =
+      await import("../src/paseo-e2ee.js");
+    const { ANSWER_RECEIPTS_CAPABILITY } =
+      await import("../shared/room-protocol.js");
+    const { connectSecureRoom } =
+      await import("../web/src/secure-room-client.js");
+    const hostKeyPair = generateKeyPair();
+    const wss = new WebSocketServer({ port: 0 });
+    await new Promise<void>((resolve) => wss.once("listening", resolve));
+    const address = wss.address();
+    assert.ok(typeof address === "object" && address);
+    const received = new Map<string, Record<string, unknown>>();
+    const serverTasks: Promise<unknown>[] = [];
+    wss.on("connection", (ws, req) => {
+      const roomId = req.url!.split("/")[3];
+      const receipts = roomId === "receipts";
+      let seq = 0;
+      const transport: import("../src/paseo-e2ee.js").Transport = {
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send(data) {
+          ws.send(
+            JSON.stringify({
+              v: 2,
+              type: typeof data === "string" ? "handshake" : "secure",
+              data: Buffer.from(
+                typeof data === "string"
+                  ? new TextEncoder().encode(data).buffer
+                  : data,
+              ).toString("base64url"),
+            }),
+          );
+        },
+        close(code, reason) {
+          ws.close(code, reason);
+        },
+      };
+      ws.on("message", (raw) => {
+        const outer = JSON.parse(raw.toString());
+        const bytes = Buffer.from(outer.data, "base64url");
+        const isBinary = outer.type === "secure";
+        transport.onmessage?.({
+          data: isBinary ? Uint8Array.from(bytes).buffer : bytes.toString(),
+          isBinary,
+        });
+      });
+      const channel = createDaemonChannel(transport, hostKeyPair, {
+        onmessage(data) {
+          const record = JSON.parse(
+            new TextDecoder().decode(data as ArrayBuffer),
+          );
+          if (record.kind === "join") {
+            serverTasks.push(
+              send("welcome", {
+                room: {},
+                ...(receipts
+                  ? { capabilities: { [ANSWER_RECEIPTS_CAPABILITY]: true } }
+                  : {}),
+              }),
+            );
+          } else {
+            received.set(roomId, record.payload);
+            serverTasks.push(
+              send(
+                receipts ? "response" : "stream",
+                receipts
+                  ? { requestId: record.payload.requestId, ok: true }
+                  : {
+                      type: "stream",
+                      event: {
+                        type: "permission_resolved",
+                        requestId: "question",
+                      },
+                    },
+              ),
+            );
+          }
+        },
+      });
+      async function send(kind: string, payload: unknown) {
+        const host = await channel;
+        const record = {
+          v: 2,
+          sessionId: roomId,
+          seq: ++seq,
+          id: String(seq),
+          kind,
+          payload,
+        };
+        await host.send(
+          new TextEncoder().encode(JSON.stringify(record)).buffer,
+        );
+      }
+    });
+    try {
+      for (const roomId of ["receipts", "legacy"]) {
+        let receivedWelcome!: (
+          value: import("../web/src/secure-room-client.js").SecureWelcome,
+        ) => void;
+        const welcome = new Promise<
+          import("../web/src/secure-room-client.js").SecureWelcome
+        >((resolve) => {
+          receivedWelcome = resolve;
+        });
+        let resolvedQuestion!: () => void;
+        const resolved = new Promise<void>((resolve) => {
+          resolvedQuestion = resolve;
+        });
+        const session = await connectSecureRoom(
+          {
+            routeId: roomId,
+            inviteSecret: "test",
+            hostPublicKey: exportPublicKey(hostKeyPair.publicKey),
+            relayOrigin: `ws://127.0.0.1:${address.port}`,
+          },
+          "Guest",
+          {
+            onWelcome: receivedWelcome,
+            onEvent(event) {
+              if (
+                event.type === "stream" &&
+                event.event.type === "permission_resolved"
+              )
+                resolvedQuestion();
+            },
+            onClose() {},
+            onError() {},
+          },
+        );
+        try {
+          const value = await welcome;
+          assert.equal(value.images, false);
+          assert.equal(value.answerReceipts, roomId === "receipts");
+          assert.equal(
+            await session.answer("question", "approve"),
+            roomId === "receipts",
+          );
+          if (roomId === "legacy") await resolved;
+          const payload = received.get(roomId);
+          assert.ok(payload);
+          const { requestId, ...answer } = payload;
+          assert.equal(
+            typeof requestId,
+            roomId === "receipts" ? "string" : "undefined",
+          );
+          assert.deepEqual(answer, {
+            questionId: "question",
+            actionId: "approve",
+          });
+        } finally {
+          session.close();
+        }
+      }
+      await Promise.all(serverTasks);
+    } finally {
+      for (const socket of wss.clients) socket.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
   },

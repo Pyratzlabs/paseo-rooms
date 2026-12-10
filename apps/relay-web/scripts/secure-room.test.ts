@@ -17,6 +17,7 @@ class MemorySocket implements RoomSocket {
   private readonly closeHandlers: Array<() => void> = [];
   closed = false;
   closeCode: number | undefined;
+  deferCloseHandlers = false;
 
   send(data: string): void {
     if (!this.closed) this.peer?.receive(data);
@@ -26,8 +27,12 @@ class MemorySocket implements RoomSocket {
     if (this.closed) return;
     this.closed = true;
     this.closeCode = code;
-    for (const handler of this.closeHandlers) handler();
+    if (!this.deferCloseHandlers) this.flushCloseHandlers();
     if (this.peer && !this.peer.closed) this.peer.close(code);
+  }
+
+  flushCloseHandlers(): void {
+    for (const handler of this.closeHandlers.splice(0)) handler();
   }
 
   onClose(handler: () => void): void {
@@ -174,29 +179,40 @@ test("a static client base path is retained without a duplicate slash", () => {
   }
 });
 
+type TestTimelineEvent = Parameters<
+  Parameters<SecureRoomDeps["subscribeAgent"]>[1]
+>[0]["event"];
+
 function fakeDependencies(): {
   deps: SecureRoomDeps;
   sentMessages: string[];
-  publish(
-    event:
-      | { type: "turn_started"; provider: string }
-      | { type: "replacement"; epoch: string },
-  ): void;
+  publish(event: TestTimelineEvent): void;
 } {
   let subscriber: Parameters<SecureRoomDeps["subscribeAgent"]>[1] | null = null;
   const sentMessages: string[] = [];
   return {
     sentMessages,
     publish(event) {
-      if (event.type === "replacement") {
-        subscriber?.({ agentId: "agent", event });
-        return;
+      switch (event.type) {
+        case "subscription_restored":
+          subscriber?.({ agentId: "agent", subscriptionId: "restored", event });
+          break;
+        case "replacement":
+          subscriber?.({ agentId: "agent", event });
+          break;
+        case "rewind":
+          subscriber?.({ agentId: "agent", event });
+          break;
+        case "error":
+          subscriber?.({ agentId: "agent", event });
+          break;
+        default:
+          subscriber?.({
+            agentId: "agent",
+            event,
+            timestamp: "2026-08-31T00:00:01.000Z",
+          });
       }
-      subscriber?.({
-        agentId: "agent",
-        event,
-        timestamp: "2026-08-31T00:00:01.000Z",
-      });
     },
     deps: {
       agentInfo: async () => ({
@@ -232,7 +248,7 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
   const answers: Array<{ questionId: string; payload: unknown }> = [];
   const answerQuestion: AnswerQuestion = async (_room, questionId, payload) => {
     answers.push({ questionId, payload });
-    return true;
+    return questionId !== "closed-question";
   };
 
   try {
@@ -264,6 +280,7 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
 
     const welcome = await received.next();
     assert.equal(welcome.kind, "welcome");
+    assert.deepEqual(welcome.payload.capabilities, { answerReceipts: true });
     assert.equal(
       (welcome.payload.room as { label?: string }).label,
       "Test room",
@@ -322,6 +339,7 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
           kind: "answer_prompts",
           payload: {
             questionId: "prompt-question",
+            requestId: "accepted-request",
             answers: [
               {
                 questionIndex: 0,
@@ -345,6 +363,36 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
           },
         ],
       },
+    });
+
+    const accepted = await received.next();
+    assert.equal(accepted.kind, "response");
+    assert.deepEqual(accepted.payload, {
+      requestId: "accepted-request",
+      ok: true,
+    });
+    await channel.send(
+      encoder.encode(
+        JSON.stringify({
+          v: 2,
+          sessionId: welcome.sessionId,
+          seq: 4,
+          id: "closed-answer",
+          kind: "answer",
+          payload: {
+            questionId: "closed-question",
+            requestId: "rejected-request",
+            actionId: "implement",
+          },
+        }),
+      ).buffer,
+    );
+    const rejected = await received.next();
+    assert.equal(rejected.kind, "response");
+    assert.deepEqual(rejected.payload, {
+      requestId: "rejected-request",
+      ok: false,
+      code: "answer_rejected",
     });
 
     fake.publish({ type: "turn_started", provider: "paseo" });
@@ -411,17 +459,44 @@ test("secure room bounds an oversized welcome history without dropping the clien
   }
 });
 
-test("Paseo timeline replacement disconnects guests so rejoining fetches fresh history", async () => {
+test("Paseo timeline changes reconnect guests to a fresh redacted history and pending questions", async () => {
   const room = createRoom("agent", "Replacement room");
   const fake = fakeDependencies();
+  const events: TestTimelineEvent[] = [
+    { type: "replacement", epoch: "new-epoch" },
+    { type: "rewind", epoch: "new-epoch", seq: 4, retireFromSeq: 2 },
+    { type: "subscription_restored" },
+    { type: "error", error: "lost observation" },
+  ];
   try {
-    for (const text of ["previous", "replacement history"]) {
+    for (const event of events) {
+      const text = event.type;
       const [serverSocket, browserSocket] = socketPair();
       const received = receivedRecords();
+      fake.deps.listRoomQuestions = async () => [
+        {
+          id: `pending-${event.type}`,
+          kind: "question",
+          title: "Pending question",
+          description: null,
+          actions: [],
+          prompts: [],
+          plan: null,
+        },
+      ];
       fake.deps.fetchFullHistory = async () => [
         {
           item: { type: "message", text },
           timestamp: "2026-09-22T00:00:00.000Z",
+        },
+        {
+          item: {
+            type: "tool_call",
+            name: "request_user_input",
+            status: "completed",
+            detail: { type: "plain_text", text: "private host answer" },
+          },
+          timestamp: "2026-09-22T00:00:01.000Z",
         },
       ];
       const opened = openSecureRoomSocket(
@@ -450,11 +525,25 @@ test("Paseo timeline replacement disconnects guests so rejoining fetches fresh h
       );
       const welcome = await received.next();
       assert.equal(welcome.kind, "welcome");
+      assert.deepEqual(welcome.payload.history, [
+        {
+          item: { type: "message", text },
+          timestamp: "2026-09-22T00:00:00.000Z",
+        },
+        {
+          item: {
+            type: "tool_call",
+            name: "request_user_input",
+            status: "completed",
+          },
+          timestamp: "2026-09-22T00:00:01.000Z",
+        },
+      ]);
       assert.deepEqual(
-        welcome.payload.history,
-        await fake.deps.fetchFullHistory("agent"),
+        (welcome.payload.room as { questions: unknown[] }).questions,
+        await fake.deps.listRoomQuestions("agent"),
       );
-      fake.publish({ type: "replacement", epoch: "new-epoch" });
+      fake.publish(event);
       await waitFor(() => browserSocket.closed);
     }
   } finally {
@@ -462,6 +551,103 @@ test("Paseo timeline replacement disconnects guests so rejoining fetches fresh h
     deleteRoom(room.token);
   }
 });
+
+test(
+  "a guest authenticating during timeline replacement bypasses delayed close callbacks",
+  { timeout: 5_000 },
+  async () => {
+    const room = createRoom("agent", "Replacement during handshake");
+    const fake = fakeDependencies();
+    const subscribe = fake.deps.subscribeAgent;
+    const handlers: Parameters<SecureRoomDeps["subscribeAgent"]>[1][] = [];
+    const sockets: MemorySocket[] = [];
+    let unsubscribed = 0;
+    fake.deps.subscribeAgent = async (agentId, handler) => {
+      handlers.push(handler);
+      const unsubscribe = await subscribe(agentId, handler);
+      return () => {
+        unsubscribed++;
+        unsubscribe();
+      };
+    };
+    async function connect(displayName: string) {
+      const [serverSocket, browserSocket] = socketPair();
+      sockets.push(serverSocket);
+      const received = receivedRecords();
+      const opened = openSecureRoomSocket(
+        `/v2/rooms/${room.token}/ws`,
+        serverSocket,
+        () => true,
+        async () => true,
+        fake.deps,
+      );
+      const channel = await createClientChannel(
+        browserTransport(browserSocket),
+        room.hostPublicKey,
+        { onmessage: received.onmessage, onerror() {} },
+      );
+      assert.equal(await opened, true);
+      return {
+        serverSocket,
+        socket: browserSocket,
+        received,
+        join: () =>
+          channel.send(
+            encoder.encode(
+              JSON.stringify({
+                v: 2,
+                kind: "join",
+                joinAttemptId: displayName,
+                inviteSecret: room.inviteSecret,
+                displayName,
+              }),
+            ).buffer,
+          ),
+      };
+    }
+    try {
+      const first = await connect("Alice");
+      await first.join();
+      const oldWelcome = await first.received.next();
+      assert.equal(oldWelcome.kind, "welcome");
+      const joining = await connect("Sam");
+      first.serverSocket.deferCloseHandlers = true;
+      fake.publish({ type: "replacement", epoch: "new-epoch" });
+      assert.equal(first.socket.closed, true);
+      await joining.join();
+      const welcome = await joining.received.next();
+      assert.equal(welcome.kind, "welcome");
+      assert.notEqual(welcome.sessionId, oldWelcome.sessionId);
+      assert.equal(unsubscribed, 1);
+      assert.equal(handlers.length, 2);
+
+      first.serverSocket.flushCloseHandlers();
+      handlers[0]({
+        agentId: "agent",
+        event: { type: "replacement", epoch: "stale-callback" },
+      });
+      const next = await connect("Jo");
+      await next.join();
+      const nextWelcome = await next.received.next();
+      assert.equal(nextWelcome.kind, "welcome");
+      assert.equal(nextWelcome.sessionId, welcome.sessionId);
+      assert.equal(handlers.length, 2);
+
+      assert.equal((await next.received.next()).kind, "presence");
+      assert.equal((await joining.received.next()).kind, "presence");
+      fake.publish({ type: "turn_started", provider: "paseo" });
+      assert.equal((await next.received.next()).kind, "event");
+      closeSecureRoom(room.token);
+      assert.equal(joining.socket.closed, true);
+      assert.equal(next.socket.closed, true);
+      assert.equal(unsubscribed, 2);
+    } finally {
+      closeSecureRoom(room.token);
+      deleteRoom(room.token);
+      for (const socket of sockets) socket.flushCloseHandlers();
+    }
+  },
+);
 
 test("secure room rejects an encrypted join with the wrong invite", async () => {
   const room = createRoom("agent", "Test room");
@@ -847,6 +1033,7 @@ test(
   async () => {
     const room = createRoom("agent", "slow join"),
       fake = fakeDependencies();
+    const subscribe = fake.deps.subscribeAgent;
     let subscribed = 0,
       unsubscribed = 0,
       finish!: () => void;
@@ -891,14 +1078,18 @@ test(
       }
       await waitFor(() => subscribed === 1);
       for (const channel of channels) channel.close();
-      finish();
-      await waitFor(() => unsubscribed === 1);
       assert.equal(subscribed, 1);
-      fake.deps.subscribeAgent = async () => () => {};
+      fake.deps.subscribeAgent = subscribe;
       const next = await imageTestGuest(room, fake.deps);
       assert.equal(next.welcome.kind, "welcome");
+      finish();
+      await waitFor(() => unsubscribed === 1);
+      assert.equal((await next.received.next()).kind, "presence");
+      fake.publish({ type: "turn_started", provider: "paseo" });
+      assert.equal((await next.received.next()).kind, "event");
       next.channel.close();
     } finally {
+      finish?.();
       for (const channel of channels) channel.close();
       closeSecureRoom(room.token);
       deleteRoom(room.token);

@@ -3,7 +3,7 @@ import type * as Preset from "@docusaurus/preset-classic";
 
 const config: Config = {
   title: "Paseo Rooms",
-  tagline: "Collaborative agent work",
+  tagline: "Share a live coding session",
   favicon: "img/favicon.svg",
   url: "https://paseo-rooms.pyratz.com",
   baseUrl: "/docs/",
@@ -28,20 +28,27 @@ const config: Config = {
     ],
   ],
   themeConfig: {
+    colorMode: { respectPrefersColorScheme: true },
     navbar: {
       title: "Paseo Rooms",
       logo: { alt: "Paseo Rooms", src: "img/logo.svg" },
       items: [
-        { to: "/", label: "Documentation", position: "left" },
         {
-          href: "https://paseo-rooms.pyratz.com/",
-          label: "Product",
-          position: "right",
+          to: "/",
+          label: "Manual",
+          position: "left",
+          className: "rooms-doc-manual-link",
         },
         {
           href: "https://github.com/Pyratzlabs/paseo-rooms",
-          label: "Source",
+          label: "GitHub",
           position: "right",
+        },
+        {
+          href: "https://paseo-rooms.pyratz.com/",
+          label: "Open Paseo Rooms",
+          position: "right",
+          className: "rooms-doc-product-link",
         },
       ],
     },

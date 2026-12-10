@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   createPaseoClient,
   type PaseoAgentHandle,
   type PaseoAgentTimelineEvent,
   type PaseoClient,
 } from "@getpaseo/client";
+import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
   buildRoomQuestionUpdatedInput,
   projectRoomQuestion,
@@ -14,11 +16,17 @@ import {
 
 const PASEO_URL = process.env.PASEO_URL ?? "ws://127.0.0.1:6767/ws";
 const PASEO_PASSWORD = process.env.PASEO_PASSWORD;
+const QUESTION_RESPONSE_TIMEOUT_MS = 15_000;
+
+interface DispatchConnection {
+  connect(): Promise<void>;
+  close(): Promise<void>;
+}
 
 let client: PaseoClient | null = null;
 let connecting: Promise<PaseoClient> | null = null;
 const pendingConnections = new Map<PaseoClient, () => void>();
-const dispatchConnections = new Map<PaseoClient, () => void>();
+const dispatchConnections = new Map<DispatchConnection, () => void>();
 let connectionEpoch = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryWake: (() => void) | null = null;
@@ -232,8 +240,14 @@ export async function sendToAgent(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal) {
-    await withIsolatedConnection(agentId, signal, (agent) =>
-      agent.send(text, options),
+    await withIsolatedConnection(
+      signal,
+      () => createPaseoClient({
+        url: PASEO_URL,
+        password: PASEO_PASSWORD,
+        reconnect: { enabled: false },
+      }),
+      (isolated) => isolated.agents.ref(agentId).send(text, options),
     );
     return;
   }
@@ -242,17 +256,13 @@ export async function sendToAgent(
 }
 
 /** An abort closes only this dispatch's transport, never room subscriptions. */
-async function withIsolatedConnection<T>(
-  agentId: string,
-  signal: AbortSignal,
-  operation: (agent: PaseoAgentHandle, checkActive: () => void) => Promise<T>,
+async function withIsolatedConnection<C extends DispatchConnection, T>(
+  signal: AbortSignal | undefined,
+  createConnection: () => C,
+  operation: (connection: C, checkActive: () => void) => Promise<T>,
 ): Promise<T> {
-  if (signal.aborted) throw new Error("message_send_aborted");
-  const isolated = createPaseoClient({
-    url: PASEO_URL,
-    password: PASEO_PASSWORD,
-    reconnect: { enabled: false },
-  });
+  if (signal?.aborted) throw new Error("message_send_aborted");
+  const isolated = createConnection();
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -269,21 +279,21 @@ async function withIsolatedConnection<T>(
     close();
     rejectCancellation(new Error("message_send_aborted"));
   };
-  signal.addEventListener("abort", cancel, { once: true });
+  signal?.addEventListener("abort", cancel, { once: true });
   dispatchConnections.set(isolated, cancel);
   try {
     // Closing this SDK version does not reject an unresolved connect().
     await Promise.race([isolated.connect(), canceled]);
     const checkActive = () => {
-      if (signal.aborted || closed) throw new Error("message_send_aborted");
+      if (signal?.aborted || closed) throw new Error("message_send_aborted");
     };
     checkActive();
     return await Promise.race([
-      operation(isolated.agents.ref(agentId), checkActive),
+      operation(isolated, checkActive),
       canceled,
     ]);
   } finally {
-    signal.removeEventListener("abort", cancel);
+    signal?.removeEventListener("abort", cancel);
     dispatchConnections.delete(isolated);
     close();
   }
@@ -328,21 +338,30 @@ export async function answerRoomQuestion(
   response: { actionId?: unknown; answers?: RoomQuestionResponse["answers"] },
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (signal) {
-    return withIsolatedConnection(agentId, signal, (agent, checkActive) =>
-      answerWithAgent(agent, requestId, response, checkActive),
-    );
-  }
-  return answerWithAgent(await getAgentHandle(agentId), requestId, response);
+  // The public handle only confirms transport delivery. Use the pinned SDK's
+  // correlated permission response before acknowledging the guest's answer.
+  return withIsolatedConnection(
+    signal,
+    () => new DaemonClient({
+      url: PASEO_URL,
+      password: PASEO_PASSWORD,
+      clientId: randomUUID(),
+      clientType: "cli",
+      reconnect: { enabled: false },
+    }),
+    (daemon, checkActive) =>
+      answerWithDaemon(daemon, agentId, requestId, response, checkActive),
+  );
 }
 
-async function answerWithAgent(
-  agent: PaseoAgentHandle,
+async function answerWithDaemon(
+  daemon: DaemonClient,
+  agentId: string,
   requestId: string,
   response: { actionId?: unknown; answers?: RoomQuestionResponse["answers"] },
-  checkActive: () => void = () => {},
+  checkActive: () => void,
 ): Promise<boolean> {
-  const snapshot = await agent.refresh();
+  const snapshot = await daemon.fetchAgent({ agentId });
   checkActive();
   const request = snapshot?.agent.pendingPermissions.find(
     (pending) => pending.id === requestId,
@@ -355,11 +374,13 @@ async function answerWithAgent(
     : roomQuestionActionBehavior(request, actionId);
   if (!behavior) return false;
   checkActive();
-  await agent.respondToPermission({
+  await daemon.respondToPermissionAndWait(
+    agentId,
     requestId,
-    response: updatedInput
+    updatedInput
       ? { behavior: "allow", updatedInput }
       : { behavior, selectedActionId: actionId as string },
-  });
+    QUESTION_RESPONSE_TIMEOUT_MS,
+  );
   return true;
 }
