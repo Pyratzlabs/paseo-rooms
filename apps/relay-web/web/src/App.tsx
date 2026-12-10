@@ -24,7 +24,8 @@ import { Timeline } from "./components/Timeline";
 import { Composer } from "./components/Composer";
 import { NameGate } from "./components/NameGate";
 import { Participants, ParticipantsMenu } from "./components/Participants";
-import { IntelligenceBrand, RoomMark } from "./components/RoomMark";
+import { RoomHeader } from "./components/RoomHeader";
+import { RoomMark } from "./components/RoomMark";
 import { RoomImageCache } from "./image-cache";
 import {
   configuredRelayTarget,
@@ -426,16 +427,7 @@ export default function App() {
   if (!name)
     return (
       <div className="app onboarding-app">
-        <header className="room-header">
-          <div className="header">
-            <RoomMark />
-            <div className="title-wrap">
-              <span className="room-brand">Paseo Rooms</span>
-              <h1>{room?.label || "Shared session invitation"}</h1>
-            </div>
-            <IntelligenceBrand />
-          </div>
-        </header>
+        <RoomHeader title={room?.label || "Shared session invitation"} />
         <NameGate onContinue={setName} />
       </div>
     );
@@ -447,21 +439,17 @@ export default function App() {
         : "Connecting…";
   return (
     <div className="app live-room">
-      <header className="room-header">
-        <div className="header">
-          <RoomMark />
-          <div className="title-wrap">
-            <span className="room-brand">Paseo Rooms</span>
-            <h1>{room?.label || "Shared session"}</h1>
-          </div>
-          <span className={`connection-status ${state}`} aria-live="polite">
-            <i className="dot" aria-hidden="true" />
-            {liveText}
-          </span>
-          <ParticipantsMenu participants={participants} />
-          <IntelligenceBrand />
-        </div>
-      </header>
+      <RoomHeader title={room?.label || "Shared session"}>
+        <span
+          className={`connection-status ${state}`}
+          aria-live="polite"
+          title={liveText}
+        >
+          <i className="dot" aria-hidden="true" />
+          <span className="connection-status-text">{liveText}</span>
+        </span>
+        <ParticipantsMenu participants={participants} />
+      </RoomHeader>
       <div className="room-body">
         <Participants participants={participants} />
         <div className="room-thread">

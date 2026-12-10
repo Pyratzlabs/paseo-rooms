@@ -1,0 +1,201 @@
+.intelligence-switcher {
+  position: relative;
+}
+.intelligence-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.intelligence-trigger:hover,
+.intelligence-trigger[aria-expanded="true"] {
+  background: var(--accent-surface);
+}
+.intelligence-wordmark strong {
+  font-weight: 800;
+}
+.intelligence-trigger-mark {
+  display: grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: #db0000;
+}
+.intelligence-chevron,
+.intelligence-arrow {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+.intelligence-trigger[aria-expanded="true"] .intelligence-chevron {
+  transform: rotate(180deg);
+}
+.intelligence-dropdown {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(400px, calc(100vw - 32px));
+  padding-block-start: 10px;
+}
+.intelligence-dropdown[hidden] {
+  display: none;
+}
+.intelligence-dropdown-panel {
+  max-height: min(460px, calc(100dvh - 86px));
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface-0);
+  box-shadow:
+    0 4px 12px #17141e15,
+    0 24px 56px #17141e25;
+}
+.intelligence-dropdown a {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 11px;
+  color: var(--text);
+  text-decoration: none;
+}
+.intelligence-dropdown a:focus-visible {
+  outline-offset: -2px;
+}
+.intelligence-dropdown .intelligence-home {
+  min-height: 63px;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--accent-surface);
+}
+.intelligence-dropdown .intelligence-home:hover {
+  background: color-mix(in srgb, var(--accent-surface), var(--accent) 10%);
+}
+.intelligence-home-mark,
+.intelligence-app-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.intelligence-home-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #db0000;
+  color: #fff;
+}
+.intelligence-home-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.intelligence-home-title {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.intelligence-home-title strong {
+  font-weight: 750;
+}
+.intelligence-home-title span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.intelligence-apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.intelligence-apps li {
+  position: relative;
+  min-width: 0;
+}
+.intelligence-apps a {
+  min-height: 49px;
+  gap: 8px;
+  padding: 5px 7px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.intelligence-apps a:hover {
+  background: var(--surface-2);
+}
+.intelligence-app-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 750;
+}
+.intelligence-app-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.intelligence-app-tooltip {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 100%;
+  inset-inline-start: 7px;
+  width: min(250px, calc(100vw - 46px));
+  padding-block-end: 5px;
+  color: var(--surface-0);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.intelligence-apps li:nth-child(even) .intelligence-app-tooltip {
+  inset-inline-start: auto;
+  inset-inline-end: 7px;
+}
+.intelligence-app-tooltip > span {
+  display: block;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--text);
+  box-shadow: 0 4px 12px #17141e26;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intelligence-chevron {
+    transition: transform 140ms ease;
+  }
+}
+@media (max-width: 540px) {
+  .intelligence-switcher {
+    position: static;
+  }
+  .intelligence-trigger {
+    gap: 3px;
+    padding-inline: 8px;
+  }
+  .intelligence-wordmark {
+    display: none;
+  }
+  .intelligence-chevron {
+    width: 13px;
+    height: 13px;
+  }
+  .intelligence-dropdown {
+    inset-block-start: calc(50% + 22px);
+    inset-inline: 0;
+    width: auto;
+    padding-block-start: 14px;
+  }
+}
