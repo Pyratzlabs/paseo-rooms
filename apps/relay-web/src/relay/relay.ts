@@ -23,6 +23,7 @@ import {
   MAX_V2_RECORD_BYTES,
   FORWARDED_REQUEST_HEADERS,
   frameRoutes,
+  isProtectedRoomRoute,
   matchPublicRoute,
   parseLaptopFrame,
   parseV2OuterRecord,
@@ -715,7 +716,11 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
         );
       }
       if (req.method === "GET" && parts[0] === "r" && parts.length === 2) {
-        if (!routeFor(parts[1])) return plain(res, 404, "not found");
+        const token = parts[1];
+        if (!isProtectedRoomRoute(token) && !routeFor(token))
+          return plain(res, 404, "not found");
+        // The encrypted client can reconnect when its host re-registers. The
+        // static shell carries no room data and does not authorize an upgrade.
         return void (
           staticDocument(res, "room.html") || plain(res, 404, "not found")
         );

@@ -131,6 +131,14 @@ function isStringArray(value: unknown): value is string[] {
 const ROUTE_TOKEN_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const V2_ROUTE_ID_RE = /^(?:o_)?[A-Za-z0-9_-]{43}$/;
 
+export function isProtectedRoomRoute(routeId: string): boolean {
+  return (
+    routeId.length === 45 &&
+    routeId.startsWith("o_") &&
+    V2_ROUTE_ID_RE.test(routeId)
+  );
+}
+
 export function isRouteToken(value: unknown): value is string {
   return typeof value === "string" && ROUTE_TOKEN_RE.test(value);
 }
