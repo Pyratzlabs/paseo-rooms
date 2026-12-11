@@ -1,3 +1,8 @@
+import { ROOM_NOTES_TOOL } from "../shared/private-room-note.js";
+import {
+  HOST_ROSTER_TOOL,
+  ROOM_CONNECTOR_TOOLS,
+} from "../shared/room-connector-tools.js";
 import { projectRoomQuestion } from "./questions.js";
 
 const questionTools = new Set([
@@ -10,6 +15,26 @@ const questionTools = new Set([
   "question",
 ]);
 const codexAsyncAnswerPrefix = "Answers to your questions:\n\n";
+
+const privateMcpNames = [
+  ROOM_NOTES_TOOL,
+  HOST_ROSTER_TOOL,
+  ...Object.values(ROOM_CONNECTOR_TOOLS),
+];
+const toolStatuses = new Set(["running", "completed", "failed", "canceled"]);
+
+function privateMcpName(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const name = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/gu, "_");
+  return privateMcpNames.find(
+    (tool) =>
+      name === tool ||
+      [".", "_", "/", ":"].some((separator) => name.endsWith(separator + tool)),
+  );
+}
 
 /** Paseo can include raw questions and answers in tool details and metadata. */
 export function publicTimelineItem(item: unknown): unknown {
@@ -28,7 +53,25 @@ export function publicTimelineItem(item: unknown): unknown {
     name?: unknown;
     status?: unknown;
     metadata?: { title?: unknown };
+    mcp?: { tool?: unknown };
   };
+  // Providers represent the same MCP operation as a native name, a qualified
+  // wire name, a display title, or a structured MCP identity.
+  if (tool.type === "tool_call") {
+    const name =
+      privateMcpName(tool.mcp?.tool) ??
+      privateMcpName(tool.name) ??
+      privateMcpName(tool.metadata?.title);
+    if (name)
+      return {
+        type: "tool_call",
+        name,
+        status:
+          typeof tool.status === "string" && toolStatuses.has(tool.status)
+            ? tool.status
+            : undefined,
+      };
+  }
   if (
     tool.type !== "tool_call" ||
     typeof tool.name !== "string" ||

@@ -1,0 +1,295 @@
+import { useId, useRef, useState } from "react";
+import type {
+  RoomAgent,
+  RoomAgentCollaboration,
+} from "../../../shared/room-agents";
+import { MAX_AGENT_QUESTION } from "../../../shared/room-agents";
+import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
+import type { ChatBriefAgent } from "../chat-brief-agent";
+import { RoomLink } from "./RoomLink";
+import { ParticipantAvatar } from "./Participants";
+import "./room-agents.css";
+
+export function AgentDirectory({
+  agents,
+  owned,
+  removing,
+  online,
+  removeError,
+  remove,
+  open,
+}: {
+  agents: RoomAgent[];
+  owned: NonNullable<RoomAgentCollaboration["ownedAgents"]>;
+  removing: string | null;
+  online: boolean;
+  removeError: string | null;
+  remove: (id: string) => void;
+  open: (id?: string) => void;
+}) {
+  const removeButton = (id: string, name: string) => (
+    <button
+      className="agent-remove"
+      type="button"
+      aria-label={`Remove ${name} from room`}
+      disabled={removing !== null}
+      onClick={() => remove(id)}
+    >
+      {removing === id
+        ? online
+          ? "Removing…"
+          : "Queued for removal"
+        : "Remove"}
+    </button>
+  );
+  return (
+    <section className="agent-directory" aria-label="Room agents">
+      <div className="participants-heading">
+        Agents <span className="participant-count">{agents.length}</span>
+      </div>
+      {agents.map((agent) => (
+        <div className="directory-entry" key={agent.id}>
+          <button
+            type="button"
+            className="agent-directory-row"
+            onClick={() => open(agent.id)}
+          >
+            <ParticipantAvatar seed={agent.id} />
+            <span>
+              <bdi>{agent.name}</bdi>
+              <small>{agent.ownerName}</small>
+            </span>
+          </button>
+          {owned.some((a) => a.id === agent.id) &&
+            removeButton(agent.id, agent.name)}
+        </div>
+      ))}
+      {owned
+        .filter((agent) => agent.status === "pending")
+        .map((agent) => (
+          <div className="directory-entry" key={agent.id}>
+            <div className="agent-directory-row">
+              <ParticipantAvatar seed={agent.id} />
+              <span>
+                <bdi>{agent.name}</bdi>
+                <small>Awaiting approval</small>
+              </span>
+            </div>
+            {removeButton(agent.id, agent.name)}
+          </div>
+        ))}
+      {removeError && (
+        <p role="alert" className="agent-context-note">
+          {removeError}
+        </p>
+      )}
+      <button className="agent-link" type="button" onClick={() => open()}>
+        <span aria-hidden="true">＋</span> Bring my agent
+      </button>
+    </section>
+  );
+}
+export function AgentConversation({
+  data,
+  selected,
+  onSelect,
+  onAsked,
+  invite,
+  participantName,
+  briefAgent,
+  session,
+  enabled,
+  back,
+}: {
+  data: RoomAgentCollaboration;
+  selected: string;
+  onSelect: (id: string) => void;
+  onAsked: (id: string) => void;
+  invite: SecureInvite;
+  participantName: string;
+  briefAgent: ChatBriefAgent;
+  session: SecureRoomSession | null;
+  enabled: boolean;
+  back: () => void;
+}) {
+  const [partner, setPartner] = useState("");
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [error, setError] = useState("");
+  const field = useId();
+  // A disconnected recipient must never silently redirect a drafted question.
+  const recipient = data.agents.find((a) => a.id === selected);
+  const companion = data.agents.find(
+    (a) => a.id === partner && a.id !== selected,
+  );
+  async function ask(e: React.FormEvent) {
+    e.preventDefault();
+    if (
+      !enabled ||
+      !session ||
+      !recipient ||
+      !question.trim() ||
+      sending.current ||
+      (partner && !companion)
+    )
+      return;
+    sending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      onAsked(
+        await session.askAgent(recipient.id, question.trim(), companion?.id),
+      );
+      setQuestion("");
+    } catch {
+      setError(
+        "The question could not be confirmed. Check the conversation before trying again.",
+      );
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <section
+      className="room-thread consultation-thread"
+      aria-label="Room agents"
+    >
+      <div className="consultation-top">
+        <h2>Room agents</h2>
+        <button className="agent-link" onClick={back} type="button">
+          Back to chat
+        </button>
+      </div>
+      <div className="consultation-history">
+        {data.agents.length === 0 && (
+          <p>Bring an agent to ask it a question here.</p>
+        )}
+        <RoomLink
+          invite={invite}
+          participantName={participantName}
+          briefAgent={briefAgent}
+          expanded={!selected}
+        />
+        {data.exchanges.map((x) => (
+          <article
+            key={x.id}
+            className="agent-exchange"
+            data-exchange-id={x.id}
+            tabIndex={-1}
+          >
+            <p className="agent-byline">
+              <bdi>{x.askedBy}</bdi>
+              <span aria-hidden="true"> → </span>
+              <bdi>{x.agentName}</bdi>
+            </p>
+            <p className="agent-plain-text">{x.question}</p>
+            {x.status === "answered" ? (
+              <div className="agent-reply">
+                <strong>
+                  <bdi>{x.agentName}</bdi>
+                </strong>
+                <p className="agent-plain-text">{x.answer}</p>
+              </div>
+            ) : (
+              <small>
+                {x.status === "closed" ? "Closed" : "Waiting for a reply…"}
+              </small>
+            )}
+            {x.status === "pending" && (
+              <button
+                className="agent-link"
+                type="button"
+                disabled={!enabled}
+                onClick={() => {
+                  void session
+                    ?.stopDiscussion(x.discussionId ?? x.id)
+                    .catch(() =>
+                      setError("Could not stop the discussion. Try again."),
+                    );
+                }}
+              >
+                {x.discussionId ? "Stop discussion" : "Stop question"}
+              </button>
+            )}
+          </article>
+        ))}
+      </div>
+      {data.agents.length > 0 && (
+        <form className="agent-ask" onSubmit={ask}>
+          <div className="agent-destinations">
+            <label>
+              <span id={`${field}-recipient`}>Ask</span>
+              <select
+                aria-labelledby={`${field}-recipient`}
+                value={recipient?.id ?? ""}
+                onChange={(e) => {
+                  onSelect(e.target.value);
+                  setPartner("");
+                }}
+              >
+                <option value="">Choose an agent</option>
+                {data.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.ownerName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(data.agents.length > 1 || partner) && (
+              <label>
+                <span id={`${field}-partner`}>Follow-up from</span>
+                <select
+                  aria-labelledby={`${field}-partner`}
+                  value={companion?.id ?? (partner ? "unavailable" : "")}
+                  onChange={(e) => setPartner(e.target.value)}
+                >
+                  <option value="">No follow-up</option>
+                  {partner && !companion && (
+                    <option value="unavailable" disabled>
+                      Agent disconnected
+                    </option>
+                  )}
+                  {data.agents
+                    .filter((a) => a.id !== selected)
+                    .map((a) => (
+                      <option value={a.id} key={a.id}>
+                        {a.name} · {a.ownerName}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <label className="agent-field-label" htmlFor={field}>
+            Question for the selected agent
+          </label>
+          <textarea
+            id={field}
+            maxLength={MAX_AGENT_QUESTION}
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="Ask a question…"
+            rows={2}
+          />
+          {partner && <small>The second agent can ask one follow-up.</small>}
+          <button
+            type="submit"
+            className="agent-primary"
+            disabled={
+              !enabled ||
+              busy ||
+              !recipient ||
+              !question.trim() ||
+              !!(partner && !companion)
+            }
+          >
+            Ask agent
+          </button>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

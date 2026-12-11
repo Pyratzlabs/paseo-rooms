@@ -1,10 +1,15 @@
+import { mentionsParticipant } from "../shared/room-mentions.js";
+import { clearRoomAttention, requestRoomAttention } from "./room-attention.js";
 import crypto from "node:crypto";
+import { MAX_REPLAY_IDS } from "./room-store.js";
+import { agentNameKey, HostAgentQuestions } from "./host-agent-questions.js";
+import { RoomAgents } from "./room-agents.js";
 import {
-  createDaemonChannel,
-  type EncryptedChannel,
-  type Transport,
-  type TransportMessage,
-} from "./paseo-e2ee.js";
+  ROOM_AGENTS_CAPABILITY,
+  validParticipantSecret,
+} from "../shared/room-agents.js";
+import { RoomMembers, type RoomMember } from "./room-members.js";
+import { createDaemonChannel, type EncryptedChannel } from "./paseo-e2ee.js";
 import {
   agentInfo,
   fetchFullHistory,
@@ -19,13 +24,15 @@ import {
 } from "./public-events.js";
 import {
   getRoom,
+  saveJoinWindow,
   isSecureRoom,
   timingSafeEqual,
   type AnyRoom,
   type SecureRoom,
 } from "./rooms.js";
 import { RoomPresence, sanitizeParticipantName } from "./presence.js";
-import { parseV2OuterRecord, type V2OuterRecord } from "./relay/protocol.js";
+import { secureTransport, deliverOuterRecord } from "./room-transport.js";
+import { parseV2OuterRecord } from "./relay/protocol.js";
 import { type RoomSocket } from "./relay-client.js";
 import type { RoomQuestionResponse } from "./questions.js";
 import { ANSWER_RECEIPTS_CAPABILITY } from "../shared/room-protocol.js";
@@ -51,7 +58,7 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const MAX_APP_RECORD_BYTES = 64 * 1024;
 const MAX_PENDING_APP_RECORDS = 4;
 const MAX_PENDING_APP_BYTES = MAX_APP_RECORD_BYTES * 2;
-const MAX_REPLAY_IDS = 512;
+
 const MAX_PENDING_HANDSHAKES_PER_ROOM = 8;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 export const SECURE_ROOM_OPERATION_TIMEOUT_MS = 15_000;
@@ -69,10 +76,13 @@ interface SecureClient {
   channel: EncryptedChannel;
   room: SecureRoom;
   memberId: string;
+  participant?: RoomMember;
   name: string;
   clientSeq: number;
   hostSeq: number;
   images: boolean;
+  connector: boolean;
+  roomAgents: boolean;
   readWindow: number;
   readBytes: number;
   ready: boolean;
@@ -105,7 +115,10 @@ const defaultDependencies: SecureRoomDependencies = {
 
 type JoinRecord = {
   v: 2;
-  kind: "join";
+  kind: "join" | "join_agent";
+  ownerName?: string;
+  ownerKey?: string;
+  participantSecret?: string;
   joinAttemptId: string;
   inviteSecret: string;
   displayName: string;
@@ -121,7 +134,33 @@ type ClientRecord = {
   payload: unknown;
 };
 
+const membersByRoom = new WeakMap<SecureRoom, RoomMembers>();
+function roomMembers(room: SecureRoom): RoomMembers {
+  let members = membersByRoom.get(room);
+  if (!members) {
+    members = new RoomMembers();
+    membersByRoom.set(room, members);
+  }
+  return members;
+}
+const agentsByRoom = new WeakMap<SecureRoom, RoomAgents>();
+const hostObservers = new Map<
+  string,
+  {
+    observer: HostAgentQuestions;
+    rooms: Set<SecureRoom>;
+  }
+>();
+const connectorSources = new WeakMap<
+  SecureRoom,
+  {
+    subscribe: typeof subscribeAgent;
+    rateLimit: (token: string) => boolean;
+  }
+>();
 const liveSecureRooms = new Map<string, SecureLiveRoom>();
+// Independent of the projected Paseo timeline: a rewind only reconnects browsers.
+const liveAgentConnections = new Map<string, SecureLiveRoom>();
 const pendingHandshakes = new Map<string, number>();
 const pendingSockets = new Map<string, Set<RoomSocket>>();
 let totalQueuedInputs = 0;
@@ -166,7 +205,14 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
     if (!isRecord(value)) return null;
     if (
       value.v !== 2 ||
-      value.kind !== "join" ||
+      (value.kind !== "join" && value.kind !== "join_agent") ||
+      (value.kind === "join_agent" && typeof value.ownerName !== "string") ||
+      (value.ownerKey !== undefined &&
+        (value.kind !== "join_agent" ||
+          !validParticipantSecret(value.ownerKey))) ||
+      (value.participantSecret !== undefined &&
+        (value.kind !== "join" ||
+          !validParticipantSecret(value.participantSecret))) ||
       typeof value.joinAttemptId !== "string" ||
       typeof value.inviteSecret !== "string" ||
       typeof value.displayName !== "string"
@@ -174,7 +220,16 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
       return null;
     return {
       v: 2,
-      kind: "join",
+      kind: value.kind,
+      ...(typeof value.ownerName === "string"
+        ? { ownerName: value.ownerName }
+        : {}),
+      ...(typeof value.ownerKey === "string"
+        ? { ownerKey: value.ownerKey }
+        : {}),
+      ...(typeof value.participantSecret === "string"
+        ? { participantSecret: value.participantSecret }
+        : {}),
       joinAttemptId: value.joinAttemptId,
       inviteSecret: value.inviteSecret,
       displayName: value.displayName,
@@ -201,6 +256,12 @@ function parseClientRecord(data: string | ArrayBuffer): ClientRecord | null {
       typeof value.kind !== "string" ||
       ![
         "message",
+        "ask_agent",
+        "leave_room",
+        "remove_my_agent",
+        "stop_discussion",
+        "agent_reply",
+        "agent_decline",
         "answer",
         "answer_prompts",
         "image_begin",
@@ -260,50 +321,6 @@ function payloadAnswers(
   return answers;
 }
 
-function secureTransport(socket: RoomSocket): Transport {
-  return {
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-    send(data) {
-      if ((socket.bufferedAmount ?? 0) > 256 * 1024) {
-        socket.close(1013, "slow room connection");
-        throw new Error("room connection busy");
-      }
-      const bytes =
-        typeof data === "string"
-          ? textEncoder.encode(data)
-          : new Uint8Array(data);
-      const type = typeof data === "string" ? "handshake" : "secure";
-      return socket.send(
-        JSON.stringify({
-          v: 2,
-          type,
-          data: Buffer.from(bytes).toString("base64url"),
-        }),
-      );
-    },
-    close(code, reason) {
-      socket.close(code, reason);
-    },
-  };
-}
-
-function deliverOuterRecord(transport: Transport, record: V2OuterRecord): void {
-  const bytes = Buffer.from(record.data, "base64url");
-  const data =
-    record.type === "handshake"
-      ? textDecoder.decode(bytes)
-      : bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        );
-  transport.onmessage?.({
-    data,
-    isBinary: record.type === "secure",
-  } satisfies TransportMessage);
-}
-
 async function roomSnapshot(
   room: SecureRoom,
   participants: unknown[],
@@ -330,17 +347,185 @@ async function roomSnapshot(
 }
 
 function hasSecureRoomCapacity(token: string): boolean {
-  const totalClients = [...liveSecureRooms.values()].reduce(
-    (sum, room) => sum + room.clients.size,
-    0,
-  );
+  const totalClients = [
+    ...liveSecureRooms.values(),
+    ...liveAgentConnections.values(),
+  ].reduce((sum, room) => sum + room.clients.size, 0);
   return (
-    (liveSecureRooms.get(token)?.clients.size ?? 0) < 32 && totalClients < 128
+    (liveSecureRooms.get(token)?.clients.size ?? 0) +
+      (liveAgentConnections.get(token)?.clients.size ?? 0) <
+      32 && totalClients < 128
   );
 }
 
-function getLiveSecureRoom(room: SecureRoom): SecureLiveRoom {
-  let live = liveSecureRooms.get(room.token);
+function approvedHostAgents(agentId: string) {
+  return [...(hostObservers.get(agentId)?.rooms ?? [])].flatMap((room) =>
+    roomAgents(room)
+      .registrations()
+      .filter((a) => a.status === "approved")
+      .map((agent) => ({ agent, room })),
+  );
+}
+
+// Display names are supplied by room participants. Expose recognizable names
+// as JSON data, omitting controls, ambiguous addresses and unavailable agents.
+function addressableHostAgents(agentId: string) {
+  const candidates = approvedHostAgents(agentId);
+  const seen = new Set(["host"]),
+    blocked = new Set(["host"]);
+  for (const [token, live] of liveSecureRooms) {
+    if (getRoom(token)?.agentId === agentId)
+      for (const p of live.presence.list()) blocked.add(agentNameKey(p.name));
+  }
+  for (const { agent } of candidates) {
+    const key = agentNameKey(agent.name);
+    if (seen.has(key)) blocked.add(key);
+    seen.add(key);
+  }
+  return candidates.filter(
+    ({ agent, room }) =>
+      !blocked.has(agentNameKey(agent.name)) &&
+      /^[\p{L}\p{M}\p{N} ._()’'\-]+$/u.test(agent.name) &&
+      !roomAgents(room).isBusy(agent.id),
+  );
+}
+export function addressableHostAgentNames(agentId: string): string[] {
+  return addressableHostAgents(agentId).map(({ agent }) => agent.name);
+}
+
+function syncHostObserver(room: SecureRoom, agents: RoomAgents) {
+  const source = connectorSources.get(room);
+  if (!source) return;
+  const group = hostObservers.get(room.agentId);
+  if (!agents.registrations().some((a) => a.status === "approved")) {
+    if (group?.rooms.delete(room) && !group.rooms.size) {
+      hostObservers.delete(room.agentId);
+      group.observer.stop();
+    }
+    return;
+  }
+  if (group) {
+    group.rooms.add(room);
+    return;
+  }
+  const rooms = new Set([room]);
+  const observer = new HostAgentQuestions(
+    room.agentId,
+    source.subscribe,
+    () =>
+      new Set(approvedHostAgents(room.agentId).map(({ agent }) => agent.id)),
+    (name) => {
+      const match = addressableHostAgents(room.agentId).find(
+        ({ agent }) => agentNameKey(agent.name) === name,
+      );
+      if (!match) return;
+      const { room: target, agent } = match;
+      return {
+        id: agent.id,
+        ask: (question) => {
+          if (
+            getRoom(target.token) !== target ||
+            !connectorSources.get(target)?.rateLimit(target.token)
+          )
+            return;
+          roomAgents(target).ask(
+            agent.id,
+            question,
+            "Host agent",
+            undefined,
+            true,
+          );
+        },
+      };
+    },
+  );
+  hostObservers.set(room.agentId, { observer, rooms });
+  observer.start();
+}
+
+export function roomAgents(room: SecureRoom): RoomAgents {
+  let agents = agentsByRoom.get(room);
+  if (!agents) {
+    const resultKeys = new Set<string>();
+    agents = new RoomAgents(
+      () => {
+        syncHostObserver(room, roomAgents(room));
+        const live = liveSecureRooms.get(room.token);
+        if (live) broadcastCollaboration(room, live);
+      },
+      (request, pending) => {
+        if (!pending || !request.pairingCode) {
+          clearRoomAttention(room.token, request.id);
+          return;
+        }
+        requestRoomAttention(
+          room.agentId,
+          room.token,
+          request.id,
+          {
+            kind: "admission",
+            room: room.label,
+            owner: request.ownerName,
+            agent: request.name,
+            code: request.pairingCode,
+          },
+          ({ action }) => {
+            const roster = roomAgents(room);
+            const accepted =
+              action === "approve"
+                ? roster.approve(request.id)
+                : roster.remove(request.id);
+            if (!accepted) throw new Error("This agent request has closed.");
+          },
+        );
+      },
+      (entry, hostQuestion) => {
+        if (getRoom(room.token) !== room) return;
+        const names = liveSecureRooms
+          .get(room.token)
+          ?.presence.list()
+          .map((p) => p.name) ?? ["Host"];
+        const mentioned =
+          entry.answer && mentionsParticipant(entry.answer, "Host", names);
+        if (!hostQuestion && !mentioned) return;
+        const key = "result:" + agentNameKey(entry.agentName);
+        resultKeys.delete(key);
+        resultKeys.add(key);
+        if (resultKeys.size > 4) {
+          const oldest = resultKeys.values().next().value!;
+          resultKeys.delete(oldest);
+          clearRoomAttention(room.token, oldest);
+        }
+        requestRoomAttention(
+          room.agentId,
+          room.token,
+          key,
+          {
+            kind: mentioned ? "mention" : "result",
+            room: room.label,
+            from: entry.agentName,
+            text: hostQuestion
+              ? entry.question +
+                "\n\n" +
+                (entry.answer ??
+                  "The agent closed this question without an answer.")
+              : entry.answer!,
+          },
+          () => {},
+        );
+      },
+    );
+    agentsByRoom.set(room, agents);
+  }
+  return agents;
+}
+
+function getLiveSecureRoom(
+  room: SecureRoom,
+  connector: boolean,
+): SecureLiveRoom {
+  const connections = connector ? liveAgentConnections : liveSecureRooms;
+  let live = connections.get(room.token);
   if (!live) {
     live = {
       sessionId: randomId(),
@@ -349,13 +534,15 @@ function getLiveSecureRoom(room: SecureRoom): SecureLiveRoom {
       unsubscribe: null,
       subscribing: null,
     };
-    liveSecureRooms.set(room.token, live);
+    connections.set(room.token, live);
   }
   return live;
 }
 
 function retireLiveSecureRoom(token: string, live: SecureLiveRoom): void {
   if (liveSecureRooms.get(token) === live) liveSecureRooms.delete(token);
+  if (liveAgentConnections.get(token) === live)
+    liveAgentConnections.delete(token);
   const unsubscribe = live.unsubscribe;
   live.unsubscribe = null;
   unsubscribe?.();
@@ -451,27 +638,61 @@ function boundedWelcomePayload(
   };
 }
 
+function collaborationFor(room: SecureRoom, member?: RoomMember) {
+  const agents = roomAgents(room);
+  const snapshot = agents.snapshot();
+  return member
+    ? {
+        ...snapshot,
+        ownedAgents: agents.ownedBy(member.id),
+        agentKey: member.agentKey,
+      }
+    : snapshot;
+}
+
+function broadcastCollaboration(room: SecureRoom, live: SecureLiveRoom) {
+  for (const client of live.clients) {
+    if (client.roomAgents && !client.participant?.left)
+      deliverUpdate(
+        live,
+        client,
+        "collaboration",
+        collaborationFor(room, client.participant),
+      );
+  }
+}
+
 function broadcastSecure(
   live: SecureLiveRoom,
   kind: string,
   payload: unknown,
 ): void {
   for (const client of live.clients) {
-    if (!client.ready) {
-      const bytes = encodeJson(payload).byteLength;
-      if (
-        client.initializing.length >= 8 ||
-        client.initializingBytes + bytes > 128 * 1024
-      ) {
-        client.close();
-        continue;
-      }
-      client.initializing.push({ kind, payload });
-      client.initializingBytes += bytes;
-      continue;
-    }
-    void sendSecure(live, client, kind, payload).catch(() => client.close());
+    if (!client.connector && !client.participant?.left)
+      deliverUpdate(live, client, kind, payload);
   }
+}
+
+function deliverUpdate(
+  live: SecureLiveRoom,
+  client: SecureClient,
+  kind: string,
+  payload: unknown,
+) {
+  if (!client.ready) {
+    const bytes = encodeJson(payload).byteLength;
+    if (
+      client.initializing.length >= 8 ||
+      client.initializingBytes + bytes > 128 * 1024
+    ) {
+      client.close();
+      return;
+    }
+    client.initializing.push({ kind, payload });
+    client.initializingBytes += bytes;
+    return;
+  }
+  void sendSecure(live, client, kind, payload).catch(() => client.close());
 }
 
 function cancelClientWork(client: SecureClient): void {
@@ -528,7 +749,146 @@ async function handleClientRecord(
   }
   client.clientSeq = record.seq;
 
-  if (getRoom(client.room.token) !== client.room || client.closed) return;
+  if (
+    getRoom(client.room.token) !== client.room ||
+    client.closed ||
+    client.participant?.left
+  )
+    return;
+  const isAgentReply =
+    record.kind === "agent_reply" || record.kind === "agent_decline";
+  if (client.connector || isAgentReply) {
+    if (!client.connector || !isAgentReply) {
+      client.close();
+      return;
+    }
+    const id = payloadString(record.payload, "id");
+    if (!validId(id)) {
+      client.close();
+      return;
+    }
+    const ok = roomAgents(client.room).reply(
+      client.memberId,
+      id,
+      payloadString(record.payload, "text"),
+      record.kind === "agent_decline",
+    );
+    await sendSecure(live, client, "response", {
+      requestId: id,
+      ok,
+      ...(!ok && { code: "turn_closed" }),
+    });
+    return;
+  }
+  if (record.kind === "leave_room" || record.kind === "remove_my_agent") {
+    const { participant, room } = client;
+    const payload = record.payload;
+    if (!participant || !isObject(payload) || !validId(payload.requestId)) {
+      client.close();
+      return;
+    }
+    const agents = roomAgents(room);
+    if (record.kind === "remove_my_agent") {
+      const ok =
+        validId(payload.agentId) &&
+        agents.removeOwned(payload.agentId, participant.id);
+      await sendSecure(live, client, "response", {
+        requestId: payload.requestId,
+        ok,
+        ...(!ok && { code: "agent_unavailable" }),
+      });
+      return;
+    }
+    // Revoke the grant synchronously before closing any sockets. A newly joining
+    // connector cannot win a race against a confirmed departure.
+    roomMembers(room).leave(participant);
+    for (const agent of agents.ownedBy(participant.id))
+      agents.removeOwned(agent.id, participant.id);
+    for (const peer of live.clients) {
+      if (peer.participant !== participant) continue;
+      cancelClientWork(peer);
+      if (peer !== client)
+        void sendSecure(live, peer, "participant_left", {}).then(
+          () => peer.close(),
+          () => peer.close(),
+        );
+    }
+    await sendSecure(live, client, "response", {
+      requestId: payload.requestId,
+      ok: true,
+    });
+    client.close();
+    return;
+  }
+  if (record.kind === "ask_agent" || record.kind === "stop_discussion") {
+    const payload = record.payload;
+    if (
+      !client.roomAgents ||
+      !isObject(payload) ||
+      !validId(payload.requestId)
+    ) {
+      client.close();
+      return;
+    }
+    let result: { ok: boolean; value?: { id: string }; code?: string };
+    try {
+      const agents = roomAgents(client.room);
+      if (record.kind === "stop_discussion") {
+        result =
+          validId(payload.discussionId) && agents.stop(payload.discussionId)
+            ? { ok: true }
+            : { ok: false, code: "turn_closed" };
+      } else {
+        if (
+          !validId(payload.agentId) ||
+          (payload.partnerId !== undefined && !validId(payload.partnerId))
+        )
+          throw new Error("invalid_question");
+        if (!checkRateLimit(client.room.token)) throw new Error("rate_limited");
+        const id = agents.ask(
+          payload.agentId,
+          payload.text,
+          client.name,
+          payload.partnerId,
+        );
+        result = { ok: true, value: { id } };
+      }
+    } catch (error) {
+      result = {
+        ok: false,
+        code: error instanceof Error ? error.message : "request_failed",
+      };
+    }
+    await sendSecure(live, client, "response", {
+      requestId: payload.requestId,
+      ...result,
+    });
+    return;
+  }
+  // Delivery stays on the ordinary room path. The private alert adds no agent turn.
+  const alertHostMention = (message: string) => {
+    if (
+      getRoom(client.room.token) !== client.room ||
+      !mentionsParticipant(
+        message,
+        "Host",
+        live.presence.list().map((p) => p.name),
+      )
+    )
+      return;
+    requestRoomAttention(
+      client.room.agentId,
+      client.room.token,
+      "host-mention",
+      {
+        kind: "mention",
+        room: client.room.label,
+        from: client.name,
+        text: message.slice(0, 1000),
+      },
+      () => {},
+    );
+  };
   if (
     record.kind.startsWith("image_") ||
     record.kind === "submission_status" ||
@@ -580,8 +940,15 @@ async function handleClientRecord(
             client.name,
             record.payload,
             () => checkRateLimit(client.room.token),
-            (text, options, signal) =>
-              deps.sendToAgent(client.room.agentId, text, options, signal),
+            async (text, options, signal) => {
+              await deps.sendToAgent(
+                client.room.agentId,
+                text,
+                options,
+                signal,
+              );
+              alertHostMention(payloadString(record.payload, "message") ?? "");
+            },
           );
       }
       if (!client.closed)
@@ -617,6 +984,7 @@ async function handleClientRecord(
         signal,
       ),
     );
+    alertHostMention(message);
     return;
   }
 
@@ -705,7 +1073,9 @@ export async function openSecureRoomSocket(
     if (leaving) cancelClientWork(leaving);
     if (!leaving || !live?.clients.delete(leaving)) return;
     leaving.closed = true;
-    disconnectAttachments(room, leaving.memberId);
+    if (leaving.participant) leaving.participant.connections--;
+    if (leaving.connector) roomAgents(room).disconnect(leaving.memberId);
+    else disconnectAttachments(room, leaving.memberId);
     if (live.presence.leave(leaving)) {
       broadcastSecure(live, "presence", {
         type: "presence",
@@ -764,11 +1134,22 @@ export async function openSecureRoomSocket(
   const admit = async (data: string | ArrayBuffer): Promise<void> => {
     const join = parseJoinRecord(data);
     const name = sanitizeParticipantName(join?.displayName);
+    const agentOwner = join?.ownerKey
+      ? membersByRoom.get(room)?.agentOwner(join.ownerKey)
+      : undefined;
+    const ownerName =
+      agentOwner?.name ?? sanitizeParticipantName(join?.ownerName);
     if (
       !join ||
       !name ||
-      !rememberOnce(room.seenJoinAttemptIds, join.joinAttemptId) ||
-      !timingSafeEqual(join.inviteSecret, room.inviteSecret)
+      (join.kind === "join_agent" && !ownerName) ||
+      !join.joinAttemptId ||
+      join.joinAttemptId.length > 64 ||
+      (join.ownerKey
+        ? !agentOwner ||
+          !timingSafeEqual(join.inviteSecret, agentOwner.agentKey)
+        : !timingSafeEqual(join.inviteSecret, room.inviteSecret)) ||
+      !rememberOnce(room.seenJoinAttemptIds, join.joinAttemptId)
     ) {
       channel.close(1008, "unauthorized");
       return;
@@ -783,15 +1164,51 @@ export async function openSecureRoomSocket(
       return;
     }
 
+    // A new connection after a restart gets a fresh session id. Retain the join
+    // replay window before issuing that first welcome under the durable host key.
+    saveJoinWindow(room);
+
     // A previous live room can be retired while this socket is handshaking.
-    const live = getLiveSecureRoom(room);
+    const live = getLiveSecureRoom(room, join.kind === "join_agent");
     admittedRoom = live;
+    const controls =
+      join.kind === "join" &&
+      isObject(join.capabilities) &&
+      join.capabilities.participantControls === true;
+    const participant = controls
+      ? roomMembers(room).join(
+          name,
+          join.participantSecret,
+          (id) => (agentsByRoom.get(room)?.ownedBy(id).length ?? 0) > 0,
+        )
+      : undefined;
+    if (participant === null) {
+      await channel.send(
+        encodeJson({
+          v: 2,
+          sessionId: live.sessionId,
+          seq: 1,
+          id: randomId(),
+          kind: "participant_left",
+          payload: {},
+        }),
+      );
+      channel.close();
+      if (!live.clients.size) retireLiveSecureRoom(room.token, live);
+      return;
+    }
     client = {
       socket,
       channel,
       room,
       memberId: randomId(),
-      name,
+      participant,
+      name: participant?.name ?? name,
+      connector: join.kind === "join_agent",
+      roomAgents:
+        join.kind === "join" &&
+        isObject(join.capabilities) &&
+        join.capabilities[ROOM_AGENTS_CAPABILITY] === true,
       clientSeq: 0,
       hostSeq: 0,
       images:
@@ -876,7 +1293,42 @@ export async function openSecureRoomSocket(
         .finally(release);
     };
     live.clients.add(client);
-    live.presence.join(client, name);
+    // Agent connections use a distinct admission record. Do not fetch a daemon
+    // snapshot, join browser presence, or queue room events for this role.
+    if (client.connector && ownerName) {
+      connectorSources.set(room, {
+        subscribe: deps.subscribeAgent,
+        rateLimit: checkRateLimit,
+      });
+      const { pairingCode } = roomAgents(room).register(
+        client.memberId,
+        name,
+        ownerName,
+        (kind, payload) => {
+          void sendSecure(live, activeClient, kind, payload).catch(() =>
+            activeClient.close(),
+          );
+        },
+        () => activeClient.close(),
+        agentOwner?.id,
+      );
+      if (agentOwner) {
+        roomMembers(room).useAgentKey(agentOwner);
+        const browsers = liveSecureRooms.get(room.token);
+        if (browsers) broadcastCollaboration(room, browsers);
+      }
+      await sendSecure(live, client, "agent_welcome", {
+        agentId: client.memberId,
+        status: "pending",
+        roomLabel: room.label,
+        pairingCode,
+      });
+      client.ready = true;
+      releasePending();
+      initialized();
+      return;
+    }
+    live.presence.join(client, client.name, participant?.id);
     if (!live.unsubscribe && !live.subscribing) {
       live.subscribing = deps
         .subscribeAgent(room.agentId, ({ event, timestamp }) => {
@@ -924,15 +1376,29 @@ export async function openSecureRoomSocket(
     )
       return;
 
+    const snapshot = await roomSnapshot(room, live.presence.list(), deps);
+    if (client.closed || participant?.left) return;
     const welcomePayload = boundedWelcomePayload(live, client, {
+      ...(participant && {
+        participant: {
+          id: participant.id,
+          secret: participant.secret,
+          agentKey: participant.agentKey,
+        },
+      }),
       memberId: client.memberId,
       resumeSecret: null,
       nextClientSeq: 1,
       capabilities: {
         [ANSWER_RECEIPTS_CAPABILITY]: true,
+        ...(participant && { participantControls: true }),
+        ...(client.roomAgents ? { [ROOM_AGENTS_CAPABILITY]: true } : {}),
         ...(client.images ? { [IMAGE_CAPABILITY]: true } : {}),
       },
-      ...(await roomSnapshot(room, live.presence.list(), deps)),
+      ...snapshot,
+      ...(client.roomAgents
+        ? { collaboration: collaborationFor(room, participant) }
+        : {}),
     });
     await sendSecure(live, client, "welcome", welcomePayload);
     if (getRoom(room.token) !== room || client.closed) {
@@ -966,12 +1432,17 @@ export async function openSecureRoomSocket(
 }
 
 export function closeSecureRoom(token: string): void {
-  const live = liveSecureRooms.get(token);
-  if (live) retireLiveSecureRoom(token, live);
   for (const socket of pendingSockets.get(token) ?? [])
     socket.close(1000, "room closed");
-  if (!live) return;
-  for (const client of live.clients) client.close();
+  for (const live of [
+    liveSecureRooms.get(token),
+    liveAgentConnections.get(token),
+  ]) {
+    if (!live) continue;
+    retireLiveSecureRoom(token, live);
+    for (const client of live.clients) client.close();
+  }
+  clearRoomAttention(token);
 }
 
 function getSecureRoomFromPath(token: string): SecureRoom | undefined {

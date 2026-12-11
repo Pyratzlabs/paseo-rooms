@@ -1,0 +1,183 @@
+import { mentionsParticipant } from "../../shared/room-mentions.js";
+import type { RoomAgentCollaboration } from "../../shared/room-agents.js";
+import type {
+  RoomParticipant,
+  RoomQuestion,
+  StreamEvent,
+  TimelineItem,
+} from "./api.js";
+import { projectTimeline, type DisplayItem } from "./timeline.js";
+
+export type RoomNotice = {
+  key: string;
+  label: string;
+  destination: "message" | "question" | "exchange" | "brief";
+  itemId: string;
+  agentId?: string;
+};
+
+/** A browser follows its own request receipts; a display name is only used for explicit mentions. */
+export class RoomAttention {
+  name = "";
+  roster: string[] = [];
+  private seen = new Set<string>();
+  private own: Set<string>;
+  lastTimestamp: number | null = null;
+  private collaboration?: RoomAgentCollaboration;
+  private assistant?: { id: string; text: string };
+  constructor(
+    private emit: (notice: RoomNotice) => void,
+    own: string[],
+    private save: (ids: string[]) => void,
+  ) {
+    this.own = new Set(own);
+  }
+  participants(rows: RoomParticipant[]) {
+    this.roster = rows.map((r) => r.name);
+  }
+  private tagged(text: string) {
+    return mentionsParticipant(text, this.name, this.roster);
+  }
+  private remember(key: string) {
+    if (this.seen.has(key)) return false;
+    this.seen.add(key);
+    if (this.seen.size > 256)
+      this.seen.delete(this.seen.values().next().value!);
+    return true;
+  }
+  private notify(notice: RoomNotice) {
+    if (this.remember(notice.key)) this.emit(notice);
+  }
+  briefQuestion(id: string) {
+    this.notify({
+      key: "brief:" + id,
+      label: "Your chat brief needs your answer.",
+      destination: "brief",
+      itemId: id,
+    });
+  }
+  requested(id: string) {
+    this.own.add(id);
+    if (this.own.size > 32) this.own.delete(this.own.values().next().value!);
+    this.save([...this.own]);
+    if (this.collaboration) this.agents(this.collaboration, false);
+  }
+  agents(state: RoomAgentCollaboration, snapshot: boolean) {
+    const freshJoin = snapshot && !this.collaboration;
+    this.collaboration = state;
+    for (const id of this.own) {
+      const turns = state.exchanges.filter(
+        (e) => (e.discussionId ?? e.id) === id,
+      );
+      const last = turns.at(-1);
+      if (!last || turns.some((turn) => turn.status === "pending")) continue;
+      this.own.delete(id);
+      this.save([...this.own]);
+      this.notify({
+        key: "result:" + id,
+        label:
+          last.status === "closed"
+            ? "Your agent conversation has closed."
+            : last.discussionId
+              ? "Your agents finished their discussion."
+              : last.agentName + " answered your question.",
+        destination: "exchange",
+        itemId: last.id,
+        agentId: last.agentId,
+      });
+      this.remember("exchange:" + last.id + ":" + last.status);
+    }
+    for (const exchange of state.exchanges) {
+      const key = "exchange:" + exchange.id + ":" + exchange.status;
+      if (freshJoin) {
+        this.remember(key);
+      } else if (
+        (exchange.status === "pending" &&
+          exchange.askedBy !== this.name &&
+          this.tagged(exchange.question)) ||
+        (exchange.status === "answered" && this.tagged(exchange.answer ?? ""))
+      ) {
+        this.notify({
+          key,
+          label:
+            (exchange.status === "pending"
+              ? exchange.askedBy
+              : exchange.agentName) + " mentioned you in the agent discussion.",
+          destination: "exchange",
+          itemId: exchange.id,
+          agentId: exchange.agentId,
+        });
+      }
+    }
+  }
+  resetStream() {
+    this.assistant = undefined;
+  }
+  history(entries: Array<{ item: TimelineItem; timestamp?: string }>) {
+    const since = this.lastTimestamp;
+    this.lastTimestamp ??= 0;
+    this.resetStream();
+    for (const [index, entry] of entries.entries()) {
+      const time = Date.parse(entry.timestamp ?? "");
+      if (!Number.isFinite(time)) continue;
+      this.lastTimestamp = Math.max(this.lastTimestamp, time);
+      if (
+        since === null ||
+        time <= since ||
+        !this.tagged(entry.item?.text ?? "")
+      )
+        continue;
+      const item = projectTimeline([entry], index)[0];
+      if (item?.kind === "user" || item?.kind === "assistant")
+        this.mention(
+          item.id,
+          item.text,
+          item.kind === "user" ? (item.author ?? "Host") : undefined,
+        );
+    }
+  }
+  private mention(id: string, text: string, author?: string) {
+    if (author !== this.name && this.tagged(text))
+      this.notify({
+        key: "mention:" + id,
+        label: (author ?? "The agent") + " mentioned you.",
+        destination: "message",
+        itemId: id,
+      });
+  }
+  question(q: RoomQuestion) {
+    if (
+      [
+        q.title,
+        q.description,
+        ...(q.prompts ?? []).map((p) => p.question),
+      ].some((s) => s && this.tagged(s))
+    )
+      this.notify({
+        key: "question:" + q.id,
+        label: "The agent has a question for you.",
+        destination: "question",
+        itemId: q.id,
+      });
+  }
+  stream(event: StreamEvent, item: DisplayItem | null, timestamp?: string) {
+    const time = Date.parse(timestamp ?? "");
+    if (Number.isFinite(time))
+      this.lastTimestamp = Math.max(this.lastTimestamp ?? 0, time);
+    if (item?.kind === "assistant") {
+      // A mention can span streamed tokens. Resolve the name when the message finishes.
+      const pending = (this.assistant ??= { id: item.id, text: "" });
+      pending.text += item.text;
+      return;
+    }
+    const pending = this.assistant;
+    if (pending) {
+      this.mention(pending.id, pending.text);
+      this.resetStream();
+    }
+    if (item?.kind === "user")
+      this.mention(item.id, item.text, item.author ?? "Host");
+    if (event.type === "permission_requested" && event.request)
+      this.question(event.request);
+  }
+}

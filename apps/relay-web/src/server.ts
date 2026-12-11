@@ -1,4 +1,8 @@
 import {
+  consultationRequest,
+  closeConsultations,
+} from "./consultation-manager.js";
+import {
   discoverRelayPolicy,
   type RelayMode,
   type RelayPolicy,
@@ -10,6 +14,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import {
   createRoom,
   createLegacyRoom,
+  keepInvitation,
   deleteRoom,
   getAdminToken,
   getRoom,
@@ -25,7 +30,11 @@ import {
   type SecureRoom,
 } from "./rooms.js";
 import { ROOM_DESCRIPTION_LIMIT } from "../shared/room-details.js";
-import { closeSecureRoom, openSecureRoomSocket } from "./secure-room.js";
+import {
+  closeSecureRoom,
+  openSecureRoomSocket,
+  roomAgents,
+} from "./secure-room.js";
 import {
   startRelayClient,
   type ApiRequest,
@@ -295,7 +304,7 @@ function landingAssetResponse(pieces: string[]): ApiResponse {
   }
 }
 
-/** Public, immutable Vite assets. They contain UI code only; room data remains token-gated. */
+/** Public, immutable UI assets and connector downloads. Room data remains token-gated. */
 function publicAssetResponse(pieces: string[]): ApiResponse {
   if (
     pieces.length === 0 ||
@@ -438,6 +447,33 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       return timingSafeEqual(bearer, ADMIN_TOKEN);
     };
 
+    if (
+      parts[0] === "api" &&
+      (parts[1] === "consultations" || parts[1] === "consultation-sources")
+    ) {
+      if (!checkAdmin()) return json(401, { error: "unauthorized" });
+      try {
+        const payload = req.body.length
+          ? JSON.parse(req.body.toString())
+          : null;
+        return json(
+          200,
+          await consultationRequest(
+            req.method,
+            parts,
+            payload,
+            defaultRelayOrigin() ?? LOCAL_BASE_URL,
+          ),
+        );
+      } catch (error) {
+        const code =
+          error instanceof Error && /^[a-z_]{1,48}$/.test(error.message)
+            ? error.message
+            : "consultation_failed";
+        return json(400, { error: code });
+      }
+    }
+
     // POST /api/rooms — admin only: create a share room for an agent
     if (req.method === "POST" && url.pathname === "/api/rooms") {
       if (!checkAdmin()) return json(401, { error: "unauthorized" });
@@ -526,8 +562,8 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
             relayOrigin: relayOrigin ?? undefined,
             protectedRoute: !!policy?.routeOwnership,
           });
-      if (relayClient) {
-        try {
+      try {
+        if (relayClient) {
           if (isSecureRoom(room)) {
             const routes = [
               {
@@ -544,19 +580,20 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           } else {
             relayClient!.register([room.token]);
           }
-        } catch (error) {
-          // A client setup failure (including a changed registration key) must
-          // not leave a local link whose relay route was never registered.
-          deleteRoom(room.token);
-          relayClient.unregisterRoutes([
-            { token: room.token, protocol: room.protocol },
-          ]);
-          if (relayOrigin && activeRelayRegistrationCount(relayOrigin) === 0) {
-            relayClient.close();
-            relayClients.delete(relayOrigin);
-          }
-          throw error;
         }
+        if (isSecureRoom(room)) keepInvitation(room);
+      } catch (error) {
+        // A client setup failure (including a changed registration key) must
+        // not leave a local link whose relay route was never registered.
+        deleteRoom(room.token);
+        relayClient?.unregisterRoutes([
+          { token: room.token, protocol: room.protocol },
+        ]);
+        if (relayOrigin && activeRelayRegistrationCount(relayOrigin) === 0) {
+          relayClient?.close();
+          relayClients.delete(relayOrigin);
+        }
+        throw error;
       }
       return json(201, {
         token: room.token,
@@ -573,6 +610,47 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           url: publicRoomUrl(room, PUBLIC_BASE_URL),
         })),
       });
+    }
+
+    if (parts[0] === "api" && parts[1] === "rooms" && parts[3] === "agents") {
+      if (!checkAdmin()) return json(401, { error: "unauthorized" });
+      const room = getRoom(parts[2]);
+      if (!room || !isSecureRoom(room))
+        return json(404, { error: "unknown room" });
+      const agents = roomAgents(room);
+      if (req.method === "GET" && parts.length === 4)
+        return json(200, { agents: agents.registrations() });
+      if (
+        req.method === "POST" &&
+        parts.length === 6 &&
+        parts[5] === "approve" &&
+        agents.approve(parts[4])
+      )
+        return json(200, { ok: true });
+      if (
+        req.method === "DELETE" &&
+        parts.length === 5 &&
+        agents.remove(parts[4])
+      )
+        return json(200, { ok: true });
+      if (req.method === "POST" && parts.length === 6 && parts[5] === "ask") {
+        if (!checkRateLimit(room.token))
+          return json(429, { error: "rate_limited" });
+        try {
+          const body = JSON.parse(req.body.toString() || "{}");
+          return json(200, {
+            id: agents.ask(parts[4], body.text, "Host", body.partnerId),
+          });
+        } catch (error) {
+          return json(400, {
+            error:
+              error instanceof Error && /^[a-z_]+$/.test(error.message)
+                ? error.message
+                : "invalid_question",
+          });
+        }
+      }
+      return json(404, { error: "unknown agent" });
     }
 
     // DELETE /api/rooms/<token> — admin only: revoke a room
@@ -900,42 +978,83 @@ export interface StartLocalRoomServerOptions {
 let localServer: Promise<LocalRoomServer> | null = null;
 
 function startRelayDialOut(options: StartLocalRoomServerOptions): void {
-  // Room creation performs discovery and admission on demand. Only persisted
-  // legacy rooms need an eager connection; v2 rooms are intentionally ephemeral.
-  const relayOrigin = defaultRelayOrigin();
-  if (!relayOrigin || relayTokens().length === 0) return;
-  const mode = process.env.RELAY_MODE ?? "auto";
-  if (mode !== "auto" && mode !== "legacy-key") return;
+  const defaultOrigin = defaultRelayOrigin();
   const generation = relayLifecycleGeneration;
-  void discoverRelayPolicy(relayOrigin, mode as RelayMode)
-    .then((policy) => {
+  const origins = new Map<string, RelayMode>();
+  if (defaultOrigin && relayTokens().length)
+    origins.set(
+      defaultOrigin,
+      process.env.RELAY_MODE === "legacy-key" ? "legacy-key" : "auto",
+    );
+  for (const room of listRooms()) {
+    if (!isSecureRoom(room) || !room.relayOrigin) continue;
+    if (room.ownershipSecret) origins.set(room.relayOrigin, "auto");
+    else if (!origins.has(room.relayOrigin))
+      origins.set(room.relayOrigin, "legacy-key");
+  }
+  async function restore(
+    origin: string,
+    mode: RelayMode,
+    delay: number,
+  ): Promise<void> {
+    if (
+      generation !== relayLifecycleGeneration ||
+      !activeRelayRegistrationCount(origin) ||
+      relayClients.has(origin)
+    )
+      return;
+    try {
+      const policy = await discoverRelayPolicy(origin, mode);
       if (
         generation !== relayLifecycleGeneration ||
-        !policy.roomProtocols.includes(1)
+        !activeRelayRegistrationCount(origin) ||
+        relayClients.has(origin)
       )
+        return;
+      if (!policy.roomProtocols.includes(1) && !relayRoutes(origin).length)
         return;
       const key =
         policy.registration === "key"
           ? options.resolveRelayKey
-            ? options.resolveRelayKey(relayOrigin)
-            : process.env.RELAY_KEY
+            ? options.resolveRelayKey(origin)
+            : origin === defaultOrigin
+              ? process.env.RELAY_KEY
+              : undefined
           : undefined;
       if (policy.registration === "key" && !key)
-        throw new Error("A host registration key is required");
-      relayClientFor(relayOrigin, key ?? "", policy);
-    })
-    .catch(() =>
-      console.error(
-        "Unable to restore legacy relay registration; check relay access configuration",
-      ),
-    );
+        throw new Error("Missing host registration key");
+      relayClientFor(origin, key ?? "", policy);
+    } catch {
+      if (
+        generation !== relayLifecycleGeneration ||
+        !activeRelayRegistrationCount(origin)
+      )
+        return;
+      if (delay === 1000)
+        console.error(
+          relayRoutes(origin).length
+            ? "Unable to restore relay registration; retrying when the relay is available"
+            : "Unable to restore legacy relay registration; check relay access configuration",
+        );
+      const timer = setTimeout(() => {
+        restoreTimers.delete(timer);
+        void restore(origin, mode, Math.min(30_000, delay * 2));
+      }, delay);
+      restoreTimers.add(timer);
+    }
+  }
+  for (const [origin, mode] of origins) void restore(origin, mode, 1000);
 }
+const restoreTimers = new Set<ReturnType<typeof setTimeout>>();
 let relayLifecycleGeneration = 0;
 
 async function closeLocalRoomServer(): Promise<void> {
   if (!localServer) return;
   localServer = null;
   relayLifecycleGeneration++;
+  for (const timer of restoreTimers) clearTimeout(timer);
+  restoreTimers.clear();
+  closeConsultations();
   for (const { client } of relayClients.values()) client.close();
   relayClients.clear();
   await closePaseoConnections();

@@ -61,9 +61,10 @@ function id(index: number, item: TimelineItem): string {
 
 export function projectTimeline(
   items: Array<{ item: TimelineItem }>,
+  startIndex = 0,
 ): DisplayItem[] {
   const output: DisplayItem[] = [];
-  let index = 0;
+  let index = startIndex;
   for (const entry of items) {
     const item = entry.item;
     if (!item || typeof item !== "object") continue;
@@ -148,7 +149,7 @@ export function projectStream(
   position: number,
 ): DisplayItem | null {
   if (event.type === "timeline")
-    return projectTimeline([{ item: event.item }])[0] ?? null;
+    return projectTimeline([{ item: event.item }], position)[0] ?? null;
   if (event.type === "turn_canceled")
     return {
       id: `stream:${position}`,

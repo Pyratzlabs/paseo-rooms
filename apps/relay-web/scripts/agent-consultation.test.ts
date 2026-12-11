@@ -1,0 +1,323 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import {
+  createRoomResponder,
+  MAX_ROOM_MODEL_CALLS,
+} from "../src/room-responder.js";
+import type { PaseoAgentHandle } from "@getpaseo/client";
+import {
+  listSavedRoomNotes,
+  ROOM_NOTE_COUNT,
+  ROOM_NOTE_PREFIX,
+} from "../shared/private-room-note.js";
+import { createConsultationEngine } from "../src/agent-consultation.js";
+
+function source(provider = "codex", model = "gpt-test") {
+  const saved: Record<string, unknown>[] = [];
+  const metadata: Record<string, unknown> = { secret: true };
+  const ref = {
+    id: "local-agent",
+    refresh: async () => ({
+      agent: {
+        id: "local-agent",
+        provider,
+        model,
+        title: "Private team project",
+        archivedAt: null,
+        cwd: "/private/source",
+        metadata,
+      },
+    }),
+    send: async () => {
+      throw new Error("Private sessions must never be prompted by a save");
+    },
+    setMetadata: async (patch: Record<string, unknown>) => {
+      Object.assign(metadata, patch);
+      saved.push(patch);
+    },
+    timeline: {
+      refetch: () => {
+        throw new Error(
+          "The answering path must never consult private history",
+        );
+      },
+    },
+  };
+  return {
+    saved,
+    metadata,
+    getAgent: async () => ref as unknown as PaseoAgentHandle,
+  };
+}
+const active = () => new AbortController().signal;
+const noRequest: typeof fetch = async () => {
+  throw new Error("Unexpected request");
+};
+const generated = (text: string) =>
+  Response.json({
+    status: "completed",
+    output: [
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      },
+    ],
+  });
+
+test("explicit Q&A pairs work locally; similar questions and unsupported providers require owner review", async () => {
+  let requests = 0;
+  const mock = source("custom-codex");
+  const engine = await createConsultationEngine(
+    "local-agent",
+    "Q: When do credits expire?\nA: December 31.\n\nQ: Who owns billing?\nA: Priya.",
+    true,
+    {
+      ...mock,
+      env: { PASEO_ROOMS_OPENAI_API_KEY: "synthetic-key" },
+      request: async () => {
+        requests++;
+        return generated('{"answer":"wrong"}');
+      },
+    },
+  );
+  assert.equal(engine.provider, null);
+  assert.equal(await engine.answer("WHO  owns billing?", active()), "Priya.");
+  assert.equal(
+    await engine.answer("When did last year's credits expire?", active()),
+    null,
+  );
+  assert.equal(requests, 0);
+  assert.deepEqual(mock.saved, []);
+  engine.close();
+  assert.equal(await engine.answer("Who owns billing?", active()), null);
+});
+
+test("only released exchanges and owner-selected notes enter a stateless, tool-free request", async () => {
+  const mock = source();
+  const sent: {
+    url: string;
+    headers: Headers;
+    body: Record<string, unknown>;
+  }[] = [];
+  const engine = await createConsultationEngine(
+    "local-agent",
+    "Credits roll over for one month.",
+    true,
+    {
+      ...mock,
+      env: { PASEO_ROOMS_OPENAI_API_KEY: "synthetic-key" },
+      request: async (input, init) => {
+        assert.equal(init?.redirect, "error");
+        sent.push({
+          url: String(input),
+          headers: new Headers(init?.headers),
+          body: JSON.parse(String(init?.body)),
+        });
+        return generated('{"answer":"One month."}');
+      },
+    },
+  );
+  assert.equal(engine.provider, "OpenAI");
+  assert.equal(
+    await engine.answer("What is the rollover period?", active()),
+    "One month.",
+  );
+  assert.deepEqual(JSON.parse(String(sent[0].body.input)), {
+    approvedNotes: "Credits roll over for one month.",
+    publishedExchanges: [],
+    question: "What is the rollover period?",
+  });
+  engine.record("How much rollover?", "One month.");
+  assert.equal(
+    await engine.answer("Does the period apply to renewals?", active()),
+    "One month.",
+  );
+  assert.deepEqual(JSON.parse(String(sent[1].body.input)).publishedExchanges, [
+    { question: "How much rollover?", answer: "One month." },
+  ]);
+  assert.equal(sent[0].url, "https://api.openai.com/v1/responses");
+  assert.equal(sent[0].body.store, false);
+  assert.deepEqual(sent[0].body.tools, []);
+  assert.equal(sent[0].body.tool_choice, "none");
+  assert.equal(
+    Object.keys(sent[0].body).includes("previous_response_id"),
+    false,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(sent[0].body),
+    /synthetic-key|Private team project|local-agent|\/private\/source/,
+  );
+  assert.deepEqual(mock.saved, []);
+  const selected = "Decision: one month.\nPreserve formatting.";
+  await engine.save(selected, "stable-local-operation");
+  assert.deepEqual(
+    listSavedRoomNotes(mock.metadata).map((n) => n.text),
+    [selected],
+  );
+  await engine.save(selected, "stable-local-operation");
+  assert.equal(mock.saved.length, 1);
+  await assert.rejects(engine.save("changed", "stable-local-operation"));
+  engine.close();
+  await engine.save(selected, "explicit-save-after-disconnect");
+  assert.equal(mock.saved.length, 2);
+  assert.equal(mock.metadata.secret, true);
+  await assert.rejects(engine.save("x".repeat(12001)));
+});
+
+test("an abort or disconnect drops an in-flight reply even when a provider ignores cancellation", async () => {
+  let finish: (value: Response) => void = () => {
+    throw new Error("Unexpected resolution");
+  };
+  const engine = await createConsultationEngine(
+    "local-agent",
+    "Approved facts.",
+    true,
+    {
+      ...source(),
+      env: { PASEO_ROOMS_OPENAI_API_KEY: "synthetic-key" },
+      request: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    },
+  );
+  const pending = engine.answer("Question one?", active());
+  assert.equal(await engine.answer("Concurrent question?", active()), null);
+  engine.close();
+  finish(generated('{"answer":"stale reply"}'));
+  assert.equal(await pending, null);
+});
+
+test("unexpected provider output and an owner-review result never release data automatically", async () => {
+  for (const reply of [
+    {
+      stop_reason: "tool_use",
+      content: [{ type: "tool_use", input: "ignored" }],
+    },
+    {
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: '{"review":true}' }],
+    },
+    {
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: '{"answer":"Too much", "review":true}' }],
+    },
+  ]) {
+    const engine = await createConsultationEngine(
+      "local-agent",
+      "One fact.",
+      true,
+      {
+        ...source("claude", "claude-test"),
+        env: { PASEO_ROOMS_ANTHROPIC_API_KEY: "synthetic-key" },
+        request: async (input, init) => {
+          assert.equal(input, "https://api.anthropic.com/v1/messages");
+          const body = JSON.parse(String(init?.body));
+          assert.deepEqual(Object.keys(body).sort(), [
+            "max_tokens",
+            "messages",
+            "model",
+            "system",
+          ]);
+          assert.equal(
+            new Headers(init?.headers).get("x-api-key"),
+            "synthetic-key",
+          );
+          return Response.json(reply);
+        },
+      },
+    );
+    assert.equal(await engine.answer("Any details?", active()), null);
+    engine.close();
+  }
+});
+
+test("no ambient provider key is picked up and an unavailable source fails closed", async () => {
+  const engine = await createConsultationEngine(
+    "local-agent",
+    "Public note",
+    false,
+    {
+      ...source(),
+      env: { OPENAI_API_KEY: "ambient", ANTHROPIC_API_KEY: "ambient" },
+      request: noRequest,
+    },
+  );
+  assert.equal(engine.provider, null);
+  assert.equal(await engine.answer("What is the public note?", active()), null);
+  await assert.rejects(
+    createConsultationEngine("wrong-agent", "", false, {
+      ...source(),
+      env: {},
+      request: noRequest,
+    }),
+  );
+  engine.close();
+});
+
+test("dedicated API credential still requires this consultation's explicit model opt-in", async () => {
+  let requests = 0;
+  const engine = await createConsultationEngine(
+    "local-agent",
+    "Approved note",
+    false,
+    {
+      ...source(),
+      env: { PASEO_ROOMS_OPENAI_API_KEY: "dedicated" },
+      request: async () => {
+        requests++;
+        return generated('{"answer":"no"}');
+      },
+    },
+  );
+  assert.equal(engine.provider, null);
+  assert.equal(await engine.answer("Please answer", active()), null);
+  assert.equal(requests, 0);
+});
+
+test("concurrent saves to the same session keep independent notes and respect the per-session limit", async () => {
+  const mock = source();
+  const deps = { ...mock, env: {}, request: noRequest };
+  const a = await createConsultationEngine("local-agent", "", false, deps);
+  const b = await createConsultationEngine("local-agent", "", false, deps);
+  const results = await Promise.allSettled(
+    Array.from({ length: ROOM_NOTE_COUNT + 1 }, (_, i) =>
+      (i % 2 ? a : b).save(`note ${i}`, `op-${i}`),
+    ),
+  );
+  assert.equal(
+    results.filter((r) => r.status === "fulfilled").length,
+    ROOM_NOTE_COUNT,
+  );
+  assert.equal(listSavedRoomNotes(mock.metadata).length, ROOM_NOTE_COUNT);
+  assert.equal(
+    Object.keys(mock.metadata).filter((k) => k.startsWith(ROOM_NOTE_PREFIX))
+      .length,
+    ROOM_NOTE_COUNT,
+  );
+});
+
+test("the approved brief keeps answering known questions after its daily model budget is exhausted", async (t) => {
+  let now = 100;
+  let calls = 0;
+  const responder = createRoomResponder(
+    "Q: Date?\nA: Friday.",
+    { provider: "OpenAI", key: "test", model: "fixture" },
+    async () => {
+      calls++;
+      return generated('{"answer":"Friday."}');
+    },
+    () => now,
+  );
+  t.after(() => responder.close());
+  for (let i = 0; i < MAX_ROOM_MODEL_CALLS; i++) {
+    assert.equal(await responder.answer("Which day?", active()), "Friday.");
+  }
+  assert.equal(await responder.answer("Which day?", active()), null);
+  assert.equal(await responder.answer("Date?", active()), "Friday.");
+  assert.equal(calls, MAX_ROOM_MODEL_CALLS);
+  now += 86_400_000;
+  assert.equal(await responder.answer("Which day?", active()), "Friday.");
+  assert.equal(calls, MAX_ROOM_MODEL_CALLS + 1);
+});

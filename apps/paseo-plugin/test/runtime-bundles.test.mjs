@@ -12,6 +12,8 @@ const require = createRequire(import.meta.url);
 
 test("runtime bundles activate independently and keep room authority server-side", async () => {
   const output = await mkdtemp(path.join(os.tmpdir(), "rooms-plugin-"));
+  const previousDataDir = process.env.DATA_DIR;
+  process.env.DATA_DIR = path.join(output, "data");
   try {
     await buildPlugin(output);
     const client = await readFile(
@@ -49,9 +51,13 @@ test("runtime bundles activate independently and keep room authority server-side
       return module.exports.default(context);
     }
 
+    const screens = [];
     const panels = [];
+    const footers = [];
     const commands = [];
     const clientCleanup = await activate(client, {
+      addScreen: (screen) => screens.push(screen),
+      addChatFooterItem: (footer) => footers.push(footer),
       addAgentPanel: (panel) => panels.push(panel),
       addCommandCenterItem: (command) => commands.push(command),
     });
@@ -60,6 +66,8 @@ test("runtime bundles activate independently and keep room authority server-side
       "function",
       "Paseo requires a client cleanup function before accepting any contributions",
     );
+    assert.equal(footers[0].id, "room-attention");
+    assert.equal(typeof footers[0].Component, "function");
     assert.equal(panels[0].id, "share-session");
     assert.equal(typeof panels[0].Component, "function");
     let opened;
@@ -69,6 +77,17 @@ test("runtime bundles activate independently and keep room authority server-side
       },
     });
     assert.equal(opened, "share-session");
+    assert.equal(screens[0].id, "bring-room-agent");
+    const bring = commands.find((c) => c.id === "bring-current-agent");
+    bring.onSelect({
+      openScreen: (params) => (opened = params),
+      workspace: { id: "work" },
+      agent: { id: "source" },
+    });
+    assert.deepEqual(opened, {
+      screenId: "bring-room-agent",
+      params: { workspaceId: "work", agentId: "source" },
+    });
     await clientCleanup();
 
     // Render the actual panel with host hooks, including a saved empty relay.
@@ -98,6 +117,8 @@ test("runtime bundles activate independently and keep room authority server-side
         await activate(
           client,
           {
+            addScreen: () => {},
+            addChatFooterItem: () => {},
             addAgentPanel: (panel) => {
               Panel = panel.Component;
             },
@@ -190,8 +211,10 @@ test("runtime bundles activate independently and keep room authority server-side
       else delete globalThis.localStorage;
     }
 
+    const hooks = new Map();
     const handlers = new Map();
     const cleanup = await activate(server, {
+      addHook: (name, handler) => hooks.set(name, handler),
       handle: (contract, handler) => handlers.set(contract.name, handler),
     });
     assert.deepEqual(
@@ -202,11 +225,23 @@ test("runtime bundles activate independently and keep room authority server-side
         "revoke-share-session",
         "relay-status",
         "forget-relay-key",
+        "room-consultations",
+        "room-attention",
+        "room-attention-action",
+        "room-source-excerpts",
+        "room-source-model",
+        "connect-room-agent",
+        "manage-room-consultation",
+        "hosted-room-agents",
+        "manage-hosted-room-agent",
       ].sort(),
     );
+    assert.equal(typeof hooks.get("agent.open.before"), "function");
     assert.equal(typeof cleanup, "function");
     await cleanup();
   } finally {
+    if (previousDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previousDataDir;
     await rm(output, { recursive: true, force: true });
   }
 });

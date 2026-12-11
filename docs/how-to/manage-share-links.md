@@ -20,10 +20,12 @@ The v2 URL includes an invite secret in its fragment. Browsers do not send URL f
 
 ## Understand restarts
 
-Encrypted rooms are intentionally in-memory. Restarting the local room server or laptop invalidates their links. This limits the lifetime of transport keys and avoids persisting conversation access material.
+New invitations have no age or idle timeout. Paseo restores them when the plugin starts, even if nobody opens **Share session**. Keep the complete invitation, including the part after `#`. A guest can open it days later when the host is online. Link records, including the host encryption key, live in the host account’s private `secure-rooms/` data directory. Removing that data or revoking the link ends access.
+
+For a private relay, use a saved or configured registration key if the host should reconnect after a restart. A session-only relay key needs to be supplied again. Links issued by older, memory-only versions need to be created once more after updating.
 
 ## Recover from a network outage
 
 Losing internet does not delete rooms while the local room server remains running. The host reconnects automatically and registers its existing rooms again, preserving their links. If relay heartbeats stop arriving for 90 seconds, the host terminates the stale connection and starts reconnecting. Failed attempts retry with backoff, up to 30–45 seconds between attempts; connection setup also times out after 90 seconds. These timers run only while the host process is running and scheduled.
 
-Reloading the same browser tab reuses the room invitation and your accepted display name. A custom relay still asks for confirmation. For a new tab, use the complete link from the host. If the browser loses its connection, it retries automatically while the tab is open. Restarting Paseo or the room runtime ends the in-memory rooms and requires new links.
+Reloading the same browser tab reuses the room invitation and your accepted display name. A custom relay still asks for confirmation. For a new tab, use the complete link from the host. If the browser loses its connection, it retries automatically while the tab is open. While the host is asleep or the relay is offline, a guest can leave the tab open. It reconnects when the host is reachable again.

@@ -6,10 +6,12 @@ export function RoomHeader({
   title,
   description,
   children,
+  notice,
 }: {
   title: string;
   description?: string;
   children?: ReactNode;
+  notice?: ReactNode;
 }) {
   return (
     <header className="room-header">
@@ -27,6 +29,7 @@ export function RoomHeader({
           <IntelligenceSwitcher />
         </div>
       </div>
+      {notice}
     </header>
   );
 }

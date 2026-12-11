@@ -46,6 +46,10 @@ const secureClient = await readFile(
   new URL("../web/src/secure-room-client.ts", import.meta.url),
   "utf8",
 );
+const roomWebSocket = await readFile(
+  new URL("../web/src/room-websocket.ts", import.meta.url),
+  "utf8",
+);
 const relayOrigin = await readFile(
   new URL("../web/src/relay-origin.ts", import.meta.url),
   "utf8",
@@ -148,7 +152,10 @@ test("secure rooms submit only through their encrypted session", () => {
 
 test("the room loads and saves encrypted invite identity around the welcome", () => {
   assert.match(app, /readSecureRoomIdentity\(token\)/);
-  assert.match(app, /persistSecureRoomIdentity\(invite, name\)/);
+  assert.match(
+    app,
+    /persistSecureRoomIdentity\(invite, name, resumeSecret\.current\)/,
+  );
   assert.match(
     secureClient,
     /export function secureInviteFromLocation[\s\S]*?relayOrigin: relayOrigin \?\? undefined/,
@@ -158,11 +165,11 @@ test("the room loads and saves encrypted invite identity around the welcome", ()
 test("the secure client can be served separately from the relay", () => {
   assert.match(
     secureClient,
-    /import \{ inviteRelayOrigin, relayWebSocketUrl \}/,
+    /openRoomSocket\(invite.routeId, invite.relayOrigin/,
   );
-  assert.match(secureClient, /relayWebSocketUrl\(`\/v2\/rooms\//);
+  assert.match(roomWebSocket, /relayWebSocketUrl\(`\/v2\/rooms\//);
   assert.match(
-    secureClient,
+    roomWebSocket,
     /relayOrigin\s*\?\s*`\$\{relayOrigin\}\/v2\/rooms/,
   );
   assert.match(relayOrigin, /VITE_PASEO_ROOMS_RELAY_ORIGIN/);
@@ -229,5 +236,7 @@ test("the React room uses Paseo-aligned semantic tokens and responsive layout", 
   }
   assert.match(styles, /@media \(max-width: 700px\)/);
   assert.match(styles, /grid-template-rows: minmax\(0, 1fr\) auto/);
-  assert.match(styles, /prefers-color-scheme: dark/);
+  assert.match(styles, /:root\s*\{\s*color-scheme: dark;/);
+  assert.doesNotMatch(styles, /prefers-color-scheme/);
+  assert.match(styles, /radial-gradient\([^;]*var\(--room-wash\)/);
 });

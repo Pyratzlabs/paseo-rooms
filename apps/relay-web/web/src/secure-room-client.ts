@@ -1,5 +1,10 @@
 import { createClientChannel } from "./paseo-e2ee.js";
-import { inviteRelayOrigin, relayWebSocketUrl } from "./relay-origin.js";
+import {
+  openRoomSocket,
+  roomWebSocketTransport,
+  toBase64Url,
+} from "./room-websocket.js";
+import { inviteRelayOrigin } from "./relay-origin.js";
 import type {
   RoomInfo,
   RoomParticipant,
@@ -21,6 +26,13 @@ import {
 } from "../../shared/room-attachments.js";
 import { ANSWER_RECEIPTS_CAPABILITY } from "../../shared/room-protocol.js";
 
+import {
+  isRoomAgentCollaboration,
+  validParticipantSecret,
+  ROOM_AGENTS_CAPABILITY,
+  type RoomAgentCollaboration,
+} from "../../shared/room-agents.js";
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const MAX_APP_RECORD_BYTES = 64 * 1024;
@@ -31,18 +43,30 @@ export interface SecureInvite {
   inviteSecret: string;
   hostPublicKey: string;
   relayOrigin?: string;
+  /** Agent pairing key for the room participant. Never a browser resume credential. */
+  ownerKey?: string;
+}
+
+export interface ParticipantControls {
+  id: string;
+  secret: string;
+  agentKey: string;
 }
 
 export interface SecureWelcome {
+  participant?: ParticipantControls;
   room: RoomInfo;
-  history: Array<{ item: TimelineItem }>;
+  history: Array<{ item: TimelineItem; timestamp?: string }>;
   participants: RoomParticipant[];
   working: boolean;
   images: boolean;
   answerReceipts: boolean;
+  collaboration?: RoomAgentCollaboration;
 }
 
 export type SecureEvent =
+  | { type: "participant_left" }
+  | { type: "collaboration"; collaboration: RoomAgentCollaboration }
   | { type: "presence"; participants: RoomParticipant[] }
   | { type: "stream"; event: StreamEvent; timestamp?: string };
 
@@ -63,6 +87,10 @@ interface Handlers {
 }
 
 export interface SecureRoomSession {
+  leaveRoom(): Promise<void>;
+  removeMyAgent(agentId: string): Promise<void>;
+  askAgent(agentId: string, text: string, partnerId?: string): Promise<string>;
+  stopDiscussion(discussionId: string): Promise<void>;
   sendMessage(message: string): Promise<void>;
   sendImageMessage(
     message: string,
@@ -116,30 +144,6 @@ function randomId(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return toBase64Url(bytes);
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function fromBase64Url(value: string): Uint8Array {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
 }
 
 function rememberOnce(values: string[], value: string): boolean {
@@ -236,6 +240,15 @@ function isKnownStreamEventType(type: string): boolean {
   ].includes(type);
 }
 
+function isParticipantControls(value: unknown): value is ParticipantControls {
+  return (
+    isRecord(value) &&
+    validId(value.id) &&
+    validParticipantSecret(value.secret) &&
+    validParticipantSecret(value.agentKey)
+  );
+}
+
 function parseWelcome(payload: unknown): SecureWelcome | null {
   if (!isRecord(payload) || !isRoomInfo(payload.room)) return null;
   const history = Array.isArray(payload.history)
@@ -250,7 +263,19 @@ function parseWelcome(payload: unknown): SecureWelcome | null {
   const capabilities = isObject(payload.capabilities)
     ? payload.capabilities
     : null;
+  if (
+    payload.participant !== undefined &&
+    !isParticipantControls(payload.participant)
+  )
+    return null;
   return {
+    ...(isParticipantControls(payload.participant)
+      ? { participant: payload.participant }
+      : {}),
+    ...(capabilities?.[ROOM_AGENTS_CAPABILITY] === true &&
+    isRoomAgentCollaboration(payload.collaboration)
+      ? { collaboration: payload.collaboration }
+      : {}),
     room: payload.room,
     history,
     participants,
@@ -289,49 +314,21 @@ export function parseSecureStreamEvent(payload: unknown): ParsedSecureEvent {
   return null;
 }
 
-async function openSocket(
-  routeId: string,
-  relayOrigin?: string,
-  signal?: AbortSignal,
-): Promise<WebSocket> {
-  signal?.throwIfAborted();
-  const ws = new WebSocket(
-    relayOrigin
-      ? `${relayOrigin}/v2/rooms/${encodeURIComponent(routeId)}/ws`
-      : relayWebSocketUrl(`/v2/rooms/${encodeURIComponent(routeId)}/ws`),
-  );
-  return new Promise((resolve, reject) => {
-    const abort = () => ws.close();
-    signal?.addEventListener("abort", abort, { once: true });
-    ws.addEventListener(
-      "close",
-      () => {
-        signal?.removeEventListener("abort", abort);
-        reject(new Error("secure room socket closed"));
-      },
-      { once: true },
-    );
-    ws.addEventListener("open", () => resolve(ws), { once: true });
-    ws.addEventListener(
-      "error",
-      () => reject(new Error("secure room socket failed")),
-      { once: true },
-    );
-  });
-}
-
 export async function connectSecureRoom(
   invite: SecureInvite,
   displayName: string,
   handlers: Handlers,
   signal?: AbortSignal,
+  participantSecret?: string,
 ): Promise<SecureRoomSession> {
-  const ws = await openSocket(invite.routeId, invite.relayOrigin, signal);
+  const ws = await openRoomSocket(invite.routeId, invite.relayOrigin, signal);
   let sessionId: string | null = null;
   let expectedHostSeq = 1;
   let clientSeq = 0;
   const seenIds: string[] = [];
   let imageSupport = false;
+  let agentSupport = false;
+  let participantControls = false;
   let answerReceipts = false;
   let closed = false;
   let outgoing = Promise.resolve();
@@ -353,72 +350,11 @@ export async function connectSecureRoom(
     requests.clear();
   };
 
-  const transport = {
-    onmessage: null as
-      | ((message: { data: string | ArrayBuffer; isBinary: boolean }) => void)
-      | null,
-    onclose: null as ((code: number, reason: string) => void) | null,
-    onerror: null as ((error: Error) => void) | null,
-    send(data: string | ArrayBuffer) {
-      if (ws.bufferedAmount > 256 * 1024) throw new Error("connection_busy");
-      const bytes =
-        typeof data === "string"
-          ? textEncoder.encode(data)
-          : new Uint8Array(data);
-      ws.send(
-        JSON.stringify({
-          v: 2,
-          type: typeof data === "string" ? "handshake" : "secure",
-          data: toBase64Url(bytes),
-        }),
-      );
-    },
-    close() {
-      // The SDK may supply codes that only a server can send. The browser
-      // must still close the transport so the room can reconnect.
-      ws.close();
-    },
-  };
-
-  ws.addEventListener("message", (message) => {
-    try {
-      if (typeof message.data !== "string")
-        throw new Error("binary outer frame");
-      const outer = JSON.parse(message.data) as {
-        v?: unknown;
-        type?: unknown;
-        data?: unknown;
-      };
-      if (
-        outer.v !== 2 ||
-        (outer.type !== "handshake" && outer.type !== "secure") ||
-        typeof outer.data !== "string"
-      )
-        throw new Error("invalid outer frame");
-      const raw = fromBase64Url(outer.data);
-      transport.onmessage?.({
-        data:
-          outer.type === "handshake"
-            ? textDecoder.decode(raw)
-            : toArrayBuffer(raw),
-        isBinary: outer.type === "secure",
-      });
-    } catch (error) {
-      handlers.onError(
-        error instanceof Error ? error : new Error(String(error)),
-      );
-      ws.close();
-    }
+  const transport = roomWebSocketTransport(ws, {
+    onClosing: rejectRequests,
+    onClose: handlers.onClose,
+    onError: handlers.onError,
   });
-  ws.addEventListener("close", ({ code, reason }) => {
-    rejectRequests();
-    transport.onclose?.(code, reason);
-    handlers.onClose();
-  });
-  ws.addEventListener("error", () => {
-    transport.onerror?.(new Error("secure room socket error"));
-  });
-
   const channel = await createClientChannel(transport, invite.hostPublicKey, {
     onmessage(data) {
       try {
@@ -430,16 +366,37 @@ export async function connectSecureRoom(
           throw new Error("replayed secure room record");
         expectedHostSeq += 1;
 
+        if (
+          record.kind === "participant_left" &&
+          (participantSecret || participantControls)
+        ) {
+          handlers.onEvent({ type: "participant_left" });
+          channel.close();
+          return;
+        }
         if (record.kind === "welcome") {
+          if (sessionId) throw new Error("duplicate welcome");
           sessionId = record.sessionId;
           const welcome = parseWelcome(record.payload);
           if (!welcome) throw new Error("invalid secure welcome");
+          participantControls = !!welcome.participant;
           imageSupport = welcome.images;
+          agentSupport = welcome.collaboration !== undefined;
           answerReceipts = welcome.answerReceipts;
           handlers.onWelcome(welcome);
           return;
         }
         if (!sessionId) throw new Error("secure event before welcome");
+        if (record.kind === "collaboration") {
+          if (!agentSupport) return;
+          if (!isRoomAgentCollaboration(record.payload))
+            throw new Error("invalid collaboration");
+          handlers.onEvent({
+            type: "collaboration",
+            collaboration: record.payload,
+          });
+          return;
+        }
         if (record.kind === "response") {
           if (
             !isObject(record.payload) ||
@@ -489,8 +446,11 @@ export async function connectSecureRoom(
       joinAttemptId: randomId(),
       inviteSecret: invite.inviteSecret,
       displayName,
+      ...(participantSecret ? { participantSecret } : {}),
       capabilities: {
+        participantControls: true,
         messages: true,
+        [ROOM_AGENTS_CAPABILITY]: true,
         questions: true,
         [IMAGE_CAPABILITY]: true,
       },
@@ -692,6 +652,31 @@ export async function connectSecureRoom(
   }
 
   return {
+    async leaveRoom() {
+      if (!participantControls)
+        throw new Error("participant_controls_unsupported");
+      await request("leave_room", {});
+    },
+    async removeMyAgent(agentId) {
+      if (!participantControls)
+        throw new Error("participant_controls_unsupported");
+      await request("remove_my_agent", { agentId });
+    },
+    async askAgent(agentId, text, partnerId) {
+      if (!agentSupport) throw new Error("room_agents_unsupported");
+      const receipt = await request("ask_agent", {
+        agentId,
+        text,
+        ...(partnerId ? { partnerId } : {}),
+      });
+      if (!isObject(receipt) || !validId(receipt.id))
+        throw new Error("invalid_agent_receipt");
+      return receipt.id;
+    },
+    async stopDiscussion(discussionId) {
+      if (!agentSupport) throw new Error("room_agents_unsupported");
+      await request("stop_discussion", { discussionId });
+    },
     sendMessage: (message) => send("message", { message }),
     sendImageMessage,
     readImage,

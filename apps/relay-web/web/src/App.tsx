@@ -21,9 +21,14 @@ import {
   type DisplayItem,
 } from "./timeline";
 import { Timeline } from "./components/Timeline";
+import { useRoomAlerts } from "./use-room-alerts";
+import { RoomNoticeBanner } from "./components/RoomNotice";
 import { Composer } from "./components/Composer";
+import { useChatBriefAgent } from "./chat-brief-agent";
 import { NameGate } from "./components/NameGate";
 import { Participants, ParticipantsMenu } from "./components/Participants";
+import type { RoomAgentCollaboration } from "../../shared/room-agents";
+import { AgentDirectory, AgentConversation } from "./components/RoomAgents";
 import { RoomHeader } from "./components/RoomHeader";
 import { RoomMark } from "./components/RoomMark";
 import { RoomImageCache } from "./image-cache";
@@ -36,9 +41,13 @@ import {
   connectSecureRoom,
   secureInviteFromLocation,
   type SecureEvent,
+  type ParticipantControls,
 } from "./secure-room-client";
 import {
   persistSecureRoomIdentity,
+  queueRoomDeparture,
+  queueAgentRemoval,
+  forgetRoomIdentity,
   readSecureRoomIdentity,
 } from "./secure-invite";
 
@@ -58,7 +67,58 @@ function isParticipant(value: unknown): value is RoomParticipant {
 
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
-  const [identity] = useState(() => readSecureRoomIdentity(token));
+  const [identity, setIdentity] = useState(() => readSecureRoomIdentity(token));
+  const finishLeave = useCallback(() => {
+    if (token) forgetRoomIdentity(token);
+    setIdentity({ invite: null, name: null, missingInvite: false, left: true });
+  }, [token]);
+  useEffect(() => {
+    function openPastedInvitation() {
+      if (secureInviteFromLocation(token)) location.reload();
+    }
+    window.addEventListener("hashchange", openPastedInvitation);
+    return () => window.removeEventListener("hashchange", openPastedInvitation);
+  }, [token]);
+  if (identity.left)
+    return (
+      <main className="room-error">
+        <RoomMark />
+        <h1>You’ve left the room</h1>
+        <p>Open the original invitation if you want to join again.</p>
+      </main>
+    );
+  return (
+    <JoinedRoom identity={identity} token={token} finishLeave={finishLeave} />
+  );
+}
+
+function JoinedRoom({
+  identity,
+  token,
+  finishLeave,
+}: {
+  identity: ReturnType<typeof readSecureRoomIdentity>;
+  token: string | null;
+  finishLeave: () => void;
+}) {
+  const alerts = useRoomAlerts(token);
+  const { attention } = alerts;
+  const briefAgent = useChatBriefAgent();
+  const [participant, setParticipant] = useState<ParticipantControls>();
+  const briefQuestionId = briefAgent.pendingQuestion?.id;
+  const dismiss = alerts.dismiss;
+  useEffect(() => {
+    if (!briefQuestionId) return;
+    attention.briefQuestion(briefQuestionId);
+    return () => dismiss("brief:" + briefQuestionId);
+  }, [briefQuestionId, attention, dismiss]);
+  const resumeSecret = useRef(identity.participantSecret);
+  const [leaving, setLeaving] = useState(identity.leaving === true);
+  const departureRequested = useRef(leaving);
+  const [removing, setRemoving] = useState<string | null>(
+    identity.pendingRemoval ?? null,
+  );
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const secureInvite = useRef(identity.invite);
   const secureSession = useRef<Awaited<
     ReturnType<typeof connectSecureRoom>
@@ -80,6 +140,10 @@ export default function App() {
   const [state, setState] = useState<"connecting" | "live" | "reconnecting">(
     "connecting",
   );
+  const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
+  const [showAgents, setShowAgents] = useState(false);
+  const [recipient, setRecipient] = useState("");
+  const [mention, setMention] = useState<{ name: string }>();
   const [working, setWorking] = useState(false);
   const [imageSupport, setImageSupport] = useState(false);
   const [imageCache, setImageCache] = useState<RoomImageCache | null>(null);
@@ -97,16 +161,6 @@ export default function App() {
     if (secureInvite.current) persistSecureRoomIdentity(secureInvite.current);
   }, []);
 
-  useEffect(() => {
-    function openPastedInvitation() {
-      // Pasting the full URL into an existing room tab can navigate only the
-      // fragment. Load the new invitation even when the path is unchanged.
-      if (secureInviteFromLocation(token)) location.reload();
-    }
-    window.addEventListener("hashchange", openPastedInvitation);
-    return () => window.removeEventListener("hashchange", openPastedInvitation);
-  }, [token]);
-
   const scrollToLatest = useCallback((force = false) => {
     if (force) followTimeline.current = true;
     window.requestAnimationFrame(() => {
@@ -117,43 +171,52 @@ export default function App() {
     });
   }, []);
 
-  const applyLiveFrame = useCallback((frame: SecureEvent) => {
-    if (frame.type === "presence" && Array.isArray(frame.participants)) {
-      setParticipants(frame.participants.filter(isParticipant));
-      return;
-    }
-    if (frame.type !== "stream" || !frame.event) return;
-    const event = frame.event;
-    if (event.type === "turn_started") {
-      setWorking(true);
-      continueAssistant.current = false;
-    }
-    if (
-      ["turn_completed", "turn_canceled", "turn_failed"].includes(event.type)
-    ) {
-      setWorking(false);
-      continueAssistant.current = false;
-    }
-    if (event.type === "permission_requested" && event.request)
-      setQuestions((current) =>
-        current.some((question) => question.id === event.request!.id)
-          ? current
-          : [...current, event.request!],
-      );
-    if (event.type === "permission_resolved" && event.requestId)
-      setQuestions((current) =>
-        current.filter((question) => question.id !== event.requestId),
-      );
-    const projected = projectStream(event, streamPosition.current++);
-    if (projected) {
-      setItems((current) =>
-        appendLiveItem(current, projected, continueAssistant.current),
-      );
-      continueAssistant.current = projected.kind === "assistant";
-    } else if (event.type !== "turn_started") {
-      continueAssistant.current = false;
-    }
-  }, []);
+  const applyLiveFrame = useCallback(
+    (frame: SecureEvent) => {
+      if (frame.type === "collaboration") {
+        attention.agents(frame.collaboration, false);
+        setCollaboration(frame.collaboration);
+        return;
+      }
+      if (frame.type === "presence" && Array.isArray(frame.participants)) {
+        attention.participants(frame.participants.filter(isParticipant));
+        setParticipants(frame.participants.filter(isParticipant));
+        return;
+      }
+      if (frame.type !== "stream" || !frame.event) return;
+      const event = frame.event;
+      if (event.type === "turn_started") {
+        setWorking(true);
+        continueAssistant.current = false;
+      }
+      if (
+        ["turn_completed", "turn_canceled", "turn_failed"].includes(event.type)
+      ) {
+        setWorking(false);
+        continueAssistant.current = false;
+      }
+      if (event.type === "permission_requested" && event.request)
+        setQuestions((current) =>
+          current.some((question) => question.id === event.request!.id)
+            ? current
+            : [...current, event.request!],
+        );
+      if (event.type === "permission_resolved" && event.requestId)
+        setQuestions((current) =>
+          current.filter((question) => question.id !== event.requestId),
+        );
+      const projected = projectStream(event, streamPosition.current++);
+      attention.stream(event, projected, frame.timestamp);
+      if (projected) {
+        const extend = continueAssistant.current;
+        setItems((current) => appendLiveItem(current, projected, extend));
+        continueAssistant.current = projected.kind === "assistant";
+      } else if (event.type !== "turn_started") {
+        continueAssistant.current = false;
+      }
+    },
+    [attention],
+  );
 
   useLayoutEffect(() => {
     if (!name || (items.length === 0 && questions.length === 0 && !working))
@@ -182,6 +245,7 @@ export default function App() {
       return;
     }
     if (!customRelayConfirmed) return;
+    attention.name = name ?? "";
     let disposed = false;
     let socket: WebSocket | null = null;
     let activeAttempt: AbortController | null = null;
@@ -222,10 +286,25 @@ export default function App() {
             onWelcome(welcome) {
               if (!isCurrent()) return;
               window.clearTimeout(welcomeTimer);
-              persistSecureRoomIdentity(invite, name);
+              resumeSecret.current = welcome.participant?.secret;
+              setParticipant(welcome.participant);
+              persistSecureRoomIdentity(invite, name, resumeSecret.current);
               retryDelay = 1000;
               setState("live");
+              if (departureRequested.current) {
+                if (!welcome.participant) finishLeave();
+                return;
+              }
               setRoom(welcome.room);
+              attention.participants(
+                welcome.participants.filter(isParticipant),
+              );
+              attention.history(welcome.history);
+              streamPosition.current = welcome.history.length;
+              if (welcome.collaboration)
+                attention.agents(welcome.collaboration, true);
+              welcome.room.questions?.forEach((q) => attention.question(q));
+              setCollaboration(welcome.collaboration);
               setQuestions(welcome.room.questions ?? []);
               setParticipants(welcome.participants.filter(isParticipant));
               setItems(projectTimeline(welcome.history));
@@ -234,12 +313,15 @@ export default function App() {
               continueAssistant.current = false;
             },
             onEvent(frame) {
-              if (isCurrent()) applyLiveFrame(frame);
+              if (!isCurrent()) return;
+              if (frame.type === "participant_left") finishLeave();
+              else if (!departureRequested.current) applyLiveFrame(frame);
             },
             onClose: reconnectSecure,
             onError: reconnectSecure,
           },
           attempt.signal,
+          resumeSecret.current,
         )
           .then((session) => {
             if (!isCurrent()) {
@@ -268,6 +350,7 @@ export default function App() {
             event?: StreamEvent;
             participants?: unknown[];
           };
+
           if (frame.type === "presence" && Array.isArray(frame.participants)) {
             applyLiveFrame({
               type: "presence",
@@ -303,12 +386,90 @@ export default function App() {
     };
   }, [
     applyLiveFrame,
+    attention,
     customRelayConfirmed,
     identity.missingInvite,
+    finishLeave,
     name,
     sync,
     token,
   ]);
+
+  const readySession =
+    state === "live" && imageCache ? secureSession.current : null;
+  useEffect(() => {
+    if (!leaving || !readySession || !participant) return;
+    let active = true;
+    void readySession.leaveRoom().then(
+      () => {
+        if (active) finishLeave();
+      },
+      () => {
+        // A lost receipt may mean the host already removed us. Reconnect with
+        // the same identity to confirm departure, including after a page reload.
+        if (active) readySession.close();
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [leaving, readySession, participant, finishLeave]);
+
+  function leave() {
+    if (departureRequested.current) return;
+    departureRequested.current = true;
+    briefAgent.disconnect();
+    if (!resumeSecret.current || !token) {
+      finishLeave();
+      return;
+    }
+    queueRoomDeparture(token);
+    setLeaving(true);
+  }
+
+  const availableOwnedAgents = collaboration?.ownedAgents;
+  const stillOwnsRemoval = availableOwnedAgents?.some((a) => a.id === removing);
+  useEffect(() => {
+    if (!removing || leaving || !readySession || !room || !token) return;
+    const finish = () => {
+      queueAgentRemoval(token);
+      setRemoving(null);
+    };
+    if (!stillOwnsRemoval) {
+      finish();
+      return;
+    }
+    let active = true;
+    void readySession.removeMyAgent(removing).then(
+      () => {
+        if (active) finish();
+      },
+      (cause) => {
+        if (!active) return;
+        if (
+          cause instanceof Error &&
+          ["connection_closed", "request_timeout"].includes(cause.message)
+        ) {
+          readySession.close();
+        } else {
+          finish();
+          setRemoveError(
+            "Removal could not be confirmed. Check your agents and try again.",
+          );
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [removing, stillOwnsRemoval, leaving, readySession, room, token]);
+
+  function removeAgent(id: string) {
+    if (!token || removing || departureRequested.current) return;
+    queueAgentRemoval(token, id);
+    setRemoveError(null);
+    setRemoving(id);
+  }
 
   async function send(
     message: string,
@@ -389,6 +550,29 @@ export default function App() {
     }
   }
 
+  if (leaving)
+    return (
+      <main className="room-error" aria-live="polite">
+        <RoomMark />
+        <h1>Leaving the room…</h1>
+        <p>
+          {state === "live"
+            ? "Removing you and your connected agents."
+            : "Waiting for the host. Keep this tab open or return to it to finish leaving."}
+        </p>
+      </main>
+    );
+  if (identity.agentOnly)
+    return (
+      <main className="room-error">
+        <RoomMark />
+        <h1>This invitation is for your agent</h1>
+        <p>
+          Paste it into your agent’s connection panel. To enter as a person,
+          open the room invitation from the host.
+        </p>
+      </main>
+    );
   if (identity.missingInvite)
     return (
       <main className="room-error">
@@ -431,17 +615,108 @@ export default function App() {
         <NameGate onContinue={setName} />
       </div>
     );
+  function mentionPerson(person: string) {
+    document
+      .querySelector<HTMLElement>(".participants-popover:popover-open")
+      ?.hidePopover();
+    setShowAgents(false);
+    setMention({ name: person });
+  }
+  const alert = alerts.notices.at(-1);
+  const target = !alert
+    ? ""
+    : alert.destination === "message"
+      ? `[data-message-index="${items.findIndex((i) => i.id === alert.itemId)}"]`
+      : alert.destination === "question"
+        ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
+        : alert.destination === "brief"
+          ? `[data-brief-question-id="${CSS.escape(alert.itemId)}"]`
+          : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+  const noticeInAgents =
+    alert?.destination === "exchange" || alert?.destination === "brief";
+  function showNotice() {
+    if (!alert) return;
+    setShowAgents(noticeInAgents);
+    if (alert.destination === "brief") setRecipient("");
+    if (alert.agentId) setRecipient(alert.agentId);
+    alerts.dismiss(alert.key);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(target);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    });
+  }
+  const alertSettings = alerts.permission !== undefined && (
+    <button
+      className="room-alert-setting"
+      type="button"
+      disabled={alerts.permission === "denied"}
+      aria-pressed={alerts.enabled}
+      onClick={() => void alerts.toggleDesktop()}
+    >
+      {alerts.permission === "denied"
+        ? "Desktop alerts blocked"
+        : alerts.enabled
+          ? "Desktop alerts on"
+          : "Enable desktop alerts"}
+    </button>
+  );
+  const directory = collaboration ? (
+    <AgentDirectory
+      agents={collaboration.agents}
+      owned={collaboration.ownedAgents ?? []}
+      remove={removeAgent}
+      removing={removing}
+      online={Boolean(readySession)}
+      removeError={removeError}
+      open={(id) => {
+        document
+          .querySelector<HTMLElement>(".participants-popover:popover-open")
+          ?.hidePopover();
+        setRecipient(id ?? "");
+        setShowAgents(true);
+      }}
+    />
+  ) : null;
+  const exitControl = (
+    <div className="room-exit-control">
+      <button type="button" className="room-exit-button" onClick={leave}>
+        Leave room
+      </button>
+      {Boolean(collaboration?.ownedAgents?.length) && (
+        <small>Your agents will leave with you.</small>
+      )}
+      {collaboration && !participant && state === "live" && (
+        <small>On this older host, disconnect your agent in its app.</small>
+      )}
+    </div>
+  );
+  const agentView = Boolean(
+    showAgents && collaboration && secureInvite.current,
+  );
   const liveText =
     state === "live"
       ? "Live"
       : state === "reconnecting"
-        ? "Reconnecting…"
+        ? "Waiting for host…"
         : "Connecting…";
   return (
     <div className="app live-room">
       <RoomHeader
         title={room?.label || "Shared session"}
         description={room?.description}
+        notice={
+          alert && (
+            <RoomNoticeBanner
+              notice={alert}
+              selector={target}
+              inView={agentView === noticeInAgents}
+              count={alerts.notices.length}
+              dismiss={alerts.dismiss}
+              view={showNotice}
+            />
+          )
+        }
       >
         <span
           className={`connection-status ${state}`}
@@ -451,11 +726,44 @@ export default function App() {
           <i className="dot" aria-hidden="true" />
           <span className="connection-status-text">{liveText}</span>
         </span>
-        <ParticipantsMenu participants={participants} />
+        <ParticipantsMenu
+          participants={participants}
+          selfId={participant?.id}
+          onMention={mentionPerson}
+        >
+          {directory}
+          {alertSettings}
+          {exitControl}
+        </ParticipantsMenu>
       </RoomHeader>
       <div className="room-body">
-        <Participants participants={participants} />
-        <div className="room-thread">
+        <Participants
+          participants={participants}
+          selfId={participant?.id}
+          onMention={mentionPerson}
+        >
+          {directory}
+          {alertSettings}
+          {exitControl}
+        </Participants>
+        {agentView && collaboration && secureInvite.current && (
+          <AgentConversation
+            data={collaboration}
+            invite={{
+              ...secureInvite.current,
+              ownerKey: collaboration.agentKey ?? participant?.agentKey,
+            }}
+            participantName={name}
+            briefAgent={briefAgent}
+            selected={recipient}
+            onSelect={setRecipient}
+            onAsked={(id) => attention.requested(id)}
+            session={secureSession.current}
+            enabled={state === "live"}
+            back={() => setShowAgents(false)}
+          />
+        )}
+        <div className="room-thread" hidden={agentView}>
           <main
             className="timeline"
             aria-busy={!room}
@@ -478,6 +786,7 @@ export default function App() {
                 onAnswer={answer}
                 onAnswerPrompts={answerPrompts}
                 answering={answering}
+                allowCopy={!!collaboration}
                 imageCache={imageCache}
               />
               {working && (
@@ -490,6 +799,7 @@ export default function App() {
           </main>
           <Composer
             onSend={send}
+            mention={mention}
             error={error}
             images={Boolean(secureInvite.current) && imageSupport}
             connected={state === "live"}

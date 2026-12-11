@@ -38,7 +38,7 @@ RELAY_AUTH_MODE=open
 
 Deploy the reviewed GitHub revision to the relay VPS through the operator’s existing deployment flow, and use `compose.proxy.yml`. The public GitHub workflow publishes the browser client only; it does not deploy the VPS or manage its secrets. The retained `.gitlab-ci.yml` is a legacy record of that relay deployment, not the new public development workflow. Both nginx-proxy and acme-companion use `ROOMS_HOSTNAMES` for routing and TLS. The old and new hostnames reach **one** relay instance, not two competing route tables. Certificate issuance must succeed for both names.
 
-A relay container replacement interrupts connections temporarily. Host runtimes should reconnect and register their rooms again. Avoid restarting the host plugins during this check, because their process-local room keys would be lost.
+A relay container replacement interrupts connections temporarily. Host runtimes should reconnect and register their rooms again. Host plugins with durable invitations restore their routes after a process restart. Older memory-only versions require a new invitation if the host process restarts.
 
 ## 4. Verify before publishing
 

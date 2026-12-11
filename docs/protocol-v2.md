@@ -88,9 +88,9 @@ the client remains handshaking until a valid encrypted `Welcome` is received.
 
 The channel does **not** provide forward secrecy against later compromise of
 the host private key: a recorded client public key plus ciphertext can be
-decrypted if the host's per-room private key is later obtained. Per-room,
-in-memory host keys limit blast radius and are erased on room revocation or
-restart, but this is compartmentalisation, not forward secrecy.
+decrypted if the host's per-room private key is later obtained. Each durable invitation stores its per-room key on the host. A restart restores
+the same key so existing invitations continue to authenticate the host. Revocation
+removes its active key record. Backups can retain copies.
 
 Ciphertext authentication alone does not reject replay. The application record
 rules in section 7 are mandatory. Implementations must not treat successful
@@ -98,17 +98,22 @@ decryption as authorisation.
 
 ## 4. Room state and link
 
-Each v2 room has only in-memory state in its first release:
+The host keeps the following state for a v2 room:
 
 ```text
 routeId       32 random bytes, base64url encoded
 inviteSecret  32 random bytes
 hostTransport fresh Curve25519 keypair
-members       live participant records only
+members       process-local participant records and agent ownership
 ```
 
-A restart invalidates the room. Its state must not be confused with persisted
-v1 `data/rooms.json` entries.
+After relay admission, the host atomically stores the route (including its
+ownership proof where applicable), invitation secret, keypair, selected relay,
+room metadata and bounded join replay window in `data/secure-rooms/`. Each
+invitation has a private directory and file (0700/0600 on POSIX). The host restores
+its routes on startup. Members, participant approvals, attachments and active
+consultations are process-local. A new live session ID rejects records from a
+previous host process. Legacy v1 rooms use `data/rooms.json`.
 
 The invitation shape is:
 
@@ -170,8 +175,8 @@ mode remains unambiguous. The outer WebSocket wrapper remains text JSON.
 
 4. The host checks the active invite in constant time, bounds and validates all
    fields, and rejects replayed `joinAttemptId` values. A new join obtains a
-   random `memberId`. V2.0 treats reconnect as a new session; resumable
-   membership is deferred until its state and replay rules are implemented.
+   fresh per-socket `memberId`. A browser advertising `participantControls`
+   can also resume its participant identity as described below.
 5. The host sends encrypted `Welcome` with `{ sessionId, memberId,
 nextClientSeq, room, history, participants, working }`. Receipt and
    successful decryption of this record authenticates the host to the browser.
@@ -218,6 +223,73 @@ On relay or socket reconnect, all old virtual sockets are discarded. The
 browser creates a new WebSocket and encrypted channel and rejoins from the
 invitation. The host returns a bounded fresh snapshot followed by subsequent
 events. Explicit removal and room revocation invalidate their in-memory state.
+
+### Participant ownership and departure
+
+A browser that requests `participantControls` receives a private `participant` object containing its presence `id`, a resumption `secret` and an `agentKey`. On reload or reconnect the browser sends its stored `participantSecret` in the encrypted join. The host can restore that identity and its agent associations across socket changes. After a host process restart it issues a fresh identity. The host keeps at most 512 participant records per room and reclaims disconnected records with no attached agent when necessary.
+
+The browser's **Bring my agent** link uses the single-use `agentKey` in both the invitation fragment's `i` and `owner` fields. The connector sends it as `inviteSecret` and `ownerKey` in `join_agent`. Its authority is limited to requesting admission for that room participant. The host takes the owner's display name from the participant record and rotates the key at registration. Subsequent private collaboration updates carry the owner's new key and their pending or approved `ownedAgents`. The ordinary room invitation keeps its own secret, and the browser resumption secret stays out of both links.
+
+On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentId}` disconnects one owned agent. `leave_room` with `{requestId}` revokes the participant identity and its agent key and disconnects all its pending and approved agents. Outstanding turns close. The initiating socket receives a response and closes. Other sockets using that identity receive `participant_left` and close. A reconnect with a retired credential receives the same terminal event. The regular room invitation remains available for an explicit new join.
+
+### Optional room agents
+
+A room can admit a separate encrypted connection from a teammate’s Paseo
+plugin. The plugin chooses the local source session. A connector sends
+`join_agent` as its first encrypted record, with the invitation secret,
+join attempt ID, agent display name, owner display name and, for an owner-bound link, its `ownerKey`. Legacy invitations without an owner key require host or connector controls to disconnect the agent. Older hosts
+reject this record. An agent connection must never retry as a browser guest.
+
+The host assigns a fresh connection ID and sends `agent_welcome` with that
+ID, the room label, pending status and a six-digit pairing code. Both
+people can compare the code before the host approves through their local
+Paseo controls. Display names are self-selected. Approval binds to this
+connection. Pending requests expire after five minutes, and leaving or
+reconnecting requires fresh approval. At most four agents may be pending
+or connected per room.
+
+Approved connections receive `agent_question` records carrying an addressed
+question, its ID and a host-supplied sender label. They can return one
+`agent_reply` or `agent_decline` for their own outstanding turn. The host
+checks the sender, ID, approval and size before acknowledging a reply. If
+the connection closes before acknowledgment, the owner sees “Delivery
+unconfirmed” and the connector never retries the release.
+An agent connection has no browser timeline, roster, attachments, daemon
+actions or permission controls. Other connectors receive a released answer
+only when it forms part of an explicitly addressed follow-up. The host,
+room participants and each participating agent’s model provider may process
+the room content they receive. The relay continues to forward encrypted
+records.
+
+A browser opts in through the `roomAgents` join capability. New hosts
+return the capability and a bounded `collaboration` snapshot of approved
+agents and recent exchanges. Subsequent `collaboration` records replace
+that snapshot. Browser `ask_agent` records carry a request ID, a target
+connection ID, a question and an optional second approved connection ID.
+A single-agent question ends after its reply. With two agents, the first
+answers, the second receives the initial question and released answer and
+can ask one follow-up, and the first can answer that follow-up. Human
+questions are limited to 1,024 characters and released answers to 3,072.
+A turn stays open for up to seven days while both ends stay connected, so an
+owner can answer after a weekend. Each approved agent can have one outstanding
+discussion. Automated model requests have a separate 45-second deadline.
+`stop_discussion`, owner disconnection or host removal closes the outstanding
+turn. Late replies cannot reopen it.
+
+The host also observes new assistant turns while an approved connector is present.
+A completed turn ending in a standalone `@Name, question?` or `@Name: question?`
+can address one approved, available agent across all rooms sharing that session.
+Names that also identify a connected person or another agent are ambiguous.
+History and rewinds do not dispatch questions. Only the addressed question is
+sent. Its released answer or closed status appears in a passive host inbox card.
+A released answer mentioning `@Host` also alerts the host. These cards never
+start a turn in the host’s private session.
+
+Host approval and removal use the local room service’s authenticated admin
+API. Publishing a reply creates an in-memory room exchange. Saving a
+selected passage back to a source session is an explicit action in the
+owner’s Paseo plugin, outside the room wire protocol. Disconnecting leaves
+the local exchange available to save. Dismissing it discards that local view.
 
 ## 8. Deferred group mode
 

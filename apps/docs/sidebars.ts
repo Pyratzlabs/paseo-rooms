@@ -13,7 +13,11 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Share and manage rooms",
       collapsible: false,
-      items: ["how-to/manage-share-links", "how-to/choose-a-client-and-relay"],
+      items: [
+        "how-to/manage-share-links",
+        "how-to/bring-an-external-agent",
+        "how-to/choose-a-client-and-relay",
+      ],
     },
     {
       type: "category",

@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { hasSavedInvitations } from "../relay-web/src/room-store.js";
 import { ensureConnected } from "../relay-web/src/paseo.js";
 import {
   credentialOrigin,
@@ -33,6 +34,16 @@ export function configuredRelayOrigin(): string {
   );
   if (!origin) throw new Error("paseo-rooms: invalid configured relay origin");
   return origin;
+}
+
+function dataDirectory(): string {
+  return (
+    process.env.DATA_DIR ??
+    path.join(
+      process.env.PASEO_HOME ?? path.join(os.homedir(), ".paseo"),
+      "paseo-rooms",
+    )
+  );
 }
 
 function configureLocalRuntime(): void {
@@ -85,10 +96,7 @@ function configureLocalRuntime(): void {
     "relay-web",
     "public",
   );
-  process.env.DATA_DIR ??= path.join(
-    process.env.PASEO_HOME ?? path.join(os.homedir(), ".paseo"),
-    "paseo-rooms",
-  );
+  process.env.DATA_DIR ??= dataDirectory();
 }
 
 /**
@@ -100,7 +108,7 @@ export async function ensureManagedRoomServer(): Promise<ManagedRoomServer> {
   const started = managed === null;
   if (!managed) {
     configureLocalRuntime();
-    managed = import("../relay-web/src/server.js")
+    const pending = import("../relay-web/src/server.js")
       .then(async ({ startLocalRoomServer }) => {
         const server = await startLocalRoomServer({
           resolveRelayKey: (origin) =>
@@ -129,19 +137,51 @@ export async function ensureManagedRoomServer(): Promise<ManagedRoomServer> {
         }
       })
       .catch((error) => {
-        managed = null;
+        if (managed === pending) managed = null;
         console.error("paseo-rooms local server failed to start", error);
         throw error;
       });
+    managed = pending;
   }
   const server = await managed;
   return { baseUrl: server.baseUrl, adminToken: server.adminToken, started };
 }
 
+/** Reads the active room server's registry; discovery alone never starts a service. */
+export async function listAddressableRoomAgents(
+  agentId: string,
+): Promise<string[]> {
+  if (!managed || !(await managed.catch(() => null))) return [];
+  const { addressableHostAgentNames } =
+    await import("../relay-web/src/secure-room.js");
+  return addressableHostAgentNames(agentId);
+}
+
+let restoreGeneration = 0;
+let retryRestore: ReturnType<typeof setTimeout> | undefined;
+
+/** On plugin activation, resume existing links without opening the Share panel. */
+export function resumeSavedRooms(): void {
+  if (!hasSavedInvitations(dataDirectory())) return;
+  const generation = ++restoreGeneration;
+  async function resume() {
+    try {
+      await ensureManagedRoomServer();
+    } catch {
+      if (generation === restoreGeneration)
+        retryRestore = setTimeout(resume, 5000);
+    }
+  }
+  void resume();
+}
+
 export async function closeManagedRoomServer(): Promise<void> {
+  restoreGeneration++;
+  clearTimeout(retryRestore);
   if (!managed) return;
   const active = managed;
   managed = null;
-  const server = await active;
-  await server.close();
+  // A failed startup has already closed its listener.
+  const server = await active.catch(() => undefined);
+  await server?.close();
 }

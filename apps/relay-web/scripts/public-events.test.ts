@@ -294,3 +294,92 @@ test("only timeline lifecycle controls trigger a fresh room snapshot", () => {
   ])
     assert.equal(requiresRoomSnapshot({ type }), false);
 });
+
+test("saved note tool results are private in both live events and history, including provider-qualified tool names", () => {
+  for (const identity of [
+    { name: "read_saved_room_notes" },
+    { name: "paseo.read_saved_room_notes" },
+    { name: "mcp__paseo__read_saved_room_notes" },
+    { name: "other", mcp: { server: "paseo", tool: "read_saved_room_notes" } },
+    { name: "other", metadata: { title: "Read saved room notes" } },
+  ]) {
+    const item = {
+      type: "tool_call",
+      status: "completed",
+      ...identity,
+      detail: { type: "unknown", output: "private decision" },
+      error: "private decision",
+    };
+    const expected = {
+      type: "tool_call",
+      name: "read_saved_room_notes",
+      status: "completed",
+    };
+    assert.deepEqual(publicTimelineItem(item), expected);
+    assert.deepEqual(publicStreamEvent({ type: "timeline", item }), {
+      type: "timeline",
+      item: expected,
+    });
+  }
+});
+
+test("room connector controls, native questions and unpublished drafts stay private in stored and live timelines", () => {
+  for (const name of [
+    "list_room_agents",
+    "start_room_connection",
+    "open_room_controls",
+    "room_connection_status",
+    "get_room_question",
+    "propose_room_reply",
+    "leave_room",
+  ]) {
+    for (const identity of [
+      { name },
+      { name: "mcp__client-installed-alias__" + name },
+      { name: "functions.mcp__paseo_rooms__" + name },
+      { name: "other", mcp: { server: "custom", tool: name } },
+      {
+        name: "other",
+        metadata: { title: name.replaceAll("_", " "), raw: "private-draft" },
+      },
+    ]) {
+      const item = {
+        type: "tool_call",
+        ...identity,
+        status: "completed",
+        callId: "native-private-id",
+        input: { connection: "private-chat-handle", text: "unpublished draft" },
+        detail: {
+          type: "unknown",
+          input: { args: "private" },
+          output: { text: "private-question" },
+        },
+        error: "raw provider error",
+      };
+      const publicItem = { type: "tool_call", name, status: "completed" };
+      assert.deepEqual(publicTimelineItem(item), publicItem);
+      assert.deepEqual(
+        publicStreamEvent({ type: "timeline", provider: "codex", item }),
+        { type: "timeline", provider: "codex", item: publicItem },
+      );
+    }
+  }
+  assert.deepEqual(
+    publicTimelineItem({
+      type: "tool_call",
+      name: "get_room_question",
+      status: "private content",
+    }),
+    {
+      type: "tool_call",
+      name: "get_room_question",
+      status: undefined,
+    },
+  );
+  const unrelated = {
+    type: "tool_call",
+    name: "get_room_question_count",
+    detail: { result: 3 },
+  };
+  assert.equal(publicTimelineItem(unrelated), unrelated);
+});

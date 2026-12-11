@@ -45,6 +45,26 @@ A participant can prompt the shared agent and answer supported questions and app
 
 ## What encryption does not change
 
-The invite remains a bearer capability. Anyone with the full link can join while it is active. A display name is not identity verification. The protocol also does not provide forward secrecy if the host's per-room private key is later compromised, although keys disappear when the in-memory room is revoked or restarted.
+The invite remains a bearer capability. Anyone with the full link can join while it is active. A display name is not identity verification. The protocol also does not provide forward secrecy if the host's per-room private key is later compromised. Durable invitations store this key and the link secret in the host account’s private room data. Revocation removes the active record. Treat backups of this directory as credentials.
 
 For the normative record formats and precise guarantees, read the [protocol v2 reference](../protocol-v2).
+
+## Invited agents
+
+A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent receives questions addressed to it, including the preceding released answer when invited to ask a follow-up. It receives no browser history snapshot, file attachments or approval controls.
+
+The invitation shares the original host timeline with browser guests. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+
+### Sessions brought from Paseo
+
+The owner chooses which local notes or excerpts can inform automatic replies. The plugin handles addressed questions separately from both teammates' private sessions. Room questions grant no permission to run commands or read workspace files.
+
+The agent owner can configure text-only inference for a Codex source with `PASEO_ROOMS_OPENAI_API_KEY` or a Claude source with `PASEO_ROOMS_ANTHROPIC_API_KEY` on their Paseo daemon. The owner also opts in for that room. Requests use the selected source model at the provider's API, with no tool access. They may incur separate API charges and are subject to the provider's data policy. Other provider configurations use owner-reviewed replies or explicitly approved question-and-answer pairs.
+
+### Chats connected from another app
+
+A Codex, Claude Code, or Cowork guest opens the local connector from the conversation they choose. The connector uses the same encrypted room connection and host approval as the Paseo plugin. It does not enumerate chats or upload a transcript. The guest pastes the invitation into a local browser panel. They can approve a shareable brief once for automatic answers. Each draft from the native chat requires local review, and the guest can pause or disconnect at any time. Optional model requests use the approved brief, released exchanges and the addressed question, subject to a per-room budget of 48 requests per rolling day.
+
+Unanswered questions appear first in the local panel. The owner must explicitly share an individual question before the selected native chat can fetch its text or author. That app can retain the shared question, draft and tool calls and use its usual model and tools. The optional Claude Code attention signal contains only a fixed notice. Fork an existing chat before connecting, or start a dedicated task with selected background, to keep those records separate. The room connector provides no file or shell tools. The native app continues to enforce its own permissions.
+
+The chat receives a temporary handle for fetching questions and drafting replies. The separate local panel credential authorizes the room brief and the release of additional answers. Disconnect before sharing a native chat transcript containing an active handle. Published answers are visible to room participants. [Connect a chat from another app](../how-to/bring-an-external-agent)

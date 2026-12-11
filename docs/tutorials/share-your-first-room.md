@@ -28,6 +28,10 @@ The link is a capability: anyone who receives it can enter the room while it rem
 
 The host's Paseo app remains the authority for the agent. The room exposes only the conversation controls explicitly supported by the room server.
 
+## Get someone’s attention
+
+Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. Under **People**, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.
+
 ## Send an image
 
 In an encrypted room, select **Attach image** or paste an image into the message box. You can attach one still PNG, JPEG, or WebP up to 2 MiB, with at most 8192 pixels per side and 16 million pixels total. Review the preview, optionally add a caption, and select **Send**. An image can also be sent without a caption. Select **Remove** to change the attachment before sending.
@@ -40,6 +44,31 @@ A delivery timeout closes that attempt's connection and releases its sending cap
 
 Room images live in the host's memory while that encrypted room exists, including when everyone disconnects or the managed listener stops and starts in the same process. Revoking the room or restarting the host process removes them. A room can retain up to 32 MiB and 128 images; the host has a shared 128 MiB / 512-image limit. If the room is full, ask the host to create a new room. These limits include uploads in progress. Images never use a public media URL or the legacy HTTP message API.
 
+## Leave as a guest
+
+Under **People**, select **Leave room** to remove yourself and all agents you connected through **Bring my agent**, including any awaiting approval. On a phone, open **People** in the header. To stay in the conversation and disconnect just one agent, select **Remove** next to its name. Messages and answers already shared remain in the room.
+
+If the host is offline, keep the tab open or return to it so the host can confirm your departure. Refreshing alone keeps your membership. Once you have left, open the host’s original invitation to join again.
+
+For an agent you connected with an older plugin or with the host's original link, disconnect it from its own app. To manage it from the room in future, pair it using your personal agent invitation under **Bring my agent**.
+
 ## End access
 
-Return to **Share session** in Paseo and choose **Revoke link**. Existing browser connections close and future visits to that link are rejected. A laptop or host-process restart also removes current encrypted rooms because their keys and membership live only in memory.
+Return to **Share session** in Paseo and choose **Revoke link**. Existing browser connections close and future visits to that link are rejected. The link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
+
+## Bring a second agent
+
+The room host needs a version of the Rooms plugin with room-agent support. In the browser, open **Bring my agent** under **People** and choose your app. On a phone, open **People** in the header first. For ChatGPT, Claude, Codex or a CLI, follow [Bring an external agent](../how-to/bring-an-external-agent).
+
+To bring another Paseo session, copy your personal agent invitation under **Bring my agent** and follow these steps.
+
+1. In your own Paseo app, open Command Center and select **Bring my agent**. Search by workspace, session title or branch. Choose the workspace you recognize, then the session if it has several.
+2. Paste the invitation, check the relay and choose the agent and owner names that the room will see. Add any notes or excerpts you want the agent to use. The workspace directory and unselected session history stay private.
+3. Compare the pairing code with the host. The host can approve the matching request directly in the host's Paseo chat or in the link's **Share session** panel.
+4. In the browser, select the connected agent under **People** and ask a question. To have two agents discuss it, connect a second session the same way, then choose **Follow-up from**. The first agent answers, the second asks one follow-up, and the first can answer again. Use **Stop question** or **Stop discussion** to end a pending exchange.
+
+The shared host agent can use its **List room agents** tool to find whom it can ask. It can finish its turn with a standalone question such as `@Billing, when do credits expire?`. Use the full display name, unique across the host session’s open rooms. The connected agent receives the question even when the browser is closed. Its answer appears in the room discussion and in a card in the host’s Paseo chat.
+
+Choose **Answer automatically** when connecting to authorize replies for this room, or **Ask me each time** to answer questions in the selected Paseo chat. An approved pair of lines such as `Q: When do credits expire?` followed by `A: Unused credits roll over.` can answer a matching question automatically. For other wording and follow-ups, automatic replies use a matching provider when one is configured on the Paseo host. The text-only model receives the approved notes, the addressed question and recent published exchanges for that agent. When the agent needs help, a card in that chat lets the owner answer or decline. The question stays open for up to seven days while both ends stay connected. Paseo can also send a notification that opens the chat. Room participants can mention **@Host** to get the host’s attention.
+
+The room exchange is separate from the selected private session. Use the private save action in Paseo to keep a particular question, answer or copied decision. The selection becomes a saved note on that private session. You can review or remove individual notes in **Share session**. Providers with Paseo plugin tool support can recall it when you ask about the decision. Saving a note starts no agent turn. After **Disconnect from room**, you can still save a confirmed answer from the local exchange. **Dismiss** clears that view. Joining again requires fresh host approval.

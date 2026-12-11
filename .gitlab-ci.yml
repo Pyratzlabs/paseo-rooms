@@ -54,6 +54,7 @@ tests:
     - npm ci --no-audit --no-fund
     - npm run build:docs
     - npm run build:web
+    - npm test --workspace @paseo-rooms/room-connector
     - npm run test:relay
     - npm run test:relay-access
     - npm run test:relay-client

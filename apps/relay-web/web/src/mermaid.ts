@@ -2,20 +2,16 @@ import mermaid from "mermaid";
 import DOMPurify from "dompurify";
 
 // Mermaid configuration is global. Serialize initialization and rendering so
-// concurrent diagrams (including theme changes) cannot affect each other.
+// concurrent diagrams cannot affect each other.
 let pending: Promise<unknown> = Promise.resolve();
 
-export function renderMermaid(
-  id: string,
-  source: string,
-  dark: boolean,
-): Promise<string> {
+export function renderMermaid(id: string, source: string): Promise<string> {
   const render = pending.then(async () => {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
       suppressErrorRendering: true,
-      theme: dark ? "dark" : "default",
+      theme: "dark",
       htmlLabels: false,
       maxTextSize: 50_000,
       maxEdges: 500,

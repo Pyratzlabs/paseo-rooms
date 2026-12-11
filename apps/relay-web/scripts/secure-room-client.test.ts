@@ -349,6 +349,15 @@ test(
         try {
           const value = await welcome;
           assert.equal(value.images, false);
+          assert.equal(value.collaboration, undefined);
+          await assert.rejects(
+            session.askAgent("agent", "Are you available?"),
+            /room_agents_unsupported/,
+          );
+          await assert.rejects(
+            session.stopDiscussion("thread"),
+            /room_agents_unsupported/,
+          );
           assert.equal(value.answerReceipts, roomId === "receipts");
           assert.equal(
             await session.answer("question", "approve"),

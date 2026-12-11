@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { RoomParticipant } from "../api";
 import egg from "./participant-egg.svg";
 
@@ -22,8 +22,12 @@ export function ParticipantAvatar({ seed }: { seed: string }) {
 
 function ParticipantList({
   participants,
+  selfId,
+  onMention,
 }: {
   participants: RoomParticipant[];
+  selfId?: string;
+  onMention: (name: string) => void;
 }) {
   return (
     <>
@@ -36,9 +40,18 @@ function ParticipantList({
           <li key={participant.id}>
             <ParticipantAvatar seed={participant.id} />
             <span className="participant-label">
-              <span className="participant-name" title={participant.name}>
+              <button
+                type="button"
+                className="participant-name mention-person"
+                title={`Mention ${participant.name}`}
+                aria-label={`Mention ${participant.name}`}
+                onClick={() => onMention(participant.name)}
+              >
                 {participant.name}
-              </span>
+              </button>
+              {participant.id === selfId && (
+                <small className="participant-role">You</small>
+              )}
               {participant.role === "host" && participant.name !== "Host" && (
                 <span className="participant-role">Host</span>
               )}
@@ -52,20 +65,37 @@ function ParticipantList({
 
 export function Participants({
   participants,
+  children,
+  selfId,
+  onMention,
 }: {
   participants: RoomParticipant[];
+  children?: ReactNode;
+  selfId?: string;
+  onMention: (name: string) => void;
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
-      <ParticipantList participants={participants} />
+      <ParticipantList
+        participants={participants}
+        selfId={selfId}
+        onMention={onMention}
+      />
+      {children}
     </aside>
   );
 }
 
 export function ParticipantsMenu({
   participants,
+  children,
+  selfId,
+  onMention,
 }: {
   participants: RoomParticipant[];
+  children?: ReactNode;
+  selfId?: string;
+  onMention: (name: string) => void;
 }) {
   const popover = useId();
   return (
@@ -85,7 +115,12 @@ export function ParticipantsMenu({
         popover="auto"
         aria-label="People in this room"
       >
-        <ParticipantList participants={participants} />
+        <ParticipantList
+          participants={participants}
+          selfId={selfId}
+          onMention={onMention}
+        />
+        {children}
       </aside>
     </>
   );

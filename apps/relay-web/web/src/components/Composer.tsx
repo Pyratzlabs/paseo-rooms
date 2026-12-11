@@ -13,6 +13,7 @@ export function Composer({
   error,
   images = false,
   connected = true,
+  mention,
 }: {
   onSend: (
     message: string,
@@ -23,6 +24,7 @@ export function Composer({
   error: string | null;
   images?: boolean;
   connected?: boolean;
+  mention?: { name: string };
 }) {
   const [message, setMessage] = useState(""),
     [file, setFile] = useState<File | null>(null),
@@ -157,6 +159,21 @@ export function Composer({
     }
   }
   const locked = sending || uncertain || validating;
+  const lastMention = useRef(mention);
+  useEffect(() => {
+    if (!mention || lastMention.current === mention) return;
+    lastMention.current = mention;
+    if (locked) return;
+    setMessage(
+      (current) =>
+        (current && !/\s$/.test(current) ? current + " " : current) +
+        "@" +
+        mention.name +
+        " ",
+    );
+    textarea.current?.focus();
+  }, [mention, locked]);
+
   const sendLabel = validating
     ? "Checking image…"
     : sending
@@ -272,7 +289,7 @@ export function Composer({
             }
           }}
           rows={2}
-          placeholder="Message the agent…"
+          placeholder="Message the agent or @mention someone…"
           aria-label="Message the agent"
           aria-describedby={helpId}
         />
