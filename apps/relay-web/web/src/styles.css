@@ -102,7 +102,7 @@ button {
   background: var(--surface-1);
 }
 .live-room {
-  --surface-1: #fdfaff;
+  --surface-1: #fff;
   --surface-2: #f2e9fc;
   --border: #e7d8f4;
   --field-border: #8f78a6;
@@ -110,16 +110,13 @@ button {
   --accent-surface: #eadbfc;
   --action: #6427ad;
   --action-hover: #512184;
-  --room-wash: #efe0ff;
+  --room-header-background: #6427ad;
+  --room-header-secondary: #f4eaff;
   --message-surface: #eee1ff;
-  background:
-    radial-gradient(ellipse at 4% 12%, var(--room-wash), transparent 66%),
-    var(--surface-1);
 }
 @media (prefers-color-scheme: dark) {
   .live-room {
-    --surface-0: #211a2c;
-    --surface-1: #15111d;
+    --surface-1: #151416;
     --surface-2: #312440;
     --border: #423351;
     --field-border: #a38bbd;
@@ -127,7 +124,6 @@ button {
     --accent-surface: #442d5e;
     --action: #7d48be;
     --action-hover: #6d3aa5;
-    --room-wash: #2b1d3d;
     --message-surface: #38264f;
   }
 }
@@ -150,6 +146,24 @@ button {
   border-radius: 16px;
   background: var(--surface-0);
   box-shadow: var(--header-shadow);
+}
+.live-room .header {
+  background: var(--room-header-background);
+  color: #fff;
+}
+.live-room .header > .mark {
+  --room-mark-surface: #ffffff24;
+}
+.live-room .room-brand,
+.live-room .room-description,
+.live-room .connection-status {
+  color: var(--room-header-secondary);
+}
+.live-room .connection-status.live {
+  color: #c5f9dc;
+}
+.live-room .connection-status.reconnecting {
+  color: #ffe4b4;
 }
 .header-actions {
   display: flex;
@@ -298,12 +312,21 @@ button {
     flex: 0 0 auto;
     align-items: center;
     gap: 6px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 4px 9px 4px 5px;
     border: 0;
     border-radius: 999px;
-    background: var(--surface-2);
+    background: #ffffff24;
     font-weight: 650;
+  }
+  .participants-trigger:hover {
+    background: #ffffff36;
+  }
+  .participants-trigger:focus-visible {
+    outline-color: #fff;
+  }
+  .participants-trigger .participant-count {
+    color: #fff;
   }
   .participants-trigger .participant-avatar {
     width: 24px;

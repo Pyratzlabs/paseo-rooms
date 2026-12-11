@@ -1,7 +1,12 @@
 export function RoomMark() {
   return (
     <svg className="mark" viewBox="0 0 40 40" aria-hidden="true">
-      <rect width="40" height="40" rx="10" fill="var(--brand)" />
+      <rect
+        width="40"
+        height="40"
+        rx="10"
+        fill="var(--room-mark-surface, var(--brand))"
+      />
       <path
         fill="#fff"
         d="M13 29V11h7.1c4.5 0 7 2.1 7 5.7 0 3.8-2.7 6-7.2 6H17v6.3h-4Zm4-9.7h2.8c2.3 0 3.5-.9 3.5-2.6 0-1.6-1.2-2.5-3.4-2.5H17v5.1Z"
