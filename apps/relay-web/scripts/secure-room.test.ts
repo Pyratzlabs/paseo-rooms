@@ -878,7 +878,7 @@ async function imageTestGuest(
   name = "Alice",
   answerQuestion: AnswerQuestion = async () => true,
   roomAgents = false,
-  membership?: { secret?: string; departed?: boolean },
+  membership?: { secret?: string; departed?: boolean; routing?: boolean },
 ) {
   const [server, browser] = socketPair(),
     received = receivedRecords();
@@ -919,6 +919,7 @@ async function imageTestGuest(
         ...(membership?.secret && { participantSecret: membership.secret }),
         capabilities: {
           ...(membership && { participantControls: true }),
+          ...(membership?.routing && { routing: true }),
           "room-images-v1": true,
           ...(roomAgents && { roomAgents }),
         },
@@ -952,6 +953,119 @@ async function imageTestGuest(
   }
   return { server, browser, channel, received, welcome, request };
 }
+
+test(
+  "routing is opt-in, idempotent and keeps people chat out of the host session",
+  { timeout: 8000 },
+  async () => {
+    const room = createRoom("app", "Team review");
+    const fake = fakeDependencies();
+    const admin = roomAgents(room);
+    try {
+      const join = (name: string) =>
+        imageTestGuest(room, fake.deps, name, undefined, true, {
+          routing: true,
+        });
+      const maya = await join("Maya"),
+        leo = await join("Leo");
+      const mayaId = (maya.welcome.payload.participant as { id: string }).id;
+      const act = (body: Record<string, unknown>) =>
+        leo.request("room_message", {
+          agentIds: [],
+          participantIds: [],
+          mode: "auto",
+          submissionKey: crypto.randomUUID(),
+          ...body,
+        });
+      const request = {
+        mode: "direct",
+        participantIds: [mayaId],
+        message: "@Maya Can you help?",
+        submissionKey: crypto.randomUUID(),
+      };
+      const sent = await act(request);
+      assert.ok(sent.ok);
+      assert.deepEqual((await act(request)).value, sent.value);
+      assert.equal(
+        (await act({ ...request, message: "Edited" })).code,
+        "submission_changed",
+      );
+      assert.equal(admin.snapshot(true).threads?.length, 1);
+      assert.deepEqual(admin.snapshot(true).threads?.[0].participantIds, [
+        mayaId,
+      ]);
+      assert.equal((await act({ message: "Thanks! 👍" })).ok, true);
+      assert.equal((await act({ message: "Hello", mode: "people" })).ok, true);
+      assert.equal(
+        (
+          await act({
+            message: "@Host Help?",
+            mode: "direct",
+            participantIds: ["host"],
+          })
+        ).ok,
+        true,
+      );
+      assert.equal(roomAttentionFor(room.agentId).length, 1);
+      assert.deepEqual(fake.sentMessages, []);
+      const launch = crypto.randomUUID();
+      const questions: string[] = [];
+      admin.register(
+        launch,
+        "Launch",
+        "Maya",
+        (kind, payload) => {
+          if (kind === "agent_question")
+            questions.push((payload as { text: string }).text);
+        },
+        () => {},
+        mayaId,
+      );
+      admin.approve(launch);
+      const agentAsk = {
+        mode: "direct",
+        agentIds: [launch],
+        message: "@Launch, Which date?",
+      };
+      assert.ok((await act(agentAsk)).ok);
+      assert.deepEqual(questions, ["Which date?"]);
+      const toggle = { agentId: launch, paused: true };
+      assert.equal((await leo.request("pause_my_agent", toggle)).ok, false);
+      assert.ok((await maya.request("pause_my_agent", toggle)).ok);
+      assert.equal(admin.snapshot(true).threads?.at(-1)?.status, "closed");
+      assert.equal((await act(agentAsk)).code, "agent_unavailable");
+      assert.ok(
+        (await maya.request("pause_my_agent", { ...toggle, paused: false })).ok,
+      );
+      admin.setPaused(true);
+      assert.equal((await act(agentAsk)).code, "agent_paused");
+      assert.ok((await act({ message: "Are you there?" })).ok);
+      assert.deepEqual(fake.sentMessages, []);
+      admin.setPaused(false);
+      const fallback = {
+        message: "How are we doing?",
+        submissionKey: crypto.randomUUID(),
+      };
+      assert.ok((await act(fallback)).ok);
+      assert.ok((await act(fallback)).ok);
+      assert.deepEqual(fake.sentMessages, ["[Leo]\nHow are we doing?"]);
+      assert.ok((await act(agentAsk)).ok);
+      const last = admin.snapshot().exchanges.at(-1)!;
+      assert.ok(
+        (
+          await leo.request("stop_discussion", {
+            discussionId: last.discussionId,
+          })
+        ).ok,
+      );
+      assert.equal(admin.reply(launch, last.id, "late", false), false);
+      assert.ok((await leo.request("leave_room", {})).ok);
+    } finally {
+      closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    }
+  },
+);
 
 test(
   "participants remove only their own agents and explicit departure revokes bound invitations across reconnects",

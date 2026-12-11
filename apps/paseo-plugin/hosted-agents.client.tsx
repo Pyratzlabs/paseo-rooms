@@ -35,9 +35,11 @@ export function HostedAgents({
   });
   const action = useMutation({
     mutationFn: manage,
-    onSuccess: () => {
-      setQuestion("");
-      setTarget("");
+    onSuccess: (_, input) => {
+      if (input.action === "ask" || input.action === "remove") {
+        setQuestion("");
+        setTarget("");
+      }
       void roster.refetch();
     },
   });
@@ -53,6 +55,29 @@ export function HostedAgents({
           {roster.isPending && (
             <Detail colors={colors}>Loading room agents…</Detail>
           )}
+          {roster.data && (
+            <>
+              <Action
+                colors={colors}
+                label={
+                  roster.data.paused ? "Resume room agents" : "Pause all agents"
+                }
+                disabled={action.isPending}
+                onPress={() =>
+                  action.mutate({
+                    action: roster.data?.paused ? "resume" : "pause",
+                    token,
+                    id: "all",
+                  })
+                }
+              />
+              <Detail colors={colors}>
+                {roster.data.paused
+                  ? "People can chat. Agents won’t receive new room questions until resumed."
+                  : "Pausing stops room discussions and leaves your private Paseo work running."}
+              </Detail>
+            </>
+          )}
           {roster.data?.agents.length === 0 && (
             <Detail colors={colors}>
               Agent requests from your teammates will appear here.
@@ -64,7 +89,11 @@ export function HostedAgents({
               <Detail colors={colors}>
                 {agent.ownerName} ·{" "}
                 {agent.status === "approved"
-                  ? "Connected"
+                  ? agent.paused
+                    ? "Paused by owner"
+                    : agent.offline
+                      ? "Reconnecting"
+                      : "Connected"
                   : "Requesting access"}
               </Detail>
               {agent.status === "pending" && (
@@ -88,6 +117,7 @@ export function HostedAgents({
                   <Action
                     colors={colors}
                     label="Ask this agent"
+                    disabled={agent.paused || roster.data?.paused}
                     onPress={() => {
                       setTarget(agent.id);
                       setQuestion("");
@@ -119,7 +149,12 @@ export function HostedAgents({
                     colors={colors}
                     label="Ask in room"
                     primary
-                    disabled={!question.trim() || action.isPending}
+                    disabled={
+                      !question.trim() ||
+                      action.isPending ||
+                      agent.paused ||
+                      roster.data?.paused
+                    }
                     onPress={() =>
                       action.mutate({
                         action: "ask",
@@ -133,6 +168,36 @@ export function HostedAgents({
               )}
             </View>
           ))}
+          {Boolean(roster.data?.threads.length) && (
+            <Heading colors={colors}>Recent room messages</Heading>
+          )}
+          {roster.data?.threads
+            .slice()
+            .reverse()
+            .map((t) => (
+              <View key={t.id} style={{ gap: 4, paddingVertical: 5 }}>
+                <Heading colors={colors}>{t.author}</Heading>
+                <Detail colors={colors}>{t.message}</Detail>
+                {t.answer && (
+                  <Detail colors={colors}>
+                    {t.speaker} · {t.answer}
+                  </Detail>
+                )}
+                {t.status === "pending" && (
+                  <Action
+                    colors={colors}
+                    label="Stop discussion"
+                    disabled={action.isPending}
+                    onPress={() =>
+                      action.mutate({ action: "stop", token, id: t.id })
+                    }
+                  />
+                )}
+                {t.status === "closed" && (
+                  <Detail colors={colors}>Discussion closed</Detail>
+                )}
+              </View>
+            ))}
           {(roster.error || action.error) && (
             <Detail colors={colors} error>
               {(roster.error || action.error)?.message}

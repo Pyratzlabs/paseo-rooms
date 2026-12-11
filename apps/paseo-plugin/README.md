@@ -6,6 +6,9 @@ declares how to prepare the monorepo for managed installations.
 
 ## Install
 
+For regular use, [install the prebuilt release](../../docs/how-to/install-the-plugin.md#install-in-paseo).
+**Share session** offers subsequent upgrades and release notes when a newer stable version is available.
+
 This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
 and connected app. Newer minor releases require a compatibility review. Build
 from a trusted local checkout before installing:
@@ -22,8 +25,7 @@ paseo plugin ls paseo-rooms
 The plugin owns the room server in its daemon-side process. It starts one
 loopback listener on demand, waits up to 10 seconds for its daemon connection,
 keeps the admin token server-side, and closes the listener when Paseo reloads, updates, disables, or shuts down the plugin. A failed
-or timed-out connection closes the listener so sharing can be retried. No
-checkout path, detached child process, or `roomsPath` configuration is required.
+or timed-out connection closes the listener so sharing can be retried.
 
 After changing that checkout, run `npm run build:plugin` and
 `paseo plugin reload paseo-rooms`.
@@ -61,6 +63,22 @@ in the file are not imported, and the key never goes to the browser. The file
 is parsed as dotenv data, not executed as a shell script.
 
 ## Updates and debugging
+
+The Share panel checks the official GitHub release feed at most hourly per
+host during normal operation. An upgrade rechecks the approved SHA-256 digest
+and exact revision. A short-lived helper runs the local Paseo CLI so it can
+finish when the old plugin process exits. For a directory installation, only
+the two generated bundles and their hash record change. The helper refuses
+edited bundles and attempts to restore the previous files if activation fails.
+For official managed Git installations it requests the exact commit from
+Paseo’s updater. Rebuilds from a checkout replace downloaded bundles.
+
+For a release, bump `apps/paseo-plugin/release.json` and verify the clean commit.
+Run `node apps/paseo-plugin/package-release.mjs /tmp/paseo-rooms-plugin.json`.
+Publish the JSON and the matching prebuilt ZIP in the latest stable
+`rooms-vX.Y.Z` release with the full Git SHA as the GitHub target and a short,
+plain-text description for **What’s new**. The JSON is executable code. Allow
+only trusted release publishers to create or alter release assets.
 
 ```sh
 paseo plugin ls paseo-rooms

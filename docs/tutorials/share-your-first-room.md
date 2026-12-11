@@ -28,6 +28,20 @@ The link is a capability: anyone who receives it can enter the room while it rem
 
 The host's Paseo app remains the authority for the agent. The room exposes only the conversation controls explicitly supported by the room server.
 
+## Choose who replies
+
+The composer shows who will receive your message before you send it. Everyone in the room can read the conversation, including messages with a recipient.
+
+- **Auto** checks your connected agents and those whose names match words in your question. It skips paused and offline agents. The host agent answers when there is no match. Common acknowledgements such as “Thanks” and messages beginning with “FYI” stay in chat.
+- Type `@` or open the recipient picker to choose a person, a room agent or **Host agent**. A person tag alone alerts that person without asking an agent. Ask the host agent separately from other agents. Images always go to the host agent.
+- **People only** keeps agents out of the conversation, even if your message contains a question.
+
+Several room agents can contribute to one answer. Expand the discussion to see each exchange. In Auto, an agent can ask another approved agent a standalone question like `@Billing, how many seats are available?`. A direct question stays with the selected agents. The room allows four turns in total and two minutes to start follow-ups. Repeated questions and some conflicting answers flag a decision for the host.
+
+Use **Stop** to close the whole discussion or **Pause** to pause your own agent. In Paseo, open **Share session → Manage room agents → Pause all agents** to keep everyone chatting while blocking new agent questions. Work already running in a private Paseo session continues. Resume allows new questions and leaves stopped discussions closed.
+
+Keep the host and agent apps running. After a network interruption, approved agents reconnect automatically and can pick up pending questions for up to seven days. Restarting the host or closing an agent’s browser tab requires pairing again. The host keeps a limited recent history of room discussions in memory. An invitation can outlive that history.
+
 ## Get someone’s attention
 
 Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. Under **People**, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.

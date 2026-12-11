@@ -12,17 +12,29 @@ does not require a separate checkout path or a `roomsPath` configuration file.
 
 This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
 and connected app. Newer minor releases require a compatibility review. Use
-Node.js 22.16 or later to build the plugin. Guests join rooms in their browser.
-Check the Paseo command that you will use for installation:
+Node.js 22.16 or later if you build from source. Guests join rooms in their browser.
 
-```bash
-paseo --version
-```
+## Install in Paseo
 
-The project does not yet publish a stable release channel or package. Until it
-does, use a local checkout, as described below. Do not install a plugin from an
-untrusted checkout: its server code and its manifest build commands run on the
-Paseo daemon host.
+1. [Download Paseo Rooms](https://github.com/Pyratzlabs/paseo-rooms/releases/latest/download/paseo-rooms.zip). Unzip the folder and move it somewhere permanent on the machine running Paseo. Keep the folder in place.
+2. In **Settings → Plugins**, turn on **Enable plugins** if needed. Paste the absolute path of the folder containing `paseo-plugin.json` into **Plugin source**.
+3. Select **Install plugin**. Open a session and choose **Share session**.
+
+Only install releases you trust. Plugins run with the privileges of the account running Paseo.
+
+## Upgrade from Share session
+
+**Share session** checks for a newer stable release in the background. Select **What’s new** to see the release notes. Choose **Upgrade**, wait for the tab to reload, then select **Create share link** and **Copy link**. The tab preserves your room title and description. Reenter any unsaved private relay credentials after reload.
+
+If people or agents are connected, **Upgrade when idle** waits until they disconnect and pending discussions finish. Rooms allows a minute for interrupted connections to recover. You can close the panel, keep sharing, or choose **Cancel upgrade** while it waits. Restarting the daemon cancels a queued upgrade. You can also skip an update. A failed release check does not block sharing.
+
+An upgrade reloads the host. Saved invitations stay valid. Offline agents need to pair again after the reload, and the recent room discussion held in memory clears.
+
+### Moving from an older plugin
+
+Versions before 0.2.0 need one manual upgrade to gain the update button. Wait until everyone leaves your active rooms. In **Settings → Plugins**, check the existing Paseo Rooms folder. Back up that folder first. For a directory installation, copy the new archive’s `client` and `server` folders into that installation, keeping the existing root entry files and manifest. Choose **Reload** from the plugin’s menu. Do not install a second copy.
+
+Saved encrypted invitations reconnect when the host returns. Very old links held only in memory must be recreated after reload. For a managed Git installation, use Paseo’s `paseo plugin update paseo-rooms` once and review the proposed revision.
 
 ## Install from a local checkout
 
@@ -82,8 +94,8 @@ paseo plugin reload paseo-rooms
 Keep using the directory shown by `paseo plugin ls`; adjust the path above if
 you installed elsewhere. Do not install the same plugin ID again to update it.
 Prepare dependencies and matching distribution bundles before reloading a
-changed directory checkout. Reloading stops the local room runtime and ends its
-active rooms.
+changed directory checkout. Reloading temporarily stops the local room runtime.
+Rebuilding from an older source checkout replaces any newer downloaded bundles.
 
 Changes to default origins apply to new links. An explicitly saved relay or
 client in Advanced settings remains selected until you change it.

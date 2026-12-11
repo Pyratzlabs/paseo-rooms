@@ -52,8 +52,26 @@ import {
 } from "./secure-invite";
 
 import { tokenFromPath } from "./room-path";
+import {
+  roomRecipients,
+  type MessageRoute,
+  type Recipient,
+} from "./recipients";
 
 const SECURE_WELCOME_TIMEOUT_MS = 20_000;
+
+const messageErrors: Record<string, string> = {
+  rate_limited: "You have sent several messages. Try again in a minute.",
+  message_too_large: "Shorten your message to send it.",
+  agent_unavailable: "That agent is unavailable. Choose another recipient.",
+  invalid_recipient: "A recipient has left. Check the names and try again.",
+  agent_paused: "That agent is paused. Choose another recipient.",
+  agent_busy:
+    "An agent is already answering. Wait for its reply or choose another recipient.",
+  invalid_question: "Add a question after the name and try again.",
+  submission_changed:
+    "Check the chat for your previous message before sending this draft.",
+};
 
 function isParticipant(value: unknown): value is RoomParticipant {
   if (typeof value !== "object" || value === null) return false;
@@ -143,7 +161,8 @@ function JoinedRoom({
   const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
   const [showAgents, setShowAgents] = useState(false);
   const [recipient, setRecipient] = useState("");
-  const [mention, setMention] = useState<{ name: string }>();
+  const [mention, setMention] =
+    useState<Pick<Recipient, "id" | "kind" | "name">>();
   const [working, setWorking] = useState(false);
   const [imageSupport, setImageSupport] = useState(false);
   const [imageCache, setImageCache] = useState<RoomImageCache | null>(null);
@@ -205,7 +224,11 @@ function JoinedRoom({
         setQuestions((current) =>
           current.filter((question) => question.id !== event.requestId),
         );
-      const projected = projectStream(event, streamPosition.current++);
+      const projected = projectStream(
+        event,
+        streamPosition.current++,
+        frame.timestamp,
+      );
       attention.stream(event, projected, frame.timestamp);
       if (projected) {
         const extend = continueAssistant.current;
@@ -219,10 +242,24 @@ function JoinedRoom({
   );
 
   useLayoutEffect(() => {
-    if (!name || (items.length === 0 && questions.length === 0 && !working))
+    if (
+      !name ||
+      (items.length === 0 &&
+        questions.length === 0 &&
+        !collaboration?.threads?.length &&
+        !working)
+    )
       return;
     if (!initiallyScrolled.current || followTimeline.current) scrollToLatest();
-  }, [items, name, questions, scrollToLatest, working]);
+  }, [
+    items,
+    name,
+    questions,
+    scrollToLatest,
+    working,
+    collaboration?.threads,
+    showAgents,
+  ]);
 
   const sync = useCallback(async () => {
     if (!token) return;
@@ -296,6 +333,7 @@ function JoinedRoom({
                 return;
               }
               setRoom(welcome.room);
+              attention.selfId = welcome.participant?.id;
               attention.participants(
                 welcome.participants.filter(isParticipant),
               );
@@ -476,6 +514,7 @@ function JoinedRoom({
     file: File | null,
     key: string,
     progress: (value: number) => void,
+    route?: MessageRoute,
   ) {
     if (!name) return;
     if (!token) return;
@@ -486,16 +525,20 @@ function JoinedRoom({
         if (!session) throw new Error("secure room is not ready");
         if (file)
           return await session.sendImageMessage(message, file, key, progress);
-        await session.sendMessage(message);
+        if (route) await session.sendRoomMessage(message, route, key);
+        else await session.sendMessage(message);
       } else {
         await api.message(token, message, name);
       }
       scrollToLatest(true);
     } catch (cause) {
+      const code = cause instanceof Error ? cause.message : "";
       setError(
-        cause instanceof Error && cause.message === "429"
-          ? "You have sent several messages; please try again in a minute."
-          : "Your message could not be sent. Please try again.",
+        code === "429"
+          ? messageErrors.rate_limited
+          : Object.hasOwn(messageErrors, code)
+            ? messageErrors[code]
+            : "Delivery couldn’t be confirmed. Check the chat before retrying.",
       );
       throw cause;
     }
@@ -615,23 +658,27 @@ function JoinedRoom({
         <NameGate onContinue={setName} />
       </div>
     );
-  function mentionPerson(person: string) {
+  function mentionPerson(person: RoomParticipant) {
     document
       .querySelector<HTMLElement>(".participants-popover:popover-open")
       ?.hidePopover();
     setShowAgents(false);
-    setMention({ name: person });
+    setMention({ name: person.name, id: person.id, kind: "person" });
   }
   const alert = alerts.notices.at(-1);
   const target = !alert
     ? ""
     : alert.destination === "message"
       ? `[data-message-index="${items.findIndex((i) => i.id === alert.itemId)}"]`
-      : alert.destination === "question"
-        ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
-        : alert.destination === "brief"
-          ? `[data-brief-question-id="${CSS.escape(alert.itemId)}"]`
-          : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+      : alert.destination === "thread"
+        ? `[data-thread-id="${CSS.escape(alert.itemId)}"]`
+        : alert.destination === "reply"
+          ? `[data-thread-reply="${CSS.escape(alert.itemId)}"]`
+          : alert.destination === "question"
+            ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
+            : alert.destination === "brief"
+              ? `[data-brief-question-id="${CSS.escape(alert.itemId)}"]`
+              : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
   const noticeInAgents =
     alert?.destination === "exchange" || alert?.destination === "brief";
   function showNotice() {
@@ -665,6 +712,15 @@ function JoinedRoom({
     <AgentDirectory
       agents={collaboration.agents}
       owned={collaboration.ownedAgents ?? []}
+      paused={collaboration.paused}
+      pause={
+        collaboration.routing
+          ? async (id, paused) => {
+              if (!readySession) throw new Error("connection_closed");
+              await readySession.pauseMyAgent(id, paused);
+            }
+          : undefined
+      }
       remove={removeAgent}
       removing={removing}
       online={Boolean(readySession)}
@@ -673,6 +729,14 @@ function JoinedRoom({
         document
           .querySelector<HTMLElement>(".participants-popover:popover-open")
           ?.hidePopover();
+        if (id && collaboration.routing) {
+          const agent = collaboration.agents.find((a) => a.id === id);
+          if (agent) {
+            setShowAgents(false);
+            setMention({ id, name: agent.name, kind: "agent" });
+          }
+          return;
+        }
         setRecipient(id ?? "");
         setShowAgents(true);
       }}
@@ -782,6 +846,8 @@ function JoinedRoom({
               )}
               <Timeline
                 items={items}
+                collaboration={collaboration}
+                stop={readySession?.stopDiscussion}
                 questions={questions}
                 onAnswer={answer}
                 onAnswerPrompts={answerPrompts}
@@ -800,6 +866,18 @@ function JoinedRoom({
           <Composer
             onSend={send}
             mention={mention}
+            routing={
+              collaboration?.routing
+                ? {
+                    collaboration,
+                    recipients: roomRecipients(
+                      participants,
+                      collaboration,
+                      participant?.id,
+                    ),
+                  }
+                : undefined
+            }
             error={error}
             images={Boolean(secureInvite.current) && imageSupport}
             connected={state === "live"}

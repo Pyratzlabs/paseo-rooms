@@ -3,7 +3,10 @@ import {
   type PluginAgentPanelProps,
   useAgent,
   useRpc,
+  useTabState,
 } from "@getpaseo/plugin/client";
+import { copyText } from "@getpaseo/plugin/client/ui";
+import { UpgradeBanner, useRoomUpdate } from "./update.client";
 import React, { useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { z } from "zod";
@@ -62,8 +65,45 @@ const ThemeSchema = z.object({
   }),
 });
 
+const InvitationDraft = z.object({
+  agentId: z.string(),
+  title: z.string().max(ROOM_TITLE_LIMIT),
+  description: z.string().max(ROOM_DESCRIPTION_LIMIT),
+  requestedVersion: z.string().max(32).default(""),
+});
+
+function CopyLink({ url, color }: { url: string; color: string }) {
+  const [status, setStatus] = useState("Copy link");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={async () => {
+        try {
+          await copyText(url);
+          setStatus("Link copied");
+        } catch {
+          setStatus("Select the link above to copy it");
+        }
+      }}
+      style={{
+        alignSelf: "flex-start",
+        minHeight: 40,
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        accessibilityLiveRegion="polite"
+        style={{ color, fontSize: 14, fontWeight: "600" }}
+      >
+        {status}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function SharePanel({
   theme,
+  tab,
   layout,
   host,
   openScreen,
@@ -83,6 +123,7 @@ export function SharePanel({
   const inspectRelay = useRpc(relayStatusRpc);
   const forgetKey = useRpc(forgetRelayKeyRpc);
   const queryClient = useQueryClient();
+  const update = useRoomUpdate();
   const sharesQuery = useQuery({
     queryKey: ["share-sessions", agentId],
     queryFn: () => listShares({ agentId }),
@@ -95,14 +136,21 @@ export function SharePanel({
       }),
   });
   const [confirmingToken, setConfirmingToken] = useState<string | null>(null);
-  const [invitationDraft, setInvitationDraft] = useState({
+  // Paseo keeps the tab across plugin reloads. Only persist this non-secret
+  // draft, never relay keys, generated URLs or room access credentials.
+  const emptyDraft = {
     agentId,
     title: "",
     description: "",
-  });
-  if (invitationDraft.agentId !== agentId) {
-    setInvitationDraft({ agentId, title: "", description: "" });
-  }
+    requestedVersion: "",
+  };
+  const [savedDraft, setInvitationDraft] = useTabState(
+    tab,
+    InvitationDraft,
+    emptyDraft,
+  );
+  const invitationDraft =
+    savedDraft.agentId === agentId ? savedDraft : emptyDraft;
   const [{ choice: clientChoice, customOrigin }, setClientOriginPreference] =
     useState(loadClientOriginPreference);
   const [isClientMenuOpen, setClientMenuOpen] = useState(false);
@@ -159,11 +207,7 @@ export function SharePanel({
   const shareMutation = useMutation({
     mutationFn: callShare,
     onSuccess: (_result, { agentId: sharedAgentId }) => {
-      setInvitationDraft((draft) =>
-        draft.agentId === sharedAgentId
-          ? { agentId: sharedAgentId, title: "", description: "" }
-          : draft,
-      );
+      if (agentId === sharedAgentId) setInvitationDraft(emptyDraft);
       setRelayKey("");
       void queryClient.invalidateQueries({
         queryKey: ["share-sessions", sharedAgentId],
@@ -349,6 +393,7 @@ export function SharePanel({
   };
 
   const shareDisabled =
+    update.installing ||
     !normalizedRelayOrigin ||
     !policy ||
     Boolean(needsKey && !relayKey) ||
@@ -370,6 +415,15 @@ export function SharePanel({
         </Text>
       </View>
 
+      <UpgradeBanner
+        update={update}
+        colors={theme.colors}
+        creating={shareMutation.isPending}
+        requestedVersion={invitationDraft.requestedVersion}
+        rememberVersion={(requestedVersion) =>
+          setInvitationDraft({ ...invitationDraft, requestedVersion })
+        }
+      />
       <Pressable
         accessibilityRole="button"
         onPress={() =>
@@ -407,7 +461,7 @@ export function SharePanel({
             editable={!shareMutation.isPending}
             maxLength={ROOM_TITLE_LIMIT}
             onChangeText={(title) =>
-              setInvitationDraft((draft) => ({ ...draft, title }))
+              setInvitationDraft({ ...invitationDraft, title })
             }
             placeholder={fallbackTitle || "Shared session"}
             placeholderTextColor={colors.foregroundMuted}
@@ -423,7 +477,7 @@ export function SharePanel({
             maxLength={ROOM_DESCRIPTION_LIMIT}
             multiline
             onChangeText={(description) =>
-              setInvitationDraft((draft) => ({ ...draft, description }))
+              setInvitationDraft({ ...invitationDraft, description })
             }
             placeholder="Tell guests what this room is for"
             placeholderTextColor={colors.foregroundMuted}
@@ -744,80 +798,88 @@ export function SharePanel({
             Loading share links…
           </Text>
         ) : null}
-        {sharesQuery.data?.rooms.map((room) => (
-          <View key={room.token} style={styles.card}>
-            <Text style={styles.label}>{room.label}</Text>
-            {room.description ? (
-              <Text style={styles.detail}>{room.description}</Text>
-            ) : null}
-            {/* Keep the complete URL selectable so guests can receive the invitation. */}
-            <Text selectable style={styles.url}>
-              {selectedClientOrigin
-                ? (rebaseRoomUrl(room.url, selectedClientOrigin) ?? room.url)
-                : room.url}
-            </Text>
-            {room.url.includes("#v=2") && (
-              <HostedAgents
-                colors={theme.colors}
-                token={room.token}
-                hostId={host.id}
+        {sharesQuery.data?.rooms.map((room) => {
+          const url = selectedClientOrigin
+            ? (rebaseRoomUrl(room.url, selectedClientOrigin) ?? room.url)
+            : room.url;
+          return (
+            <View key={room.token} style={styles.card}>
+              <Text style={styles.label}>{room.label}</Text>
+              {room.description ? (
+                <Text style={styles.detail}>{room.description}</Text>
+              ) : null}
+              {/* Keep the complete URL selectable so guests can receive the invitation. */}
+              <Text selectable style={styles.url}>
+                {url}
+              </Text>
+              <CopyLink
+                key={selectedClientOrigin ?? "default"}
+                url={url}
+                color={colors.accent}
               />
-            )}
-            {confirmingToken === room.token ? (
-              <View style={styles.section}>
-                <Text style={styles.detail}>
-                  Anyone using this link will lose access.
-                </Text>
-                <View style={styles.row}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Confirm revoking link for ${room.label}`}
-                    disabled={revokeMutation.isPending}
-                    onPress={() => {
-                      revokeMutation.mutate({ agentId, token: room.token });
-                      setConfirmingToken(null);
-                    }}
-                    style={({ pressed }) => [
-                      styles.action,
-                      styles.activeAction,
-                      revokeMutation.isPending && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.dangerText}>Confirm revoke</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Cancel revoking link for ${room.label}`}
-                    disabled={revokeMutation.isPending}
-                    onPress={() => setConfirmingToken(null)}
-                    style={({ pressed }) => [
-                      styles.action,
-                      revokeMutation.isPending && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.label}>Cancel</Text>
-                  </Pressable>
+              {room.url.includes("#v=2") && (
+                <HostedAgents
+                  colors={theme.colors}
+                  token={room.token}
+                  hostId={host.id}
+                />
+              )}
+              {confirmingToken === room.token ? (
+                <View style={styles.section}>
+                  <Text style={styles.detail}>
+                    Anyone using this link will lose access.
+                  </Text>
+                  <View style={styles.row}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Confirm revoking link for ${room.label}`}
+                      disabled={revokeMutation.isPending}
+                      onPress={() => {
+                        revokeMutation.mutate({ agentId, token: room.token });
+                        setConfirmingToken(null);
+                      }}
+                      style={({ pressed }) => [
+                        styles.action,
+                        styles.activeAction,
+                        revokeMutation.isPending && styles.disabled,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.dangerText}>Confirm revoke</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Cancel revoking link for ${room.label}`}
+                      disabled={revokeMutation.isPending}
+                      onPress={() => setConfirmingToken(null)}
+                      style={({ pressed }) => [
+                        styles.action,
+                        revokeMutation.isPending && styles.disabled,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.label}>Cancel</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Revoke link for ${room.label}`}
-                disabled={revokeMutation.isPending}
-                onPress={() => setConfirmingToken(room.token)}
-                style={({ pressed }) => [
-                  styles.action,
-                  revokeMutation.isPending && styles.disabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.dangerText}>Revoke link</Text>
-              </Pressable>
-            )}
-          </View>
-        ))}
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Revoke link for ${room.label}`}
+                  disabled={revokeMutation.isPending}
+                  onPress={() => setConfirmingToken(room.token)}
+                  style={({ pressed }) => [
+                    styles.action,
+                    revokeMutation.isPending && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.dangerText}>Revoke link</Text>
+                </Pressable>
+              )}
+            </View>
+          );
+        })}
         {sharesQuery.isSuccess && !sharesQuery.data.rooms.length ? (
           <Text style={styles.detail}>No active links yet.</Text>
         ) : null}

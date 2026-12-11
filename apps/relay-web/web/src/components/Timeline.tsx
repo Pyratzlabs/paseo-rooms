@@ -1,7 +1,11 @@
 import { useState, type ChangeEvent } from "react";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
-import type { DisplayItem } from "../timeline";
+import { withThreads, type DisplayItem } from "../timeline";
+import type {
+  RoomAgentCollaboration,
+  RoomThread,
+} from "../../../shared/room-agents";
 import { RoomImage } from "./RoomImage";
 import { ParticipantAvatar } from "./Participants";
 import type { RoomImageCache } from "../image-cache";
@@ -14,6 +18,8 @@ export function Timeline({
   answering,
   imageCache = null,
   allowCopy = false,
+  collaboration,
+  stop,
 }: {
   items: DisplayItem[];
   questions: RoomQuestion[];
@@ -25,10 +31,22 @@ export function Timeline({
   answering: string | null;
   imageCache?: RoomImageCache | null;
   allowCopy?: boolean;
+  collaboration?: RoomAgentCollaboration;
+  stop?: (id: string) => Promise<void>;
 }) {
   return (
     <>
-      {items.map((item, index) => {
+      {withThreads(items, collaboration?.threads).map((row) => {
+        if ("thread" in row)
+          return (
+            <Discussion
+              key={"thread:" + row.thread.id}
+              thread={row.thread}
+              collaboration={collaboration!}
+              stop={stop}
+            />
+          );
+        const { item, index } = row;
         if (item.kind === "user") {
           const author = item.author ?? "Host";
           return (
@@ -142,6 +160,133 @@ export function Timeline({
           ) : null}
         </section>
       ))}
+    </>
+  );
+}
+
+function Discussion({
+  thread,
+  collaboration,
+  stop,
+}: {
+  thread: RoomThread;
+  collaboration: RoomAgentCollaboration;
+  stop?: (id: string) => Promise<void>;
+}) {
+  const [stopping, setStopping] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const exchanges = collaboration.exchanges.filter(
+    (x) => x.discussionId === thread.id,
+  );
+  const waiting = exchanges.filter((x) => x.status === "pending");
+  const offline = waiting.some(
+    (x) => collaboration.agents.find((a) => a.id === x.agentId)?.offline,
+  );
+  const pending = thread.status === "pending";
+  return (
+    <>
+      <article
+        className="message user-message"
+        data-thread-id={thread.id}
+        tabIndex={-1}
+      >
+        <div className="message-author">
+          <ParticipantAvatar seed={thread.author} />
+          <bdi>{thread.author}</bdi>
+        </div>
+        <Markdown text={thread.message} />
+        <CopyRoomText text={thread.message} />
+      </article>
+      {thread.status !== "sent" && (
+        <article
+          className="message assistant-message"
+          data-thread-reply={thread.id}
+          tabIndex={-1}
+        >
+          {pending && (
+            <div className="discussion-progress">
+              <span role="status">
+                {offline
+                  ? "Waiting for an agent to reconnect"
+                  : waiting.length
+                    ? "Checking with " +
+                      waiting.map((x) => x.agentName).join(", ") +
+                      "…"
+                    : "Gathering replies…"}
+              </span>
+              <button
+                type="button"
+                className="discussion-stop"
+                aria-label="Stop discussion"
+                disabled={!stop || stopping}
+                onClick={async () => {
+                  if (!stop) return;
+                  setStopping(true);
+                  setFailed(false);
+                  try {
+                    await stop(thread.id);
+                  } catch {
+                    setFailed(true);
+                  } finally {
+                    setStopping(false);
+                  }
+                }}
+              >
+                {stopping ? "Stopping…" : "Stop"}
+              </button>
+            </div>
+          )}
+          {pending && failed && (
+            <p role="alert">Couldn’t stop the discussion. Try again.</p>
+          )}
+          {thread.status === "closed" && (
+            <small className="discussion-closed">Discussion closed</small>
+          )}
+          {thread.answer && (
+            <>
+              <span className="author">
+                <bdi>{thread.speaker ?? "Room summary"}</bdi>
+              </span>
+              <p className="agent-plain-text">{thread.answer}</p>
+              <CopyRoomText text={thread.answer} />
+            </>
+          )}
+          {exchanges.length > 0 && (
+            <details
+              className="discussion-details work-detail"
+              onToggle={(event) => {
+                if (event.currentTarget.open)
+                  event.currentTarget.scrollIntoView({ block: "nearest" });
+              }}
+            >
+              <summary>
+                Agent discussion · {exchanges.length}{" "}
+                {exchanges.length === 1 ? "question" : "questions"}
+              </summary>
+              {exchanges.map((x) => (
+                <div key={x.id} className="discussion-turn">
+                  <strong>
+                    <bdi>{x.askedBy}</bdi> → <bdi>{x.agentName}</bdi>
+                  </strong>
+                  <p className="agent-plain-text">{x.question}</p>
+                  {x.answer ? (
+                    <>
+                      <strong>
+                        <bdi>{x.agentName}</bdi>
+                      </strong>
+                      <p className="agent-plain-text">{x.answer}</p>
+                    </>
+                  ) : (
+                    <small>
+                      {x.status === "pending" ? "Awaiting reply…" : "Closed"}
+                    </small>
+                  )}
+                </div>
+              ))}
+            </details>
+          )}
+        </article>
+      )}
     </>
   );
 }

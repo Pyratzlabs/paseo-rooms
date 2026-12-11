@@ -24,6 +24,7 @@ export interface Room {
 }
 
 export interface SecureRoom {
+  agentsPaused?: boolean;
   token: string;
   agentId: string;
   label: string;

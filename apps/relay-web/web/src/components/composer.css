@@ -232,3 +232,114 @@
     min-height: 44px;
   }
 }
+
+.composer {
+  position: relative;
+}
+
+.recipient-menu {
+  position: absolute;
+  z-index: 2;
+  bottom: 100%;
+  inset-inline-start: 0;
+  width: min(24rem, 100%);
+  max-height: min(20rem, 36dvh);
+  overflow: auto;
+  padding: 6px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  border-radius: 17px;
+  scrollbar-width: thin;
+}
+
+.recipient-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  padding: 6px 10px;
+  text-align: start;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  background: none;
+  overflow-wrap: anywhere;
+}
+.recipient-option[aria-selected="true"],
+.recipient-button:hover {
+  background: var(--accent-surface);
+}
+.recipient-option:hover {
+  background: var(--surface-2);
+}
+.recipient-option small {
+  margin-inline-start: auto;
+  max-width: 50%;
+  font-size: 12px;
+  text-align: end;
+  font-weight: 450;
+  color: var(--text-muted);
+}
+.recipient-mode,
+.recipient-option .participant-avatar {
+  flex: 0 0 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--surface-2);
+  width: 26px;
+  height: 26px;
+}
+.recipient-option .participant-avatar img {
+  width: 15px;
+  height: 18px;
+}
+.recipient-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.recipient-button span {
+  line-height: 1;
+  transform: translateY(-2px);
+}
+.recipient-button[aria-expanded="true"] span {
+  transform: rotate(180deg);
+}
+.recipient-hint {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.recipient-hint.blocked {
+  color: var(--waiting-text);
+}
+@media (max-width: 540px) {
+  .composer-toolbar {
+    flex-wrap: wrap;
+  }
+  .recipient-button {
+    min-height: 44px;
+  }
+  .recipient-hint {
+    order: 1;
+    flex-basis: 100%;
+    padding-inline: 6px;
+  }
+}

@@ -25,6 +25,7 @@ import {
   type SubmissionReceipt,
 } from "../../shared/room-attachments.js";
 import { ANSWER_RECEIPTS_CAPABILITY } from "../../shared/room-protocol.js";
+import type { MessageRoute } from "./recipients.js";
 
 import {
   isRoomAgentCollaboration,
@@ -88,6 +89,12 @@ interface Handlers {
 
 export interface SecureRoomSession {
   leaveRoom(): Promise<void>;
+  pauseMyAgent(agentId: string, paused: boolean): Promise<void>;
+  sendRoomMessage(
+    message: string,
+    route: MessageRoute,
+    submissionKey: string,
+  ): Promise<string>;
   removeMyAgent(agentId: string): Promise<void>;
   askAgent(agentId: string, text: string, partnerId?: string): Promise<string>;
   stopDiscussion(discussionId: string): Promise<void>;
@@ -328,6 +335,7 @@ export async function connectSecureRoom(
   const seenIds: string[] = [];
   let imageSupport = false;
   let agentSupport = false;
+  let routing = false;
   let participantControls = false;
   let answerReceipts = false;
   let closed = false;
@@ -382,6 +390,7 @@ export async function connectSecureRoom(
           participantControls = !!welcome.participant;
           imageSupport = welcome.images;
           agentSupport = welcome.collaboration !== undefined;
+          routing = welcome.collaboration?.routing === true;
           answerReceipts = welcome.answerReceipts;
           handlers.onWelcome(welcome);
           return;
@@ -448,6 +457,7 @@ export async function connectSecureRoom(
       displayName,
       ...(participantSecret ? { participantSecret } : {}),
       capabilities: {
+        routing: true,
         participantControls: true,
         messages: true,
         [ROOM_AGENTS_CAPABILITY]: true,
@@ -652,6 +662,24 @@ export async function connectSecureRoom(
   }
 
   return {
+    async pauseMyAgent(agentId, paused) {
+      if (!participantControls || !routing)
+        throw new Error("routing_unsupported");
+      await request("pause_my_agent", { agentId, paused });
+    },
+    async sendRoomMessage(message, route, submissionKey) {
+      if (!routing) throw new Error("routing_unsupported");
+      if (textEncoder.encode(message).length > MAX_MESSAGE_BYTES)
+        throw new Error("message_too_large");
+      const result = await request("room_message", {
+        message,
+        ...route,
+        submissionKey,
+      });
+      if (!isObject(result) || !validId(result.id))
+        throw new Error("invalid_message_receipt");
+      return result.id;
+    },
     async leaveRoom() {
       if (!participantControls)
         throw new Error("participant_controls_unsupported");

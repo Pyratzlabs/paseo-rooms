@@ -4,6 +4,7 @@ import {
   watchRoomAttention,
 } from "../src/room-attention.js";
 import { RoomAgents } from "../src/room-agents.js";
+import { createAgentPeer } from "../shared/agent-peer.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -81,8 +82,358 @@ async function localRoom(
       deps,
     );
   });
-  return { origin, room, invite };
+  return { origin, room, invite, server };
 }
+
+test("brief and native peers keep a quiet encrypted session alive and honor abort", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const controller = new AbortController();
+  const sent: string[] = [];
+  let transmit!: (kind: string, payload: Record<string, unknown>) => void;
+  const peer = createAgentPeer(
+    {
+      welcome() {},
+      approve() {},
+      question() {},
+      cancel() {},
+      disconnect() {},
+    },
+    controller.signal,
+    async (receive) => {
+      let seq = 0;
+      const sessionId = crypto.randomUUID();
+      transmit = (kind, payload) =>
+        receive(
+          JSON.stringify({
+            v: 2,
+            seq: ++seq,
+            id: crypto.randomUUID(),
+            sessionId,
+            kind,
+            payload,
+          }),
+        );
+      return {
+        async send(bytes) {
+          sent.push(JSON.parse(new TextDecoder().decode(bytes)).kind);
+        },
+      };
+    },
+  );
+  await peer.join({ secret: "a".repeat(43) }, "Billing", "Lee");
+  transmit("agent_welcome", {
+    agentId: crypto.randomUUID(),
+    status: "pending",
+    pairingCode: "123456",
+    roomLabel: "Review",
+    resumeKey: "b".repeat(43),
+  });
+  for (let i = 0; i < 10; i++) {
+    t.mock.timers.tick(60_000);
+    transmit("agent_pong", {});
+  }
+  controller.abort();
+  t.mock.timers.tick(5 * 60_000);
+  assert.deepEqual(sent, [
+    "join_agent",
+    ...Array(10).fill("agent_ping"),
+    "agent_disconnect",
+  ]);
+});
+
+test("resumption is scoped to one agent, survives stale close events, preserves pauses and expires offline", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const agents = new RoomAgents(() => {});
+  const link = {},
+    replacement = {},
+    secret = "a".repeat(43),
+    id = crypto.randomUUID();
+  const noop = () => {};
+  agents.register(id, "Billing", "Lee", noop, noop, "owner", {
+    key: secret,
+    link,
+  });
+  agents.approve(id);
+  assert.ok(agents.pauseOwned(id, "owner", true));
+  assert.equal(agents.canResume(id, "b".repeat(43)), false);
+  assert.equal(agents.canResume(crypto.randomUUID(), secret), false);
+  assert.throws(
+    () => agents.resume(id, "b".repeat(43), replacement, noop, noop),
+    /agent_unavailable/,
+  );
+  assert.ok(agents.resume(id, secret, replacement, noop, noop).paused);
+  agents.detach(id, link);
+  assert.equal(agents.isOffline(id), false);
+  assert.equal(agents.snapshot().agents[0].paused, true);
+  assert.equal(
+    JSON.stringify([
+      agents.snapshot(),
+      agents.registrations(),
+      agents.ownedBy("owner"),
+    ]).includes(secret),
+    false,
+  );
+  agents.detach(id, replacement);
+  t.mock.timers.tick(7 * 24 * 60 * 60_000);
+  assert.equal(agents.canResume(id, secret), false);
+  assert.deepEqual(agents.registrations(), []);
+});
+
+test(
+  "a consumed owner invitation resumes after a dropped socket without double delivery, and removal revokes retries",
+  { timeout: 8_000 },
+  async (t) => {
+    const { invite, origin, room, server } = await localRoom(t);
+    const key = deferred<string>();
+    const browser = await connectSecureRoom(
+      {
+        routeId: invite.routeId,
+        inviteSecret: invite.secret,
+        hostPublicKey: invite.key,
+        relayOrigin: origin,
+      },
+      "Maya",
+      {
+        onWelcome(w) {
+          key.resolve(w.participant!.agentKey);
+        },
+        onEvent() {},
+        onClose() {},
+        onError(e) {
+          key.reject(e);
+        },
+      },
+    );
+    t.after(() => browser.close());
+    const ownerKey = await key.promise;
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const welcome = deferred<void>(),
+      approved = deferred<void>(),
+      ended = deferred<void>();
+    let interrupted = deferred<void>(),
+      asked = deferred<string>();
+    const delivered: string[] = [];
+    let welcomes = 0,
+      approvals = 0;
+    const connector = await connectAgentChannel(
+      { ...invite, ownerKey, secret: ownerKey },
+      "Launch",
+      "Maya",
+      {
+        welcome() {
+          welcomes++;
+          welcome.resolve();
+        },
+        approve() {
+          approvals++;
+          approved.resolve();
+        },
+        question(id) {
+          delivered.push(id);
+          asked.resolve(id);
+        },
+        cancel() {},
+        reconnecting(retrying) {
+          if (retrying) interrupted.resolve();
+        },
+        disconnect() {
+          ended.resolve();
+        },
+      },
+      controller.signal,
+    );
+    await welcome.promise;
+    const agents = roomAgents(room);
+    const [{ id }] = agents.registrations();
+    agents.approve(id);
+    await approved.promise;
+    const first = agents.ask(id, "Pilot date?", "Host");
+    await asked.promise;
+    const drop = async () => {
+      interrupted = deferred<void>();
+      const ws = [...server.clients].at(-1)!;
+      const closed = once(ws, "close");
+      ws.terminate();
+      await Promise.all([closed, interrupted.promise]);
+      assert.equal(agents.isOffline(id), true);
+    };
+    await drop();
+    assert.equal(await connector.release(first, "June 8"), "accepted");
+    assert.equal(agents.isOffline(id), false);
+    assert.deepEqual(delivered, [first]);
+    assert.equal(agents.snapshot().exchanges[0].answer, "June 8");
+    await drop();
+    asked = deferred<string>();
+    const second = agents.ask(id, "Seats?", "Host");
+    assert.equal(await asked.promise, second);
+    assert.deepEqual(delivered, [first, second]);
+    assert.equal(welcomes, 1);
+    assert.equal(approvals, 1);
+    await drop();
+    await browser.removeMyAgent(id);
+    await ended.promise;
+    assert.equal(await connector.release(second, "24"), "rejected");
+    assert.equal(agents.snapshot().exchanges.at(-1)?.status, "closed");
+    assert.deepEqual(agents.registrations(), []);
+  },
+);
+
+test(
+  "lost receipts are reconciled on resume and a stopped turn never publishes after recovery",
+  { timeout: 8_000 },
+  async (t) => {
+    let dropReceipt = false;
+    const { invite, room, server } = await localRoom(t, (ws, data) => {
+      if (dropReceipt) {
+        dropReceipt = false;
+        ws.terminate();
+      } else ws.send(data);
+    });
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const welcome = deferred<void>(),
+      approved = deferred<void>(),
+      interrupted = deferred<void>();
+    let asked = deferred<void>(),
+      attempts = 0,
+      drops = 0;
+    const connector = await connectAgentChannel(
+      invite,
+      "Credits",
+      "Lee",
+      {
+        welcome() {
+          welcome.resolve();
+        },
+        approve() {
+          approved.resolve();
+        },
+        question() {
+          attempts++;
+          asked.resolve();
+        },
+        cancel() {},
+        reconnecting(value) {
+          if (value && ++drops === 2) interrupted.resolve();
+        },
+        disconnect() {},
+      },
+      controller.signal,
+    );
+    await welcome.promise;
+    const agents = roomAgents(room);
+    const [{ id }] = agents.registrations();
+    agents.approve(id);
+    await approved.promise;
+    const first = agents.ask(id, "Expires?", "Host");
+    await asked.promise;
+    dropReceipt = true;
+    assert.equal(await connector.release(first, "Never"), "accepted");
+    assert.equal(attempts, 1);
+    assert.equal(agents.snapshot().exchanges.length, 1);
+    asked = deferred<void>();
+    const second = agents.ask(id, "Start?", "Host");
+    await asked.promise;
+    [...server.clients][0].terminate();
+    await interrupted.promise;
+    const response = connector.release(second, "Tomorrow");
+    assert.equal(agents.stop(second), true);
+    assert.equal(await response, "rejected");
+    assert.equal(agents.snapshot().exchanges.at(-1)?.answer, undefined);
+    const closed = once([...server.clients][0], "close");
+    controller.abort();
+    await closed;
+    assert.deepEqual(agents.registrations(), []);
+  },
+);
+
+test(
+  "an Auto question can reach a second encrypted agent without another user action or a host session turn",
+  { timeout: 8_000 },
+  async (t) => {
+    const { invite, origin, room } = await localRoom(t);
+    const roster = roomAgents(room);
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const seen: Array<{ name: string; question: string; peers?: string[] }> =
+      [];
+    for (const [name, response] of [
+      ["Launch", "@Billing, How many seats are reserved?"],
+      ["Billing", "We have 24 seats."],
+    ]) {
+      const paired = deferred<void>(),
+        approved = deferred<void>();
+      const channel = await connectAgentChannel(
+        invite,
+        name,
+        "Lee",
+        {
+          welcome() {
+            paired.resolve();
+          },
+          approve() {
+            approved.resolve();
+          },
+          question(id, question, _by, peers) {
+            seen.push({ name, question, peers });
+            void channel.release(id, response);
+          },
+          cancel() {},
+          disconnect() {},
+        },
+        controller.signal,
+      );
+      await paired.promise;
+      roster.approve(roster.registrations().find((r) => r.name === name)!.id);
+      await approved.promise;
+    }
+    const ready = deferred<void>(),
+      complete = deferred<string>();
+    const browser = await connectSecureRoom(
+      {
+        routeId: invite.routeId,
+        inviteSecret: invite.secret,
+        hostPublicKey: invite.key,
+        relayOrigin: origin,
+      },
+      "Alex",
+      {
+        onWelcome() {
+          ready.resolve();
+        },
+        onEvent(event) {
+          if (event.type !== "collaboration") return;
+          const answer = event.collaboration.threads?.at(-1)?.answer;
+          if (answer) complete.resolve(answer);
+        },
+        onError(e) {
+          complete.reject(e);
+        },
+        onClose() {},
+      },
+    );
+    t.after(() => browser.close());
+    await ready.promise;
+    const auto = { mode: "auto" as const, agentIds: [], participantIds: [] };
+    const text = "What’s the launch capacity?";
+    const key = crypto.randomUUID();
+    const thread = await browser.sendRoomMessage(text, auto, key);
+    assert.equal(await complete.promise, "We have 24 seats.");
+    assert.equal(await browser.sendRoomMessage(text, auto, key), thread);
+    roster.setPaused(true);
+    await browser.sendRoomMessage(text, auto, crypto.randomUUID());
+    assert.deepEqual(seen, [
+      { name: "Launch", question: text, peers: ["Billing"] },
+      {
+        name: "Billing",
+        question: "How many seats are reserved?",
+        peers: undefined,
+      },
+    ]);
+    assert.equal(roster.snapshot(true).threads?.at(-1)?.status, "sent");
+  },
+);
 
 test(
   "a native connector pairs with a browser, answers, and revokes across the real encrypted channels",

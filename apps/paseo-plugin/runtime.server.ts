@@ -24,6 +24,11 @@ const DEFAULT_CLIENT_URL = "https://pyratzlabs.github.io/paseo-rooms";
 
 let managed: Promise<StartedRoomServer> | null = null;
 
+/** Do not load modules which capture DATA_DIR before the runtime is configured. */
+export function roomRuntimeStarted() {
+  return managed !== null;
+}
+
 export function configuredRelayOrigin(): string {
   const origin = credentialOrigin(
     process.env.PASEO_ROOMS_RELAY_URL ??

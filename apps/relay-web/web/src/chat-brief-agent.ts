@@ -15,6 +15,7 @@ type Question = { id: string; askedBy: string; text: string };
 type BriefState = {
   status: "idle" | "connecting" | "pairing" | "ready";
   code?: string;
+  reconnecting?: boolean;
   name?: string;
   error?: string;
   question?: Question;
@@ -116,13 +117,6 @@ export function useChatBriefAgent() {
       { once: true },
     );
     try {
-      const ws = await openRoomSocket(
-        invite.routeId,
-        invite.relayOrigin,
-        signal,
-      );
-      signal.throwIfAborted();
-      const close = () => ws.close();
       const peer = createAgentPeer(
         {
           welcome(_, code) {
@@ -135,7 +129,7 @@ export function useChatBriefAgent() {
           },
           question(id, text, askedBy) {
             if (current !== active.current || current.question) {
-              close();
+              finish(current, "Your chat brief disconnected from the room.");
               return;
             }
             current.question = { id, text, askedBy };
@@ -157,25 +151,34 @@ export function useChatBriefAgent() {
             current.sending = false;
             setState((s) => ({ ...s, question: undefined, sending: false }));
           },
+          reconnecting(value) {
+            if (current === active.current)
+              setState((s) => ({ ...s, reconnecting: value }));
+          },
           disconnect() {
             finish(current, "Your chat brief disconnected from the room.");
           },
         },
-        close,
+        signal,
+        async (receive, lost, attempt) => {
+          const ws = await openRoomSocket(
+            invite.routeId,
+            invite.relayOrigin,
+            attempt,
+          );
+          attempt.throwIfAborted();
+          const transport = roomWebSocketTransport(ws, {
+            onClose: lost,
+            onError: lost,
+          });
+          return createClientChannel(transport, invite.hostPublicKey, {
+            onmessage: receive,
+            onerror: lost,
+          });
+        },
       );
       current.peer = peer;
-      const transport = roomWebSocketTransport(ws, {
-        onClose: peer.close,
-        onError: close,
-      });
-      const encrypted = await createClientChannel(
-        transport,
-        invite.hostPublicKey,
-        { onmessage: peer.receive, onerror: close },
-      );
-      signal.throwIfAborted();
       await peer.join(
-        encrypted,
         { secret: invite.ownerKey, ownerKey: invite.ownerKey },
         name,
         participantName,
