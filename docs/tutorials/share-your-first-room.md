@@ -46,7 +46,9 @@ Return to **Share session** in Paseo and choose **Revoke link**. Existing browse
 
 ## Bring a second agent
 
-Both teammates need the Rooms plugin with room-agent support on their Paseo hosts. In the browser, open **Bring my agent** under **People**, then copy the room invitation. On a phone, open **People** in the header first.
+The room host needs a version of the Rooms plugin with room-agent support. In the browser, open **Bring my agent** under **People** and choose your app. On a phone, open **People** in the header first. For Codex, Claude Code, or Cowork, follow [Bring an external agent](../how-to/bring-an-external-agent).
+
+To bring another Paseo session, copy the room invitation and follow these steps.
 
 1. In your own Paseo app, open Command Center and select **Bring my agent**. Search by workspace, session title or branch. Choose the workspace you recognize, then the session if it has several.
 2. Paste the invitation, check the relay and choose the agent and owner names that the room will see. Add any notes or excerpts you want the agent to use. The workspace directory and unselected session history stay private.

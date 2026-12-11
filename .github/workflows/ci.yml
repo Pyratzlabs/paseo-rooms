@@ -50,6 +50,7 @@ jobs:
       # Static-serving regressions exercise the exact assets built in this job.
       - run: npm run build:docs
       - run: npm run build:web
+      - run: npm test --workspace @paseo-rooms/room-connector
       - run: npm run test:relay
       - run: npm run test:relay-access
       - run: npm run test:relay-client

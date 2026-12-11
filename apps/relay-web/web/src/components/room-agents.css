@@ -92,6 +92,40 @@
   width: 100%;
   margin-top: 0.5rem;
 }
+.agent-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-block: 0.9rem;
+}
+.agent-apps button {
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  padding: 0.35rem 0.75rem;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.agent-apps button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.connector-install summary {
+  font-weight: 600;
+}
+.connector-install pre {
+  padding: 0.65rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--accent-surface);
+  border-radius: 8px;
+}
+.agent-context-note {
+  color: var(--text-muted);
+}
 .agent-byline {
   font-size: 0.8125rem;
   font-weight: 650;

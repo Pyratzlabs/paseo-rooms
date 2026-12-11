@@ -1,0 +1,27 @@
+{
+  "name": "@paseo-rooms/room-connector",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "description": "Local MCP connector for bringing an existing chat into a Paseo room",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run typecheck && npm run build && node --import tsx --test test/*.test.ts panel/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "fflate": "^0.8.4",
+    "tsx": "^4.19.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

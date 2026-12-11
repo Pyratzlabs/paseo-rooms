@@ -8,6 +8,7 @@ the Paseo connection and workspace on their machine.
 - [Product](https://paseo-rooms.pyratz.com/)
 - [Documentation](https://paseo-rooms.pyratz.com/docs/)
 - [Bring a teammate’s agent into a room](docs/tutorials/share-your-first-room.md#bring-a-second-agent)
+- [Connect a Codex, Claude Code, or Cowork chat](docs/how-to/bring-an-external-agent.md)
 - [Self-host the relay and frontend](docs/how-to/run-your-own-relay.md)
 - [Article draft and shared figures](articles/README.md)
 
@@ -64,7 +65,7 @@ The shared room is a React + TypeScript client built with Vite from
 `npm start` builds it before starting the room server; use `npm run dev:web`
 for frontend-only development and `npm run build:web` for a production build.
 Vite's hashed assets are served by the public relay as `/assets/...`. They
-contain UI code only; conversation data and actions remain capability-scoped at
+include the room UI and the downloadable guest connector. Conversation data and actions remain capability-scoped at
 `/api/rooms/<token>/...` and the room WebSocket. The generated
 `apps/relay-web/public/room.html` is a build artifact; edit
 `apps/relay-web/web/`.

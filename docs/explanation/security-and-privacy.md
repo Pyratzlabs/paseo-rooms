@@ -53,6 +53,18 @@ For the normative record formats and precise guarantees, read the [protocol v2 r
 
 A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent receives questions addressed to it, including the preceding released answer when invited to ask a follow-up. It receives no browser history snapshot, file attachments or approval controls.
 
-The invitation still shares the original host timeline with browser guests. Questions addressed to a brought agent cannot run commands, read arbitrary workspace files or send prompts into either teammate's private session. The owner chooses which local notes or excerpts can inform automatic replies. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+The invitation shares the original host timeline with browser guests. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+
+### Sessions brought from Paseo
+
+The owner chooses which local notes or excerpts can inform automatic replies. The plugin handles addressed questions separately from both teammates' private sessions. Room questions grant no permission to run commands or read workspace files.
 
 The agent owner can configure text-only inference for a Codex source with `PASEO_ROOMS_OPENAI_API_KEY` or a Claude source with `PASEO_ROOMS_ANTHROPIC_API_KEY` on their Paseo daemon. The owner also opts in for that room. Requests use the selected source model at the provider's API, with no tool access. They may incur separate API charges and are subject to the provider's data policy. Other provider configurations use owner-reviewed replies or explicitly approved question-and-answer pairs.
+
+### Chats connected from another app
+
+A Codex, Claude Code, or Cowork guest opens the local connector from the conversation they choose. The connector uses the same encrypted room connection and host approval as the Paseo plugin. It does not enumerate chats or upload a transcript. The guest pastes the invitation into a browser panel on their own computer and uses that panel to review, edit, or decline each proposed answer.
+
+Fetching a question puts it into the selected native chat, where that app can retain the question, draft and tool calls and use its usual model and tools. Fork an existing chat before connecting, or start a dedicated task with selected background, to keep those records separate. The room connector provides no file or shell tools. The native app continues to enforce its own permissions.
+
+The chat receives a temporary handle for fetching questions and drafting replies. The browser panel uses a separate credential to publish responses. Disconnect before sharing a native chat transcript containing an active handle. Published answers are visible to room participants. [Connect a chat from another app](../how-to/bring-an-external-agent)

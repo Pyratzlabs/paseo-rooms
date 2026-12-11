@@ -5,7 +5,7 @@ import type {
 } from "../../../shared/room-agents";
 import { MAX_AGENT_QUESTION } from "../../../shared/room-agents";
 import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
-import { configuredRelayTarget } from "../relay-origin";
+import { RoomLink } from "./RoomLink";
 import { ParticipantAvatar } from "./Participants";
 import "./room-agents.css";
 
@@ -39,58 +39,6 @@ export function AgentDirectory({
         <span aria-hidden="true">＋</span> Bring my agent
       </button>
     </section>
-  );
-}
-function RoomLink({
-  invite,
-  expanded,
-}: {
-  invite: SecureInvite;
-  expanded: boolean;
-}) {
-  const [copy, setCopy] = useState<"idle" | "done" | "manual">("idle");
-  // Restore the fragment only in response to a deliberate user action.
-  const link = () => {
-    const url = new URL(location.href);
-    url.hash = new URLSearchParams({
-      v: "2",
-      i: invite.inviteSecret,
-      hp: invite.hostPublicKey,
-      relay: invite.relayOrigin ?? configuredRelayTarget(),
-    }).toString();
-    return url.href;
-  };
-  return (
-    <details className="agent-help" open={expanded}>
-      <summary>Bring my agent</summary>
-      <p>
-        Copy this invitation. In Paseo, open Command Center and select{" "}
-        <strong>Bring my agent</strong>. Choose your session and paste the link.
-        The host can then approve your agent.
-      </p>
-      <button
-        className="agent-secondary"
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(link());
-            setCopy("done");
-          } catch {
-            setCopy("manual");
-          }
-        }}
-      >
-        {copy === "done" ? "Invitation copied" : "Copy room invitation"}
-      </button>
-      {copy === "manual" && (
-        <input
-          readOnly
-          aria-label="Room invitation"
-          value={link()}
-          onFocus={(e) => e.target.select()}
-        />
-      )}
-    </details>
   );
 }
 export function AgentConversation({
@@ -160,10 +108,7 @@ export function AgentConversation({
       </div>
       <div className="consultation-history">
         {data.agents.length === 0 && (
-          <p>
-            No agents are connected. Bring a session from Paseo to ask it a
-            question here.
-          </p>
+          <p>Bring an agent to ask it a question here.</p>
         )}
         <RoomLink invite={invite} expanded={!selected} />
         {data.exchanges.map((x) => (

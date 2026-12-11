@@ -303,7 +303,7 @@ function landingAssetResponse(pieces: string[]): ApiResponse {
   }
 }
 
-/** Public, immutable Vite assets. They contain UI code only; room data remains token-gated. */
+/** Public, immutable UI assets and connector downloads. Room data remains token-gated. */
 function publicAssetResponse(pieces: string[]): ApiResponse {
   if (
     pieces.length === 0 ||

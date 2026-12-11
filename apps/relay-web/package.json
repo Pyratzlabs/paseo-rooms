@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "npm --prefix ../docs run build && npm run build:web && tsx src/server-cli.ts",
+    "prebuild:web": "npm run build --workspace @paseo-rooms/room-connector",
+    "predev:web": "npm run build --workspace @paseo-rooms/room-connector",
     "build:web": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "format": "prettier --write eslint.config.js package.json scripts/ci-config.test.mjs scripts/markdown.test.mjs scripts/relay-origin.test.ts web",

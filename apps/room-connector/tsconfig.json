@@ -1,0 +1,4 @@
+{
+  "extends": "../relay-web/tsconfig.json",
+  "include": ["src", "panel", "test"]
+}
