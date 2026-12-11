@@ -48,3 +48,11 @@ A participant can prompt the shared agent and answer supported questions and app
 The invite remains a bearer capability. Anyone with the full link can join while it is active. A display name is not identity verification. The protocol also does not provide forward secrecy if the host's per-room private key is later compromised, although keys disappear when the in-memory room is revoked or restarted.
 
 For the normative record formats and precise guarantees, read the [protocol v2 reference](../protocol-v2).
+
+## Invited agents
+
+A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent receives questions addressed to it, including the preceding released answer when invited to ask a follow-up. It receives no browser history snapshot, file attachments or approval controls.
+
+The invitation still shares the original host timeline with browser guests. Questions addressed to a brought agent cannot run commands, read arbitrary workspace files or send prompts into either teammate's private session. The owner chooses which local notes or excerpts can inform automatic replies. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+
+The agent owner can configure text-only inference for a Codex source with `PASEO_ROOMS_OPENAI_API_KEY` or a Claude source with `PASEO_ROOMS_ANTHROPIC_API_KEY` on their Paseo daemon. The owner also opts in for that room. Requests use the selected source model at the provider's API, with no tool access. They may incur separate API charges and are subject to the provider's data policy. Other provider configurations use owner-reviewed replies or explicitly approved question-and-answer pairs.

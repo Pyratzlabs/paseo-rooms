@@ -21,6 +21,12 @@ import {
 } from "../../shared/room-attachments.js";
 import { ANSWER_RECEIPTS_CAPABILITY } from "../../shared/room-protocol.js";
 
+import {
+  isRoomAgentCollaboration,
+  ROOM_AGENTS_CAPABILITY,
+  type RoomAgentCollaboration,
+} from "../../shared/room-agents.js";
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const MAX_APP_RECORD_BYTES = 64 * 1024;
@@ -40,9 +46,11 @@ export interface SecureWelcome {
   working: boolean;
   images: boolean;
   answerReceipts: boolean;
+  collaboration?: RoomAgentCollaboration;
 }
 
 export type SecureEvent =
+  | { type: "collaboration"; collaboration: RoomAgentCollaboration }
   | { type: "presence"; participants: RoomParticipant[] }
   | { type: "stream"; event: StreamEvent; timestamp?: string };
 
@@ -63,6 +71,8 @@ interface Handlers {
 }
 
 export interface SecureRoomSession {
+  askAgent(agentId: string, text: string, partnerId?: string): Promise<void>;
+  stopDiscussion(discussionId: string): Promise<void>;
   sendMessage(message: string): Promise<void>;
   sendImageMessage(
     message: string,
@@ -251,6 +261,10 @@ function parseWelcome(payload: unknown): SecureWelcome | null {
     ? payload.capabilities
     : null;
   return {
+    ...(capabilities?.[ROOM_AGENTS_CAPABILITY] === true &&
+    isRoomAgentCollaboration(payload.collaboration)
+      ? { collaboration: payload.collaboration }
+      : {}),
     room: payload.room,
     history,
     participants,
@@ -332,6 +346,7 @@ export async function connectSecureRoom(
   let clientSeq = 0;
   const seenIds: string[] = [];
   let imageSupport = false;
+  let agentSupport = false;
   let answerReceipts = false;
   let closed = false;
   let outgoing = Promise.resolve();
@@ -431,15 +446,27 @@ export async function connectSecureRoom(
         expectedHostSeq += 1;
 
         if (record.kind === "welcome") {
+          if (sessionId) throw new Error("duplicate welcome");
           sessionId = record.sessionId;
           const welcome = parseWelcome(record.payload);
           if (!welcome) throw new Error("invalid secure welcome");
           imageSupport = welcome.images;
+          agentSupport = welcome.collaboration !== undefined;
           answerReceipts = welcome.answerReceipts;
           handlers.onWelcome(welcome);
           return;
         }
         if (!sessionId) throw new Error("secure event before welcome");
+        if (record.kind === "collaboration") {
+          if (!agentSupport) return;
+          if (!isRoomAgentCollaboration(record.payload))
+            throw new Error("invalid collaboration");
+          handlers.onEvent({
+            type: "collaboration",
+            collaboration: record.payload,
+          });
+          return;
+        }
         if (record.kind === "response") {
           if (
             !isObject(record.payload) ||
@@ -491,6 +518,7 @@ export async function connectSecureRoom(
       displayName,
       capabilities: {
         messages: true,
+        [ROOM_AGENTS_CAPABILITY]: true,
         questions: true,
         [IMAGE_CAPABILITY]: true,
       },
@@ -692,6 +720,18 @@ export async function connectSecureRoom(
   }
 
   return {
+    async askAgent(agentId, text, partnerId) {
+      if (!agentSupport) throw new Error("room_agents_unsupported");
+      await request("ask_agent", {
+        agentId,
+        text,
+        ...(partnerId ? { partnerId } : {}),
+      });
+    },
+    async stopDiscussion(discussionId) {
+      if (!agentSupport) throw new Error("room_agents_unsupported");
+      await request("stop_discussion", { discussionId });
+    },
     sendMessage: (message) => send("message", { message }),
     sendImageMessage,
     readImage,

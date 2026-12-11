@@ -135,7 +135,7 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
             namespace: "fake",
           }));
           builder.onLoad({ filter: /.*/, namespace: "fake" }, () => ({
-            contents: `export const isConnected = () => true; export const agentInfo = async () => ({title: 'Fixture'}); export const closePaseoConnections = async () => {}; export const ensureConnected = async () => {}; export const fetchFullHistory = async () => []; export const listRoomQuestions = async () => []; export const answerRoomQuestion = async () => {}; export const sendToAgent = async () => {}; export const subscribeAgent = async () => () => {};`,
+            contents: `export const getAgentHandle = async () => { throw new Error("unexpected agent consultation"); }; export const isConnected = () => true; export const agentInfo = async () => ({title: 'Fixture'}); export const closePaseoConnections = async () => {}; export const ensureConnected = async () => {}; export const fetchFullHistory = async () => []; export const listRoomQuestions = async () => []; export const answerRoomQuestion = async () => {}; export const sendToAgent = async () => {}; export const subscribeAgent = async () => () => {};`,
           }));
         },
       },

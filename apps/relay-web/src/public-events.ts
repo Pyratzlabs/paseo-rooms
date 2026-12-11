@@ -1,3 +1,4 @@
+import { ROOM_NOTES_TOOL } from "../shared/private-room-note.js";
 import { projectRoomQuestion } from "./questions.js";
 
 const questionTools = new Set([
@@ -10,6 +11,18 @@ const questionTools = new Set([
   "question",
 ]);
 const codexAsyncAnswerPrefix = "Answers to your questions:\n\n";
+
+function isRoomNotesTool(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const name = value.toLowerCase();
+  return (
+    name === ROOM_NOTES_TOOL ||
+    name === "read saved room notes" ||
+    name.endsWith(`.${ROOM_NOTES_TOOL}`) ||
+    name.endsWith(`_${ROOM_NOTES_TOOL}`) ||
+    name.endsWith(`/${ROOM_NOTES_TOOL}`)
+  );
+}
 
 /** Paseo can include raw questions and answers in tool details and metadata. */
 export function publicTimelineItem(item: unknown): unknown {
@@ -28,7 +41,20 @@ export function publicTimelineItem(item: unknown): unknown {
     name?: unknown;
     status?: unknown;
     metadata?: { title?: unknown };
+    mcp?: { tool?: unknown };
   };
+  // Providers represent the same MCP operation as a native name, a qualified
+  // wire name, a display title, or a structured MCP identity.
+  if (
+    tool.type === "tool_call" &&
+    [tool.name, tool.mcp?.tool, tool.metadata?.title].some(isRoomNotesTool)
+  ) {
+    return {
+      type: "tool_call",
+      name: ROOM_NOTES_TOOL,
+      status: typeof tool.status === "string" ? tool.status : undefined,
+    };
+  }
   if (
     tool.type !== "tool_call" ||
     typeof tool.name !== "string" ||

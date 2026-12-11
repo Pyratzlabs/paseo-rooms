@@ -3,7 +3,11 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 import { createClientChannel, type Transport } from "../src/paseo-e2ee.js";
 import { createRoom, deleteRoom, publicRoomUrl } from "../src/rooms.js";
-import { closeSecureRoom, openSecureRoomSocket } from "../src/secure-room.js";
+import {
+  closeSecureRoom,
+  openSecureRoomSocket,
+  roomAgents,
+} from "../src/secure-room.js";
 import type { RoomSocket } from "../src/relay-client.js";
 
 const encoder = new TextEncoder();
@@ -846,6 +850,7 @@ async function imageTestGuest(
   deps: SecureRoomDeps,
   name = "Alice",
   answerQuestion: AnswerQuestion = async () => true,
+  roomAgents = false,
 ) {
   const [server, browser] = socketPair(),
     received = receivedRecords();
@@ -883,7 +888,10 @@ async function imageTestGuest(
         joinAttemptId: random(),
         inviteSecret: room.inviteSecret,
         displayName: name,
-        capabilities: { "room-images-v1": true },
+        capabilities: {
+          "room-images-v1": true,
+          ...(roomAgents && { roomAgents }),
+        },
       }),
     ).buffer,
   );
@@ -1329,7 +1337,9 @@ test(
             joinAttemptId: crypto.randomUUID(),
             inviteSecret: room.inviteSecret,
             displayName: "Alice",
-            capabilities: { "room-images-v1": true },
+            capabilities: {
+              "room-images-v1": true,
+            },
           }),
         ).buffer,
       );
@@ -1737,6 +1747,248 @@ test(
       rejoined.channel.close();
     } finally {
       complete?.();
+      closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    }
+  },
+);
+
+async function connectAgent(
+  room: ReturnType<typeof createRoom>,
+  deps: SecureRoomDeps,
+  displayName: string,
+) {
+  const [server, peer] = socketPair(),
+    records = receivedRecords();
+  const opened = openSecureRoomSocket(
+    `/v2/rooms/${room.token}/ws`,
+    server,
+    () => true,
+    async () => {
+      throw new Error("unreachable");
+    },
+    deps,
+  );
+  const channel = await createClientChannel(
+    browserTransport(peer),
+    room.hostPublicKey,
+    {
+      onmessage: records.onmessage,
+      onerror() {},
+    },
+  );
+  assert.equal(await opened, true);
+  await channel.send(
+    encoder.encode(
+      JSON.stringify({
+        v: 2,
+        kind: "join_agent",
+        joinAttemptId: crypto.randomUUID(),
+        inviteSecret: room.inviteSecret,
+        displayName,
+        ownerName: "Alice",
+        capabilities: { "room-images-v1": true, roomAgents: true },
+      }),
+    ).buffer,
+  );
+  const welcome = await records.next();
+  assert.equal(welcome.kind, "agent_welcome");
+  assert.deepEqual(Object.keys(welcome.payload).sort(), [
+    "agentId",
+    "pairingCode",
+    "roomLabel",
+    "status",
+  ]);
+  assert.equal(welcome.payload.status, "pending");
+  const agentId = String(welcome.payload.agentId);
+  let seq = 0;
+  async function send(kind: string, payload: unknown) {
+    await channel.send(
+      encoder.encode(
+        JSON.stringify({
+          v: 2,
+          kind,
+          id: crypto.randomUUID(),
+          seq: ++seq,
+          sessionId: welcome.sessionId,
+          payload,
+        }),
+      ).buffer,
+    );
+  }
+  return { agentId, channel, peer, records, send };
+}
+
+test(
+  "agent admission is separate from browser membership, history, tools and approvals",
+  { timeout: 5000 },
+  async () => {
+    const room = createRoom("private", "Example");
+    const fake = fakeDependencies();
+    const admin = roomAgents(room);
+    const incapableDeps = {
+      ...fake.deps,
+      fetchFullHistory: async () => {
+        throw new Error("private history queried");
+      },
+      subscribeAgent: async () => {
+        throw new Error("private session observed");
+      },
+    };
+    try {
+      const connector = await connectAgent(room, incapableDeps, "Billing");
+      const [{ id, pairingCode }] = admin.registrations();
+      assert.match(pairingCode, /^\d{6}$/);
+      assert.deepEqual(admin.snapshot(), { agents: [], exchanges: [] });
+      assert.throws(() => admin.ask(id, "Hello?", "Host"), /agent_unavailable/);
+      const guest = await imageTestGuest(
+        room,
+        fake.deps,
+        "Sam",
+        undefined,
+        true,
+      );
+      assert.deepEqual(guest.welcome.payload.collaboration, {
+        agents: [],
+        exchanges: [],
+      });
+      fake.publish({ type: "turn_started", provider: "never-forward-this" });
+      assert.ok(admin.approve(id));
+      // No browser presence, private event, history or alternate RPC was delivered.
+      assert.equal((await connector.records.next()).kind, "agent_approved");
+      const receipt = await guest.request("ask_agent", {
+        agentId: id,
+        text: "When do credits expire?",
+      });
+      assert.equal(receipt.ok, true);
+      const question = await connector.records.next();
+      assert.equal(question.kind, "agent_question");
+      assert.equal(question.payload.askedBy, "Sam");
+      assert.deepEqual(receipt.value, { id: question.payload.id });
+      fake.publish({ type: "replacement", epoch: "new-timeline" });
+      assert.ok(guest.browser.closed);
+      assert.equal(connector.peer.closed, false);
+      await connector.send("agent_reply", {
+        id: question.payload.id,
+        text: "After a year.",
+      });
+      assert.equal((await connector.records.next()).payload.ok, true);
+      const rejoined = await imageTestGuest(
+        room,
+        fake.deps,
+        "Sam",
+        undefined,
+        true,
+      );
+      assert.deepEqual(
+        rejoined.welcome.payload.collaboration,
+        admin.snapshot(),
+      );
+      assert.equal(admin.snapshot().exchanges[0].answer, "After a year.");
+      // Even an approved connector cannot address the host agent or use ordinary guest RPCs.
+      await connector.send("message", { message: "change private state" });
+      await waitFor(() => connector.peer.closed);
+      assert.deepEqual(fake.sentMessages, []);
+      assert.deepEqual(admin.registrations(), []);
+    } finally {
+      closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    }
+  },
+);
+
+test(
+  "discussion releases three addressed answers at most and cancellation rejects late or cross-agent replies",
+  { timeout: 5000 },
+  async () => {
+    const room = createRoom("private", "Review");
+    const fake = fakeDependencies(),
+      admin = roomAgents(room);
+    try {
+      const first = await connectAgent(room, fake.deps, "Billing");
+      const second = await connectAgent(room, fake.deps, "Product");
+      for (const agent of [first, second]) {
+        admin.approve(agent.agentId);
+        assert.equal((await agent.records.next()).kind, "agent_approved");
+      }
+      const guest = await imageTestGuest(
+        room,
+        fake.deps,
+        "Vic",
+        undefined,
+        true,
+      );
+      assert.equal(
+        (
+          await guest.request("ask_agent", {
+            agentId: first.agentId,
+            partnerId: second.agentId,
+            text: "Should credits roll over?",
+          })
+        ).ok,
+        true,
+      );
+      const initial = await first.records.next();
+      assert.equal(initial.kind, "agent_question");
+      await second.send("agent_reply", {
+        id: initial.payload.id,
+        text: "forged",
+      });
+      assert.equal((await second.records.next()).payload.ok, false);
+      assert.throws(
+        () => admin.ask(second.agentId, "parallel?", "Host"),
+        /agent_busy/,
+      );
+      await first.send("agent_reply", {
+        id: initial.payload.id,
+        text: "Yes, until renewal.",
+      });
+      assert.equal((await first.records.next()).payload.ok, true);
+      const followup = await second.records.next();
+      assert.match(String(followup.payload.text), /Yes, until renewal/);
+      await second.send("agent_reply", {
+        id: followup.payload.id,
+        text: "Which date counts as renewal?",
+      });
+      assert.equal((await second.records.next()).payload.ok, true);
+      const last = await first.records.next();
+      assert.equal(last.payload.text, "Which date counts as renewal?");
+      await first.send("agent_reply", {
+        id: last.payload.id,
+        text: "The invoice date.",
+      });
+      assert.equal((await first.records.next()).payload.ok, true);
+      assert.deepEqual(
+        admin.snapshot().exchanges.map((e) => [e.discussionId, e.status]),
+        Array(3).fill([initial.payload.id, "answered"]),
+      );
+
+      const id = admin.ask(
+        first.agentId,
+        "Another question?",
+        "Host",
+        second.agentId,
+      );
+      assert.equal((await first.records.next()).payload.id, id);
+      assert.equal(
+        (await guest.request("stop_discussion", { discussionId: id })).ok,
+        true,
+      );
+      assert.equal((await first.records.next()).kind, "agent_cancel");
+      await first.send("agent_reply", { id, text: "too late" });
+      assert.equal((await first.records.next()).payload.ok, false);
+      const detached = admin.ask(
+        first.agentId,
+        "One more?",
+        "Host",
+        second.agentId,
+      );
+      assert.equal((await first.records.next()).payload.id, detached);
+      admin.remove(second.agentId);
+      assert.equal((await first.records.next()).kind, "agent_cancel");
+      assert.equal(admin.snapshot().exchanges.at(-1)?.status, "closed");
+      assert.deepEqual(fake.sentMessages, []);
+    } finally {
       closeSecureRoom(room.token);
       deleteRoom(room.token);
     }

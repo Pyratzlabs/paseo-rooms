@@ -1,4 +1,8 @@
 import {
+  consultationRequest,
+  closeConsultations,
+} from "./consultation-manager.js";
+import {
   discoverRelayPolicy,
   type RelayMode,
   type RelayPolicy,
@@ -25,7 +29,11 @@ import {
   type SecureRoom,
 } from "./rooms.js";
 import { ROOM_DESCRIPTION_LIMIT } from "../shared/room-details.js";
-import { closeSecureRoom, openSecureRoomSocket } from "./secure-room.js";
+import {
+  closeSecureRoom,
+  openSecureRoomSocket,
+  roomAgents,
+} from "./secure-room.js";
 import {
   startRelayClient,
   type ApiRequest,
@@ -438,6 +446,33 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       return timingSafeEqual(bearer, ADMIN_TOKEN);
     };
 
+    if (
+      parts[0] === "api" &&
+      (parts[1] === "consultations" || parts[1] === "consultation-sources")
+    ) {
+      if (!checkAdmin()) return json(401, { error: "unauthorized" });
+      try {
+        const payload = req.body.length
+          ? JSON.parse(req.body.toString())
+          : null;
+        return json(
+          200,
+          await consultationRequest(
+            req.method,
+            parts,
+            payload,
+            defaultRelayOrigin() ?? LOCAL_BASE_URL,
+          ),
+        );
+      } catch (error) {
+        const code =
+          error instanceof Error && /^[a-z_]{1,48}$/.test(error.message)
+            ? error.message
+            : "consultation_failed";
+        return json(400, { error: code });
+      }
+    }
+
     // POST /api/rooms — admin only: create a share room for an agent
     if (req.method === "POST" && url.pathname === "/api/rooms") {
       if (!checkAdmin()) return json(401, { error: "unauthorized" });
@@ -573,6 +608,47 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           url: publicRoomUrl(room, PUBLIC_BASE_URL),
         })),
       });
+    }
+
+    if (parts[0] === "api" && parts[1] === "rooms" && parts[3] === "agents") {
+      if (!checkAdmin()) return json(401, { error: "unauthorized" });
+      const room = getRoom(parts[2]);
+      if (!room || !isSecureRoom(room))
+        return json(404, { error: "unknown room" });
+      const agents = roomAgents(room);
+      if (req.method === "GET" && parts.length === 4)
+        return json(200, { agents: agents.registrations() });
+      if (
+        req.method === "POST" &&
+        parts.length === 6 &&
+        parts[5] === "approve" &&
+        agents.approve(parts[4])
+      )
+        return json(200, { ok: true });
+      if (
+        req.method === "DELETE" &&
+        parts.length === 5 &&
+        agents.remove(parts[4])
+      )
+        return json(200, { ok: true });
+      if (req.method === "POST" && parts.length === 6 && parts[5] === "ask") {
+        if (!checkRateLimit(room.token))
+          return json(429, { error: "rate_limited" });
+        try {
+          const body = JSON.parse(req.body.toString() || "{}");
+          return json(200, {
+            id: agents.ask(parts[4], body.text, "Host", body.partnerId),
+          });
+        } catch (error) {
+          return json(400, {
+            error:
+              error instanceof Error && /^[a-z_]+$/.test(error.message)
+                ? error.message
+                : "invalid_question",
+          });
+        }
+      }
+      return json(404, { error: "unknown agent" });
     }
 
     // DELETE /api/rooms/<token> — admin only: revoke a room
@@ -936,6 +1012,7 @@ async function closeLocalRoomServer(): Promise<void> {
   if (!localServer) return;
   localServer = null;
   relayLifecycleGeneration++;
+  closeConsultations();
   for (const { client } of relayClients.values()) client.close();
   relayClients.clear();
   await closePaseoConnections();

@@ -7,6 +7,7 @@ the Paseo connection and workspace on their machine.
 
 - [Product](https://paseo-rooms.pyratz.com/)
 - [Documentation](https://paseo-rooms.pyratz.com/docs/)
+- [Bring a teammate’s agent into a room](docs/tutorials/share-your-first-room.md#bring-a-second-agent)
 - [Self-host the relay and frontend](docs/how-to/run-your-own-relay.md)
 - [Article draft and shared figures](articles/README.md)
 

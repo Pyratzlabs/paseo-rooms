@@ -13,6 +13,7 @@ export function Timeline({
   onAnswerPrompts,
   answering,
   imageCache = null,
+  allowCopy = false,
 }: {
   items: DisplayItem[];
   questions: RoomQuestion[];
@@ -23,6 +24,7 @@ export function Timeline({
   ) => void;
   answering: string | null;
   imageCache?: RoomImageCache | null;
+  allowCopy?: boolean;
 }) {
   return (
     <>
@@ -36,6 +38,7 @@ export function Timeline({
                 <bdi>{author}</bdi>
               </div>
               <Markdown text={item.text} />
+              {allowCopy && item.text && <CopyRoomText text={item.text} />}
               {item.images?.map((image) => (
                 <RoomImage image={image} cache={imageCache} key={image.id} />
               ))}
@@ -47,6 +50,7 @@ export function Timeline({
             <article className="message assistant-message" key={item.id}>
               <span className="author">Agent</span>
               <Markdown text={item.text} />
+              {allowCopy && item.text && <CopyRoomText text={item.text} />}
             </article>
           );
         if (item.kind === "reasoning")
@@ -128,6 +132,37 @@ export function Timeline({
         </section>
       ))}
     </>
+  );
+}
+
+function CopyRoomText({ text }: { text: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
+  return (
+    <div className="message-copy">
+      <button
+        type="button"
+        className="agent-link"
+        aria-label="Copy room message"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setStatus("copied");
+          } catch {
+            setStatus("manual");
+          }
+        }}
+      >
+        {status === "copied" ? "Copied" : "Copy"}
+      </button>
+      {status === "manual" && (
+        <textarea
+          readOnly
+          aria-label="Select message to copy"
+          value={text}
+          onFocus={(e) => e.target.select()}
+        />
+      )}
+    </div>
   );
 }
 

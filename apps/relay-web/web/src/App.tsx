@@ -24,6 +24,8 @@ import { Timeline } from "./components/Timeline";
 import { Composer } from "./components/Composer";
 import { NameGate } from "./components/NameGate";
 import { Participants, ParticipantsMenu } from "./components/Participants";
+import type { RoomAgentCollaboration } from "../../shared/room-agents";
+import { AgentDirectory, AgentConversation } from "./components/RoomAgents";
 import { RoomHeader } from "./components/RoomHeader";
 import { RoomMark } from "./components/RoomMark";
 import { RoomImageCache } from "./image-cache";
@@ -80,6 +82,9 @@ export default function App() {
   const [state, setState] = useState<"connecting" | "live" | "reconnecting">(
     "connecting",
   );
+  const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
+  const [showAgents, setShowAgents] = useState(false);
+  const [recipient, setRecipient] = useState("");
   const [working, setWorking] = useState(false);
   const [imageSupport, setImageSupport] = useState(false);
   const [imageCache, setImageCache] = useState<RoomImageCache | null>(null);
@@ -118,6 +123,10 @@ export default function App() {
   }, []);
 
   const applyLiveFrame = useCallback((frame: SecureEvent) => {
+    if (frame.type === "collaboration") {
+      setCollaboration(frame.collaboration);
+      return;
+    }
     if (frame.type === "presence" && Array.isArray(frame.participants)) {
       setParticipants(frame.participants.filter(isParticipant));
       return;
@@ -226,6 +235,7 @@ export default function App() {
               retryDelay = 1000;
               setState("live");
               setRoom(welcome.room);
+              setCollaboration(welcome.collaboration);
               setQuestions(welcome.room.questions ?? []);
               setParticipants(welcome.participants.filter(isParticipant));
               setItems(projectTimeline(welcome.history));
@@ -268,6 +278,7 @@ export default function App() {
             event?: StreamEvent;
             participants?: unknown[];
           };
+
           if (frame.type === "presence" && Array.isArray(frame.participants)) {
             applyLiveFrame({
               type: "presence",
@@ -431,6 +442,21 @@ export default function App() {
         <NameGate onContinue={setName} />
       </div>
     );
+  const directory = collaboration ? (
+    <AgentDirectory
+      agents={collaboration.agents}
+      open={(id) => {
+        document
+          .querySelector<HTMLElement>(".participants-popover:popover-open")
+          ?.hidePopover();
+        setRecipient(id ?? "");
+        setShowAgents(true);
+      }}
+    />
+  ) : null;
+  const agentView = Boolean(
+    showAgents && collaboration && secureInvite.current,
+  );
   const liveText =
     state === "live"
       ? "Live"
@@ -451,11 +477,24 @@ export default function App() {
           <i className="dot" aria-hidden="true" />
           <span className="connection-status-text">{liveText}</span>
         </span>
-        <ParticipantsMenu participants={participants} />
+        <ParticipantsMenu participants={participants}>
+          {directory}
+        </ParticipantsMenu>
       </RoomHeader>
       <div className="room-body">
-        <Participants participants={participants} />
-        <div className="room-thread">
+        <Participants participants={participants}>{directory}</Participants>
+        {agentView && collaboration && secureInvite.current && (
+          <AgentConversation
+            data={collaboration}
+            invite={secureInvite.current}
+            selected={recipient}
+            onSelect={setRecipient}
+            session={secureSession.current}
+            enabled={state === "live"}
+            back={() => setShowAgents(false)}
+          />
+        )}
+        <div className="room-thread" hidden={agentView}>
           <main
             className="timeline"
             aria-busy={!room}
@@ -478,6 +517,7 @@ export default function App() {
                 onAnswer={answer}
                 onAnswerPrompts={answerPrompts}
                 answering={answering}
+                allowCopy={!!collaboration}
                 imageCache={imageCache}
               />
               {working && (

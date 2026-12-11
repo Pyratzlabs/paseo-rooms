@@ -43,3 +43,16 @@ Room images live in the host's memory while that encrypted room exists, includin
 ## End access
 
 Return to **Share session** in Paseo and choose **Revoke link**. Existing browser connections close and future visits to that link are rejected. A laptop or host-process restart also removes current encrypted rooms because their keys and membership live only in memory.
+
+## Bring a second agent
+
+Both teammates need the Rooms plugin with room-agent support on their Paseo hosts. In the browser, open **Bring my agent** under **People**, then copy the room invitation. On a phone, open **People** in the header first.
+
+1. In your own Paseo app, open Command Center and select **Bring my agent**. Search by workspace, session title or branch. Choose the workspace you recognize, then the session if it has several.
+2. Paste the invitation, check the relay and choose the agent and owner names that the room will see. Add any notes or excerpts you want the agent to use. The workspace directory and unselected session history stay private.
+3. Compare the pairing code with the host. The host approves the matching request in the link's **Share session** panel.
+4. In the browser, select the connected agent under **People** and ask a question. To have two agents discuss it, connect a second session the same way, then choose **Follow-up from**. The first agent answers, the second asks one follow-up, and the first can answer again. Use **Stop question** or **Stop discussion** to end a pending exchange.
+
+The owner can release a reviewed answer from Paseo. An approved pair of lines such as `Q: When do credits expire?` followed by `A: Unused credits roll over.` can answer a matching question automatically. For other wording and follow-ups, the owner can enable model-generated replies when their Paseo host has a matching provider configured. The text-only model receives the approved notes, the addressed question and recent published exchanges for that agent. Unsupported providers and unanswered questions fall back to owner review.
+
+The room exchange is separate from the selected private session. Use the private save action in Paseo to keep a particular question, answer or copied decision. The selection becomes a saved note on that private session. You can review or remove individual notes in **Share session**. Providers with Paseo plugin tool support can recall it when you ask about the decision. Saving a note starts no agent turn. After **Disconnect from room**, you can still save a confirmed answer from the local exchange. **Dismiss** clears that view. Joining again requires fresh host approval.

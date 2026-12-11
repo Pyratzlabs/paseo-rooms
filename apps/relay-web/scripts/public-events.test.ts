@@ -294,3 +294,31 @@ test("only timeline lifecycle controls trigger a fresh room snapshot", () => {
   ])
     assert.equal(requiresRoomSnapshot({ type }), false);
 });
+
+test("saved note tool results are private in both live events and history, including provider-qualified tool names", () => {
+  for (const identity of [
+    { name: "read_saved_room_notes" },
+    { name: "paseo.read_saved_room_notes" },
+    { name: "mcp__paseo__read_saved_room_notes" },
+    { name: "other", mcp: { server: "paseo", tool: "read_saved_room_notes" } },
+    { name: "other", metadata: { title: "Read saved room notes" } },
+  ]) {
+    const item = {
+      type: "tool_call",
+      status: "completed",
+      ...identity,
+      detail: { type: "unknown", output: "private decision" },
+      error: "private decision",
+    };
+    const expected = {
+      type: "tool_call",
+      name: "read_saved_room_notes",
+      status: "completed",
+    };
+    assert.deepEqual(publicTimelineItem(item), expected);
+    assert.deepEqual(publicStreamEvent({ type: "timeline", item }), {
+      type: "timeline",
+      item: expected,
+    });
+  }
+});

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { RoomParticipant } from "../api";
 import egg from "./participant-egg.svg";
 
@@ -52,20 +52,25 @@ function ParticipantList({
 
 export function Participants({
   participants,
+  children,
 }: {
   participants: RoomParticipant[];
+  children?: ReactNode;
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
       <ParticipantList participants={participants} />
+      {children}
     </aside>
   );
 }
 
 export function ParticipantsMenu({
   participants,
+  children,
 }: {
   participants: RoomParticipant[];
+  children?: ReactNode;
 }) {
   const popover = useId();
   return (
@@ -86,6 +91,7 @@ export function ParticipantsMenu({
         aria-label="People in this room"
       >
         <ParticipantList participants={participants} />
+        {children}
       </aside>
     </>
   );

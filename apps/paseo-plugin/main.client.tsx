@@ -7,6 +7,9 @@ import {
 import React, { useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { z } from "zod";
+import { SavedRoomNotes } from "./saved-room-notes.client";
+import { listSavedRoomNotes } from "../relay-web/shared/private-room-note";
+import { HostedAgents } from "./hosted-agents.client";
 import {
   CLIENT_ORIGIN_PRESETS,
   DEFAULT_CLIENT_ORIGIN,
@@ -62,10 +65,18 @@ const ThemeSchema = z.object({
 export function SharePanel({
   theme,
   layout,
+  host,
+  openScreen,
+  workspaceId,
   params: { agentId },
 }: PluginAgentPanelProps) {
   const { colors } = ThemeSchema.parse(theme);
-  const agent = useAgent(agentId, ({ title, status }) => ({ title, status }));
+  const agent = useAgent(agentId, ({ title, status, metadata }) => ({
+    title,
+    status,
+    metadata,
+  }));
+  const savedNotes = listSavedRoomNotes(agent?.metadata);
   const callShare = useRpc(shareSessionRpc);
   const listShares = useRpc(listShareSessionsRpc);
   const revokeShare = useRpc(revokeShareSessionRpc);
@@ -359,6 +370,26 @@ export function SharePanel({
         </Text>
       </View>
 
+      <Pressable
+        accessibilityRole="button"
+        onPress={() =>
+          openScreen({
+            screenId: "bring-room-agent",
+            params: { workspaceId, agentId },
+          })
+        }
+        style={styles.action}
+      >
+        <Text style={styles.choiceText}>Bring this session to a room…</Text>
+      </Pressable>
+      {savedNotes.length > 0 && (
+        <SavedRoomNotes
+          key={agentId}
+          colors={theme.colors}
+          sourceId={agentId}
+          notes={savedNotes}
+        />
+      )}
       <View style={styles.card}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={styles.label}>
@@ -725,6 +756,13 @@ export function SharePanel({
                 ? (rebaseRoomUrl(room.url, selectedClientOrigin) ?? room.url)
                 : room.url}
             </Text>
+            {room.url.includes("#v=2") && (
+              <HostedAgents
+                colors={theme.colors}
+                token={room.token}
+                hostId={host.id}
+              />
+            )}
             {confirmingToken === room.token ? (
               <View style={styles.section}>
                 <Text style={styles.detail}>

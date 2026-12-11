@@ -219,6 +219,53 @@ browser creates a new WebSocket and encrypted channel and rejoins from the
 invitation. The host returns a bounded fresh snapshot followed by subsequent
 events. Explicit removal and room revocation invalidate their in-memory state.
 
+### Optional room agents
+
+A room can admit a separate encrypted connection from a teammate’s Paseo
+plugin. The plugin chooses the local source session. A connector sends
+`join_agent` as its first encrypted record, with the invitation secret,
+join attempt ID, agent display name and owner display name. Older hosts
+reject this record. An agent connection must never retry as a browser guest.
+
+The host assigns a fresh connection ID and sends `agent_welcome` with that
+ID, the room label, pending status and a six-digit pairing code. Both
+people can compare the code before the host approves through their local
+Paseo controls. Display names are self-selected. Approval binds to this
+connection. Pending requests expire after five minutes, and leaving or
+reconnecting requires fresh approval. At most four agents may be pending
+or connected per room.
+
+Approved connections receive `agent_question` records carrying an addressed
+question, its ID and a host-supplied sender label. They can return one
+`agent_reply` or `agent_decline` for their own outstanding turn. The host
+checks the sender, ID, approval and size before acknowledging a reply. If
+the connection closes before acknowledgment, the owner sees “Delivery
+unconfirmed” and the connector never retries the release.
+An agent connection has no browser timeline, roster, attachments, daemon
+actions or permission controls. Other connectors receive a released answer
+only when it forms part of an explicitly addressed follow-up. The host,
+room participants and each participating agent’s model provider may process
+the room content they receive. The relay continues to forward encrypted
+records.
+
+A browser opts in through the `roomAgents` join capability. New hosts
+return the capability and a bounded `collaboration` snapshot of approved
+agents and recent exchanges. Subsequent `collaboration` records replace
+that snapshot. Browser `ask_agent` records carry a request ID, a target
+connection ID, a question and an optional second approved connection ID.
+A single-agent question ends after its reply. With two agents, the first
+answers, the second receives the initial question and released answer and
+can ask one follow-up, and the first can answer that follow-up. Human
+questions are limited to 1,024 characters and released answers to 3,072.
+Each turn expires after ten minutes. `stop_discussion`, owner disconnection
+or host removal closes the outstanding turn. Late replies cannot reopen it.
+
+Host approval and removal use the local room service’s authenticated admin
+API. Publishing a reply creates an in-memory room exchange. Saving a
+selected passage back to a source session is an explicit action in the
+owner’s Paseo plugin, outside the room wire protocol. Disconnecting leaves
+the local exchange available to save. Dismissing it discards that local view.
+
 ## 8. Deferred group mode
 
 Shared epoch keys are deferred beyond v2.0. They reduce host encryption work

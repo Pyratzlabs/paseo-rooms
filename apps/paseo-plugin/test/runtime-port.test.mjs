@@ -52,7 +52,7 @@ async function fixture(port) {
           }));
           builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
             contents:
-              'export const isConnected=()=>true;export const ensureConnected=async()=>{};export const closePaseoConnections=async()=>{};export const agentInfo=async()=>({title:"Fixture"});export const fetchFullHistory=async()=>[];export const listRoomQuestions=async()=>[];export const answerRoomQuestion=async()=>{};export const sendToAgent=async()=>{};export const subscribeAgent=async()=>()=>{};',
+              'export const isConnected=()=>true;export const ensureConnected=async()=>{};export const closePaseoConnections=async()=>{};export const getAgentHandle=async()=>{throw new Error("unexpected agent consultation")};export const agentInfo=async()=>({title:"Fixture"});export const fetchFullHistory=async()=>[];export const listRoomQuestions=async()=>[];export const answerRoomQuestion=async()=>{};export const sendToAgent=async()=>{};export const subscribeAgent=async()=>()=>{};',
           }));
         },
       },

@@ -1,0 +1,206 @@
+.agent-directory {
+  margin-block-start: 1.5rem;
+  display: grid;
+  gap: 0.65rem;
+}
+.agent-directory-row,
+.agent-link,
+.agent-secondary,
+.agent-primary {
+  font: inherit;
+  cursor: pointer;
+}
+.agent-directory-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-align: start;
+  background: none;
+  color: var(--text);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.agent-directory-row > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-directory-row bdi {
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.agent-directory-row small {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.agent-link {
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 0.35rem 0;
+  width: fit-content;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.agent-link:hover,
+.agent-help summary:hover {
+  text-decoration: underline;
+}
+.room-thread[hidden] {
+  display: none;
+}
+.consultation-thread {
+  min-height: 0;
+  gap: 1rem;
+  padding-block: 1rem;
+}
+.consultation-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.consultation-top h2 {
+  font-size: 1.125rem;
+  margin: 0;
+  color: var(--text);
+}
+.consultation-history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.consultation-history p {
+  line-height: 1.5;
+}
+.agent-help {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.8rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+}
+.agent-help summary {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.agent-help input {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+.agent-byline {
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--accent);
+}
+.agent-exchange {
+  padding-block: 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+.agent-exchange small,
+.agent-ask small {
+  color: var(--text-muted);
+}
+.agent-plain-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-block: 0.35rem;
+}
+.agent-reply {
+  border-inline-start: 2px solid var(--accent-surface);
+  padding-inline-start: 0.85rem;
+  margin-block: 0.8rem;
+}
+.agent-reply strong {
+  font-size: 0.8125rem;
+}
+.agent-ask {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  display: grid;
+  gap: 0.7rem;
+}
+.agent-destinations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.agent-destinations label {
+  display: grid;
+  gap: 0.22rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.agent-ask select,
+.agent-help input {
+  background: var(--surface-0);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  padding: 0.45rem;
+  max-width: 100%;
+}
+.agent-ask textarea {
+  background: var(--surface-0);
+  color: var(--text);
+  border: 0;
+  font: inherit;
+  resize: vertical;
+  max-height: 8rem;
+}
+.agent-primary,
+.agent-secondary {
+  border-radius: 999px;
+  padding: 0.5rem 1rem;
+  width: fit-content;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  border: 0;
+}
+.agent-primary {
+  background: var(--brand);
+  color: white;
+  justify-self: end;
+}
+.agent-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.agent-secondary {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.room-thread.consultation-thread {
+  display: flex;
+  flex-direction: column;
+}
+.agent-field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.message-copy .agent-link {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 0.15rem 0;
+}
+@media (hover: hover) {
+  .message-copy:not(:focus-within) {
+    opacity: 0;
+  }
+  .message:hover .message-copy {
+    opacity: 1;
+  }
+}
+.message-copy textarea {
+  width: 100%;
+}

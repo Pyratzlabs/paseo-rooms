@@ -1,4 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { registerRoomNotes } from "./room-notes.server";
+import { registerConsultations } from "./consultation.server";
 import { closeManagedRoomServer } from "./runtime.server";
 import {
   relayStatus,
@@ -21,5 +23,7 @@ export default function contribute(plugin: PluginServerContext) {
   plugin.handle(shareSessionRpc, shareSession);
   plugin.handle(listShareSessionsRpc, listShareSessions);
   plugin.handle(revokeShareSessionRpc, revokeShareSession);
+  registerConsultations(plugin);
+  registerRoomNotes(plugin);
   return closeManagedRoomServer;
 }

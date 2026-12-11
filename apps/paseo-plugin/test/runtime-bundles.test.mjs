@@ -49,9 +49,11 @@ test("runtime bundles activate independently and keep room authority server-side
       return module.exports.default(context);
     }
 
+    const screens = [];
     const panels = [];
     const commands = [];
     const clientCleanup = await activate(client, {
+      addScreen: (screen) => screens.push(screen),
       addAgentPanel: (panel) => panels.push(panel),
       addCommandCenterItem: (command) => commands.push(command),
     });
@@ -69,6 +71,17 @@ test("runtime bundles activate independently and keep room authority server-side
       },
     });
     assert.equal(opened, "share-session");
+    assert.equal(screens[0].id, "bring-room-agent");
+    const bring = commands.find((c) => c.id === "bring-current-agent");
+    bring.onSelect({
+      openScreen: (params) => (opened = params),
+      workspace: { id: "work" },
+      agent: { id: "source" },
+    });
+    assert.deepEqual(opened, {
+      screenId: "bring-room-agent",
+      params: { workspaceId: "work", agentId: "source" },
+    });
     await clientCleanup();
 
     // Render the actual panel with host hooks, including a saved empty relay.
@@ -98,6 +111,7 @@ test("runtime bundles activate independently and keep room authority server-side
         await activate(
           client,
           {
+            addScreen: () => {},
             addAgentPanel: (panel) => {
               Panel = panel.Component;
             },
@@ -190,8 +204,10 @@ test("runtime bundles activate independently and keep room authority server-side
       else delete globalThis.localStorage;
     }
 
+    const hooks = new Map();
     const handlers = new Map();
     const cleanup = await activate(server, {
+      addHook: (name, handler) => hooks.set(name, handler),
       handle: (contract, handler) => handlers.set(contract.name, handler),
     });
     assert.deepEqual(
@@ -202,8 +218,16 @@ test("runtime bundles activate independently and keep room authority server-side
         "revoke-share-session",
         "relay-status",
         "forget-relay-key",
+        "room-consultations",
+        "room-source-excerpts",
+        "room-source-model",
+        "connect-room-agent",
+        "manage-room-consultation",
+        "hosted-room-agents",
+        "manage-hosted-room-agent",
       ].sort(),
     );
+    assert.equal(typeof hooks.get("agent.open.before"), "function");
     assert.equal(typeof cleanup, "function");
     await cleanup();
   } finally {
