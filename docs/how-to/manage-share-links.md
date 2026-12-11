@@ -8,6 +8,8 @@ sidebar_position: 2
 
 Create links from the relevant agent's **Share session** panel. A link identifies one room and one host-side Paseo session; it is not a global user account.
 
+Enter an optional **Room title** and **Description** before you create the link. Guests see these details in the room header after joining. If you leave the title blank, the room uses the Paseo session title. Each link has its own details.
+
 ## Revoke access
 
 Choose **Revoke link** in the same panel. Revocation removes the room from the host, unregisters its route from the relay, and disconnects participants. A revoked invitation cannot reconnect. Ask the host for a new link to rejoin.

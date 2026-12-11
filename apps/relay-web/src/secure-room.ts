@@ -313,6 +313,7 @@ async function roomSnapshot(
   return {
     room: {
       label: room.label,
+      ...(room.description ? { description: room.description } : {}),
       createdAt: room.createdAt,
       agent: info
         ? { title: info.title, status: info.status, provider: info.provider }

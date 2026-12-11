@@ -172,9 +172,16 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
       body: Buffer.from(JSON.stringify({ agentId: "fixture-agent", ...body })),
     });
   try {
+    assert.equal(
+      (await request({ relayOrigin: origin, description: "x".repeat(281) }))
+        .status,
+      400,
+    );
     const first = await request({
       relayOrigin: origin,
       relayKey: "must-not-be-used",
+      label: "  Launch review  ",
+      description: "  Review the launch plan with the team.  ",
     });
     assert.equal(first.status, 201, first.body.toString());
     const invite = JSON.parse(first.body.toString());
@@ -182,8 +189,18 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
     const room = module.exports.listRooms()[0];
     assert.equal(room.protocol, 2);
     if (room.protocol !== 2) throw new Error("Expected secure room");
+    assert.equal(room.label, "Launch review");
+    assert.equal(room.description, "Review the launch plan with the team.");
     assert.ok(room.ownershipSecret);
     assert.ok(!first.body.toString().includes(room.ownershipSecret));
+    assert.ok(!first.body.toString().includes(room.description));
+    const guestMetadata = await module.exports.handleApiRequest({
+      method: "GET",
+      path: `/api/rooms/${invite.token}`,
+      headers: {},
+      body: Buffer.alloc(0),
+    });
+    assert.equal(guestMetadata.status, 404);
     const second = await request({ relayOrigin: origin });
     assert.notEqual(second.status, 201);
     assert.equal(
@@ -215,6 +232,7 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
         JSON.parse(legacy.body.toString()).token,
         /^[A-Za-z0-9_-]{43}$/,
       );
+      assert.equal(module.exports.listRooms()[0].label, "Fixture");
     } finally {
       await privateRelay.close();
     }

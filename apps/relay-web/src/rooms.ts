@@ -22,6 +22,7 @@ export interface SecureRoom {
   token: string;
   agentId: string;
   label: string;
+  description?: string;
   createdAt: string;
   protocol: 2;
   inviteSecret: string;
@@ -40,10 +41,11 @@ export interface SecureRoom {
 
 export type AnyRoom = Room | SecureRoom;
 
-export interface PublicRoom {
+export interface RoomSummary {
   token: string;
   agentId: string;
   label: string;
+  description?: string;
   createdAt: string;
   protocol: 1 | 2;
 }
@@ -71,7 +73,7 @@ const secureRooms = new Map<string, SecureRoom>();
 function persist(): void {
   fs.writeFileSync(
     ROOMS_FILE,
-    JSON.stringify([...rooms.values()].map(toPublicRoom), null, 2),
+    JSON.stringify([...rooms.values()].map(summarizeRoom), null, 2),
     { mode: 0o600 },
   );
 }
@@ -79,11 +81,14 @@ function persist(): void {
 export function createRoom(
   agentId: string,
   label: string,
-  relayOrigin?: string,
-  protectedRoute = false,
+  options: {
+    relayOrigin?: string;
+    protectedRoute?: boolean;
+    description?: string;
+  } = {},
 ): SecureRoom {
   const hostKeyPair = generateKeyPair();
-  const ownershipSecret = protectedRoute
+  const ownershipSecret = options.protectedRoute
     ? crypto.randomBytes(32).toString("base64url")
     : undefined;
   const room: SecureRoom = {
@@ -93,12 +98,13 @@ export function createRoom(
     ownershipSecret,
     agentId,
     label,
+    description: options.description,
     createdAt: new Date().toISOString(),
     protocol: 2,
     inviteSecret: crypto.randomBytes(32).toString("base64url"),
     hostPublicKey: exportPublicKey(hostKeyPair.publicKey),
     hostKeyPair,
-    relayOrigin,
+    relayOrigin: options.relayOrigin,
     seenJoinAttemptIds: [],
     seenClientRecordIds: [],
   };
@@ -135,11 +141,14 @@ export function isSecureRoom(room: AnyRoom): room is SecureRoom {
   return room.protocol === 2;
 }
 
-export function toPublicRoom(room: AnyRoom): PublicRoom {
+export function summarizeRoom(room: AnyRoom): RoomSummary {
   return {
     token: room.token,
     agentId: room.agentId,
     label: room.label,
+    ...(isSecureRoom(room) && room.description
+      ? { description: room.description }
+      : {}),
     createdAt: room.createdAt,
     protocol: room.protocol,
   };

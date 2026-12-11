@@ -45,7 +45,9 @@ test(
       await import("../src/secure-room.js");
     const { connectSecureRoom } =
       await import("../web/src/secure-room-client.js");
-    const room = createRoom("agent", "browser protocol");
+    const room = createRoom("agent", "Launch review", {
+      description: "Review the launch plan with the team.",
+    });
     const wss = new WebSocketServer({ port: 0 });
     await new Promise<void>((resolve) => wss.once("listening", resolve));
     const address = wss.address();
@@ -129,6 +131,11 @@ test(
       "Alice",
       {
         onWelcome(value) {
+          assert.equal(value.room.label, "Launch review");
+          assert.equal(
+            value.room.description,
+            "Review the launch plan with the team.",
+          );
           assert.equal(value.images, true);
           assert.equal(value.answerReceipts, true);
           ready();

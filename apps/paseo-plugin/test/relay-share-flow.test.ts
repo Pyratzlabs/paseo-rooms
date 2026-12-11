@@ -37,6 +37,31 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
   const relays: Awaited<ReturnType<typeof createRelay>>[] = [];
   const local = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, `Bearer ${adminToken}`);
+    if (req.method === "GET") {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          rooms: [
+            {
+              agentId: "agent",
+              token: "new-room",
+              url: "https://client.example/r/new-room",
+              label: "Launch review",
+              description: "Review the launch plan with the team.",
+              createdAt: "2026-01-02T00:00:00.000Z",
+            },
+            {
+              agentId: "agent",
+              token: "older-room",
+              url: "https://client.example/r/older-room",
+              label: "Original session",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      );
+      return;
+    }
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw) as Record<string, unknown>;
@@ -165,9 +190,24 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
     );
     const first = await handlers.shareSession({
       agentId: "agent",
+      label: "Launch review",
+      description: "Review the launch plan with the team.",
       relayKey: privateKey,
       rememberKey: true,
     });
+    assert.equal(bodies.at(-1)?.label, "Launch review");
+    assert.equal(
+      bodies.at(-1)?.description,
+      "Review the launch plan with the team.",
+    );
+    const { rooms } = await handlers.listShareSessions({ agentId: "agent" });
+    assert.deepEqual(
+      rooms.map((room) => [room.label, room.description]),
+      [
+        ["Launch review", "Review the launch plan with the team."],
+        ["Original session", undefined],
+      ],
+    );
     handlers = load(); // New module and credential adapter, same persisted configuration.
     const status = await handlers.relayStatus({});
     assert.deepEqual(status, {
@@ -178,6 +218,7 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
       rememberSupported: true,
     });
     const second = await handlers.shareSession({ agentId: "agent" });
+    assert.equal(bodies.at(-1)?.description, undefined);
     assert.equal(
       bodies.at(-1)?.relayKey,
       privateKey,
