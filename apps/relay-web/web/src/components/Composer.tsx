@@ -59,6 +59,7 @@ export function Composer({
   useEffect(() => {
     if (!textarea.current) return;
     textarea.current.style.height = "auto";
+    if (!message) return;
     textarea.current.style.height = `${Math.min(textarea.current.scrollHeight, 160)}px`;
   }, [message]);
   useEffect(() => {
@@ -121,6 +122,9 @@ export function Composer({
       !connected
     )
       return;
+    // Keep focus through delivery, including button submits. Refocusing on
+    // receipt would interrupt someone who moved on to another control.
+    textarea.current?.focus({ preventScroll: true });
     sendingRef.current = true;
     setSending(true);
     setProgress(file && !uncertain ? 0 : null);
@@ -276,7 +280,7 @@ export function Composer({
           className="composer-input"
           ref={textarea}
           value={message}
-          disabled={locked}
+          readOnly={locked}
           onChange={(event) =>
             recipients.onInput(event.target.value, event.target.selectionStart)
           }
@@ -292,6 +296,7 @@ export function Composer({
             }
           }}
           onKeyDown={(event) => {
+            if (locked) return;
             if (recipients.onKeyDown(event)) return;
             if (
               event.key === "Enter" &&
@@ -302,12 +307,8 @@ export function Composer({
               void submit();
             }
           }}
-          rows={2}
-          placeholder={
-            routing
-              ? "Message the room or @mention someone…"
-              : "Message the agent or @mention someone…"
-          }
+          rows={1}
+          placeholder={routing ? "Message or @mention…" : "Message the agent…"}
           aria-label={routing ? "Message the room" : "Message the agent"}
           aria-describedby={routing ? helpId + " " + recipients.hintId : helpId}
           aria-autocomplete={routing ? "list" : undefined}

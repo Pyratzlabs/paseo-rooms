@@ -187,6 +187,13 @@ Invite revocation blocks future joins. Removing a member closes its socket.
 Revoking a room closes every socket, unregisters the v2 route, and erases its
 invite, host key, membership, and room state.
 
+On explicit revocation the host attempts to send an encrypted `room_revoked`
+record with an empty object payload to each connected guest and agent. It
+allows up to one second for delivery before closing the connections. A client
+that receives this record stops retrying and clears its invitation. Clients
+that miss it follow normal reconnect behavior. A socket close alone cannot
+confirm revocation.
+
 ## 7. Application records and fanout
 
 Every post-welcome decrypted record is UTF-8 JSON:
@@ -223,6 +230,11 @@ On relay or socket reconnect, all old virtual sockets are discarded. The
 browser creates a new WebSocket and encrypted channel and rejoins from the
 invitation. The host returns a bounded fresh snapshot followed by subsequent
 events. Explicit removal and room revocation invalidate their in-memory state.
+
+Standalone agent exchanges can include a dispatch `timestamp`. A question
+from the host agent can also carry a `sourceMessageId` of up to 256 characters
+to place its answer next to the corresponding public message. These optional
+fields are for display. Routing and membership use host-issued identities.
 
 ### Participant ownership and departure
 

@@ -61,6 +61,70 @@ test("notices follow the asking tab's receipt through fast answers and reconnect
   assert.equal(notices.length, 2);
   assert.equal(notices[1].itemId, "y");
 });
+test("owner reminders follow an outstanding agent turn, not a display name", () => {
+  const notices: RoomNotice[] = [];
+  const tracker = new RoomAttention(
+    (notice) => notices.push(notice),
+    [],
+    () => {},
+  );
+  tracker.name = "Sam";
+  const owned = { id: "agent", name: "Launch", status: "approved" as const };
+  const turn: RoomAgentExchange = {
+    id: "turn",
+    status: "pending",
+    agentId: owned.id,
+    agentName: owned.name,
+    ownerName: "Sam",
+    askedBy: "Jo",
+    question: "When?",
+    discussionId: "thread",
+  };
+  const state = {
+    agents: [],
+    exchanges: [turn],
+    threads: [
+      {
+        id: "thread",
+        authorId: "jo",
+        author: "Jo",
+        message: "When?",
+        timestamp: "2026-12-11T20:20:00Z",
+        participantIds: [],
+        status: "pending" as const,
+      },
+    ],
+  };
+  tracker.agents(state, true);
+  tracker.remindOwner(turn.id);
+  assert.equal(notices.length, 0);
+  const mine = { ...state, ownedAgents: [owned] };
+  tracker.agents(mine, false);
+  tracker.remindOwner(turn.id);
+  tracker.remindOwner(turn.id);
+  assert.deepEqual(
+    notices.map((n) => [n.destination, n.itemId]),
+    [["reply", "thread"]],
+  );
+  tracker.agents(
+    {
+      ...mine,
+      exchanges: [
+        { ...turn, id: "answered", status: "answered", answer: "Tomorrow" },
+      ],
+    },
+    false,
+  );
+  tracker.remindOwner("answered");
+  tracker.agents({ ...mine, exchanges: [{ ...turn, id: "brief" }] }, false);
+  tracker.briefQuestion("brief");
+  tracker.remindOwner("brief");
+  assert.deepEqual(
+    notices.map((n) => n.key),
+    ["owner:turn", "brief:brief"],
+  );
+});
+
 test("streamed agent mentions wait for the full name and ignore routine activity", () => {
   const notices: RoomNotice[] = [];
   const tracker = new RoomAttention(
@@ -72,10 +136,10 @@ test("streamed agent mentions wait for the full name and ignore routine activity
   tracker.participants(
     ["Vic", "Victor"].map((name) => ({ id: name, name, role: "collaborator" })),
   );
-  const chunk = (id: string, text: string) =>
+  const chunk = (id: string, text: string, messageId?: string) =>
     tracker.stream(
       { type: "timeline", item: { type: "assistant_message", text } },
-      { kind: "assistant", id, text },
+      { kind: "assistant", id, text, messageId },
     );
   chunk("a", "@Vic");
   chunk("b", "tor?");
@@ -87,6 +151,15 @@ test("streamed agent mentions wait for the full name and ignore routine activity
   assert.equal(notices[0]?.itemId, "c");
   tracker.stream({ type: "permission_requested", request: null }, null);
   assert.equal(notices.length, 1);
+  chunk("summary", "Summary here. ", "first");
+  chunk("ask", "@V", "second");
+  chunk("more", "ic, please sign off.", "second");
+  chunk("next", "More details.", "third");
+  tracker.stream({ type: "turn_completed" }, null);
+  assert.deepEqual(
+    notices.map((notice) => notice.itemId),
+    ["c", "ask"],
+  );
 });
 
 test("returning to a room catches up only the participant's new messages", () => {
@@ -195,6 +268,48 @@ test("room alerts use participant IDs and emit one result per discussion across 
   );
 });
 
+test("the asker hears about an unanswered discussion once, unless they stopped it", async () => {
+  const notices: RoomNotice[] = [];
+  const tracker = new RoomAttention(
+    (notice) => notices.push(notice),
+    [],
+    () => {},
+  );
+  tracker.selfId = "maya";
+  const closed = (id: string, authorId = "maya") => ({
+    id,
+    authorId,
+    author: authorId,
+    timestamp: "2026-12-11T20:20:00Z",
+    status: "closed" as const,
+    participantIds: [],
+    message: "Ready?",
+  });
+  const snapshot = (threads: ReturnType<typeof closed>[], initial = false) =>
+    tracker.agents({ agents: [], exchanges: [], threads }, initial);
+  snapshot([closed("past")], true);
+  await tracker.stop("local", async () => snapshot([closed("local")]));
+  await assert.rejects(
+    tracker.stop("failed", async () => {
+      throw new Error("offline");
+    }),
+  );
+  const updates = [
+    closed("past"),
+    closed("local"),
+    closed("other", "leo"),
+    closed("remote"),
+    closed("failed"),
+  ];
+  snapshot(updates);
+  snapshot(updates, true);
+  assert.deepEqual(
+    notices.map((n) => n.itemId),
+    ["remote", "failed"],
+  );
+  assert.match(notices[0].label, /without an answer/);
+});
+
 test("composer previews choose exact stable recipients and never redirect unavailable tags", async () => {
   const { routePreview, roomRecipients, mentionAt, readRecipients } =
     await import("../web/src/recipients.js");
@@ -216,6 +331,7 @@ test("composer previews choose exact stable recipients and never redirect unavai
   const recipients = roomRecipients(people, collaboration);
   const preview = (text: string, peopleOnly = false, image = false) =>
     routePreview(text, { recipients, collaboration }, [], peopleOnly, image);
+  assert.match(preview("").hint, /choose who replies/);
   assert.deepEqual(preview("@Maya Marie, ready?").route, {
     agentIds: [],
     participantIds: ["marie"],
@@ -271,4 +387,95 @@ test("composer previews choose exact stable recipients and never redirect unavai
     routePreview("@Host agent Check", pausedRouting, [], false, false).blocked,
     true,
   );
+});
+
+test("busy previews release each agent as its turn ends and preserve selected tags", async () => {
+  const { roomRecipients, routePreview } =
+    await import("../web/src/recipients.js");
+  const agents = [
+    { id: "finance", name: "Finance", ownerName: "Maya" },
+    { id: "launch", name: "Launch", ownerName: "Leo" },
+  ];
+  const pending: RoomAgentExchange = {
+    id: "invoice",
+    discussionId: "pilot",
+    agentId: "finance",
+    agentName: "Finance",
+    ownerName: "Maya",
+    askedBy: "Ada",
+    question: "When is payment due?",
+    status: "pending",
+  };
+  const snapshot = (...exchanges: RoomAgentExchange[]) => {
+    const collaboration = { agents, exchanges };
+    return { collaboration, recipients: roomRecipients([], collaboration) };
+  };
+  const busy = snapshot(
+    {
+      ...pending,
+      id: "launch-date",
+      agentId: "launch",
+      agentName: "Launch",
+      ownerName: "Leo",
+      status: "answered",
+      question: "When is kickoff?",
+      answer: "Monday",
+    },
+    pending,
+  );
+  const finance = busy.recipients.find((row) => row.id === "finance")!;
+  assert.ok(finance.busy);
+  const draft = "@Finance When is the invoice due?";
+  const preview = (text: string, peopleOnly = false) =>
+    routePreview(text, busy, [finance], peopleOnly, false);
+  for (const text of [
+    draft,
+    "@Launch " + draft,
+    "Can Finance check?",
+    "Can Finance and Launch check?",
+  ]) {
+    assert.ok(preview(text).blocked);
+    assert.match(preview(text).hint, /Finance is busy/);
+  }
+  assert.equal(preview(draft, true).blocked, false);
+  const owner = {
+    ...busy.collaboration,
+    ownedAgents: [
+      { id: "finance", name: "Finance", status: "approved" as const },
+    ],
+  };
+  assert.ok(
+    routePreview(
+      "When is the invoice due?",
+      {
+        collaboration: owner,
+        recipients: roomRecipients([], owner),
+      },
+      [],
+      false,
+      false,
+    ).blocked,
+  );
+  for (const text of [
+    "@Launch Ready?",
+    "Can Launch check?",
+    "@Host agent Ready?",
+    "Thanks!",
+  ])
+    assert.equal(preview(text).blocked, false);
+
+  for (const status of ["answered", "closed"] as const) {
+    const ready = snapshot({
+      ...pending,
+      status,
+      answer: status === "answered" ? "Friday" : undefined,
+    });
+    const result = routePreview(draft, ready, [finance], false, false);
+    assert.equal(result.blocked, false);
+    assert.deepEqual(result.route.agentIds, ["finance"]);
+    assert.equal(
+      routePreview("Can Finance check?", ready, [], false, false).blocked,
+      false,
+    );
+  }
 });

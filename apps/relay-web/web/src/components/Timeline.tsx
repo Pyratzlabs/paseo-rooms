@@ -1,9 +1,10 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
 import { withThreads, type DisplayItem } from "../timeline";
 import type {
   RoomAgentCollaboration,
+  RoomAgentExchange,
   RoomThread,
 } from "../../../shared/room-agents";
 import { RoomImage } from "./RoomImage";
@@ -36,7 +37,41 @@ export function Timeline({
 }) {
   return (
     <>
-      {withThreads(items, collaboration?.threads).map((row) => {
+      {withThreads(
+        items,
+        collaboration?.threads,
+        collaboration?.routing ? collaboration.exchanges : [],
+      ).map((row) => {
+        if ("exchange" in row) {
+          const { exchange, showQuestion } = row;
+          return (
+            <article
+              key={"exchange:" + exchange.id}
+              className="chat-exchange"
+              data-chat-exchange-id={exchange.id}
+              tabIndex={-1}
+            >
+              {showQuestion && (
+                <div className="message assistant-message">
+                  <span className="author">
+                    <bdi>{exchange.askedBy}</bdi> →{" "}
+                    <bdi>{exchange.agentName}</bdi>
+                  </span>
+                  <p className="agent-plain-text">{exchange.question}</p>
+                  <CopyRoomText text={exchange.question} />
+                </div>
+              )}
+              <div className="message assistant-message">
+                <DiscussionReply
+                  entry={exchange}
+                  exchanges={[exchange]}
+                  collaboration={collaboration!}
+                  stop={stop}
+                />
+              </div>
+            </article>
+          );
+        }
         if ("thread" in row)
           return (
             <Discussion
@@ -76,7 +111,9 @@ export function Timeline({
               data-message-index={index}
               tabIndex={-1}
             >
-              <span className="author">Agent</span>
+              <span className="author">
+                {collaboration?.routing ? "Host agent" : "Agent"}
+              </span>
               <Markdown text={item.text} />
               {allowCopy && item.text && <CopyRoomText text={item.text} />}
             </article>
@@ -173,16 +210,9 @@ function Discussion({
   collaboration: RoomAgentCollaboration;
   stop?: (id: string) => Promise<void>;
 }) {
-  const [stopping, setStopping] = useState(false);
-  const [failed, setFailed] = useState(false);
   const exchanges = collaboration.exchanges.filter(
     (x) => x.discussionId === thread.id,
   );
-  const waiting = exchanges.filter((x) => x.status === "pending");
-  const offline = waiting.some(
-    (x) => collaboration.agents.find((a) => a.id === x.agentId)?.offline,
-  );
-  const pending = thread.status === "pending";
   return (
     <>
       <article
@@ -203,54 +233,12 @@ function Discussion({
           data-thread-reply={thread.id}
           tabIndex={-1}
         >
-          {pending && (
-            <div className="discussion-progress">
-              <span role="status">
-                {offline
-                  ? "Waiting for an agent to reconnect"
-                  : waiting.length
-                    ? "Checking with " +
-                      waiting.map((x) => x.agentName).join(", ") +
-                      "…"
-                    : "Gathering replies…"}
-              </span>
-              <button
-                type="button"
-                className="discussion-stop"
-                aria-label="Stop discussion"
-                disabled={!stop || stopping}
-                onClick={async () => {
-                  if (!stop) return;
-                  setStopping(true);
-                  setFailed(false);
-                  try {
-                    await stop(thread.id);
-                  } catch {
-                    setFailed(true);
-                  } finally {
-                    setStopping(false);
-                  }
-                }}
-              >
-                {stopping ? "Stopping…" : "Stop"}
-              </button>
-            </div>
-          )}
-          {pending && failed && (
-            <p role="alert">Couldn’t stop the discussion. Try again.</p>
-          )}
-          {thread.status === "closed" && (
-            <small className="discussion-closed">Discussion closed</small>
-          )}
-          {thread.answer && (
-            <>
-              <span className="author">
-                <bdi>{thread.speaker ?? "Room summary"}</bdi>
-              </span>
-              <p className="agent-plain-text">{thread.answer}</p>
-              <CopyRoomText text={thread.answer} />
-            </>
-          )}
+          <DiscussionReply
+            entry={thread}
+            exchanges={exchanges}
+            collaboration={collaboration}
+            stop={stop}
+          />
           {exchanges.length > 0 && (
             <details
               className="discussion-details work-detail"
@@ -291,14 +279,99 @@ function Discussion({
   );
 }
 
+function DiscussionReply({
+  entry,
+  exchanges,
+  collaboration,
+  stop,
+}: {
+  entry: RoomThread | RoomAgentExchange;
+  exchanges: RoomAgentExchange[];
+  collaboration: RoomAgentCollaboration;
+  stop?: (id: string) => Promise<void>;
+}) {
+  const [stopping, setStopping] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const waiting = exchanges.filter((x) => x.status === "pending");
+  const offline = waiting.some(
+    (x) => collaboration.agents.find((a) => a.id === x.agentId)?.offline,
+  );
+  const pending = entry.status === "pending";
+  return (
+    <>
+      {pending && (
+        <div className="discussion-progress">
+          <span role="status">
+            {offline
+              ? "Waiting for an agent to reconnect"
+              : waiting.length
+                ? "Checking with " +
+                  waiting.map((x) => x.agentName).join(", ") +
+                  "…"
+                : "Gathering replies…"}
+          </span>
+          <button
+            type="button"
+            className="discussion-stop"
+            aria-label="Stop discussion"
+            disabled={!stop || stopping}
+            onClick={async () => {
+              if (!stop) return;
+              setStopping(true);
+              setFailed(false);
+              try {
+                await stop(entry.id);
+              } catch {
+                setFailed(true);
+              } finally {
+                setStopping(false);
+              }
+            }}
+          >
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        </div>
+      )}
+      {pending && failed && (
+        <p role="alert">Couldn’t stop the discussion. Try again.</p>
+      )}
+      {entry.status === "closed" && (
+        <small className="discussion-closed">Discussion closed</small>
+      )}
+      {entry.answer && (
+        <>
+          <span className="author">
+            {"agentName" in entry ? (
+              <>
+                <bdi>{entry.agentName}</bdi> · Reply to{" "}
+                <bdi>{entry.askedBy}</bdi>
+              </>
+            ) : (
+              <bdi>{entry.speaker ?? "Room summary"}</bdi>
+            )}
+          </span>
+          <p className="agent-plain-text">{entry.answer}</p>
+          <CopyRoomText text={entry.answer} />
+        </>
+      )}
+    </>
+  );
+}
+
 function CopyRoomText({ text }: { text: string }) {
   const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
+  useEffect(() => {
+    if (status !== "copied") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [status]);
   return (
     <div className="message-copy">
       <button
         type="button"
         className="agent-link"
         aria-label="Copy room message"
+        title={status === "copied" ? "Copied" : "Copy message"}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);
@@ -308,7 +381,29 @@ function CopyRoomText({ text }: { text: string }) {
           }
         }}
       >
-        {status === "copied" ? "Copied" : "Copy"}
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          {status === "copied" ? (
+            <path d="m5 12 4 4L19 6" />
+          ) : (
+            <>
+              <rect x="8" y="8" width="13" height="13" rx="3" />
+              <path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2" />
+            </>
+          )}
+        </svg>
+        <span className="agent-field-label" role="status">
+          {status === "copied" && "Copied"}
+        </span>
       </button>
       {status === "manual" && (
         <textarea

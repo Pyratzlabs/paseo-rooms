@@ -130,22 +130,78 @@ button {
 }
 .room-description {
   grid-area: description;
-  max-inline-size: 80ch;
-  max-block-size: min(10rem, 30dvh);
-  overflow: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0;
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.45;
+  white-space: nowrap;
+}
+.room-details-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 24px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  letter-spacing: inherit;
+}
+.room-details-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-details-trigger svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.room-details-trigger:hover {
+  color: var(--accent);
+}
+.room-details-trigger:focus-visible {
+  outline-offset: -2px;
+}
+.room-details {
+  position: fixed;
+  inset: 78px auto auto max(8px, calc(50% - 976px));
+  margin: 0;
+  width: min(30rem, calc(100% - 16px));
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-0);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.room-details button {
+  float: right;
+  margin: -10px -12px 0 8px;
+  width: 44px;
+  height: 44px;
+  background: none;
+  border: 0;
+  color: var(--text-muted);
+  font-size: 20px;
+}
+.room-details p {
+  margin: 6px 0 0;
   white-space: pre-line;
+  color: var(--text-muted);
+  font-size: 14px;
 }
 .room-body {
   display: grid;
   width: min(calc(100% - 2 * var(--gutter)), var(--frame-width));
   margin-inline: auto;
-  grid-template-columns: 152px minmax(0, 1fr);
+  grid-template-columns: clamp(196px, 19vw, 244px) minmax(0, 1fr);
   column-gap: clamp(20px, 2.4vw, 36px);
   min-width: 0;
   min-height: 0;
@@ -161,7 +217,7 @@ button {
   min-width: 0;
   min-height: 0;
   margin-block: 26px;
-  padding-inline-end: 14px;
+  padding-inline-end: 12px;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -273,10 +329,11 @@ button {
     position: fixed;
     inset: 80px var(--gutter) auto auto;
     width: min(280px, calc(100vw - 2 * var(--gutter)));
-    max-height: min(65dvh, 480px);
+    max-height: min(calc(100dvh - 96px), 720px);
     margin: 0;
     padding: 16px;
     overflow: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--border);
     border-radius: 17px;
     background: var(--surface-0);
@@ -889,6 +946,26 @@ button {
   margin: 8px 0 0;
   color: var(--text-muted);
 }
+.offline-exit {
+  margin-top: 20px;
+  font-size: 0.9rem;
+}
+.offline-exit summary {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.offline-exit button {
+  margin-top: 16px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
 .relay-confirmation code {
   display: block;
   margin-top: 10px;
@@ -948,10 +1025,12 @@ button {
   }
   .live-room .title-wrap h1 {
     grid-area: title;
-    overflow: visible;
-    overflow-wrap: anywhere;
-    white-space: normal;
+    min-width: 0;
     line-height: 1.3;
+  }
+  .room-details {
+    top: 96px;
+    max-height: calc(100dvh - 108px);
   }
   .live-room .intelligence-switcher {
     position: relative;
@@ -963,11 +1042,6 @@ button {
   }
   .name-gate {
     padding: 12px var(--gutter);
-  }
-}
-@media (max-height: 500px) {
-  .room-description {
-    max-block-size: min(6rem, 20dvh);
   }
 }
 @media (max-width: 430px) {
@@ -1085,7 +1159,46 @@ button {
   background: var(--surface-0);
   box-shadow: var(--header-shadow);
   font-size: 0.825rem;
+  line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.room-notice small {
+  white-space: nowrap;
+}
+@media (max-height: 500px) {
+  .live-room .room-header {
+    padding-block: 4px;
+  }
+  .live-room .header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "mark title actions";
+    min-height: 52px;
+    padding-block: 4px;
+  }
+  .live-room .title-wrap {
+    display: contents;
+  }
+  .live-room .title-wrap h1 {
+    grid-area: title;
+    min-width: 0;
+  }
+  .live-room .room-description,
+  .live-room .room-brand,
+  .live-room .intelligence-wordmark {
+    display: none;
+  }
+  .room-details {
+    top: 60px;
+  }
+  .room-notice {
+    margin-block-start: 4px;
+    padding-block: 2px;
+    font-size: 12px;
+  }
+  .conversation {
+    padding-block: 10px;
+  }
 }
 .room-notice button,
 .room-alert-setting {
@@ -1113,9 +1226,31 @@ button {
   background: none;
   font-size: 0.75rem;
 }
-.room-alert-setting:disabled {
+.alert-help {
+  margin-block-start: 1.15rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
-  cursor: default;
+}
+.alert-help summary {
+  cursor: pointer;
+  padding-block: 0.35rem;
+  font-weight: 600;
+}
+.alert-help p {
+  margin-block: 0.35rem 0;
+  line-height: 1.5;
+}
+@media (pointer: coarse) {
+  .room-alert-setting,
+  .alert-help summary,
+  .room-exit-button,
+  .agent-directory > .agent-link,
+  .room-notice button {
+    min-height: 44px;
+  }
+  .room-notice button {
+    min-width: 44px;
+  }
 }
 .mention-person {
   min-width: 0;

@@ -13,6 +13,7 @@ export interface Recipient {
   detail: string;
   paused?: boolean;
   offline?: boolean;
+  busy?: boolean;
 }
 export interface MessageRoute {
   mode: "auto" | "people" | "direct";
@@ -52,6 +53,10 @@ export function roomRecipients(
         : a.ownerName + "’s agent",
       paused: data.paused || a.paused,
       offline: a.offline,
+      busy: data.exchanges.some(
+        (exchange) =>
+          exchange.agentId === a.id && exchange.status === "pending",
+      ),
     })),
   ];
 }
@@ -165,6 +170,18 @@ export function routePreview(
     route,
     targets,
   });
+  // The host checks every requested agent before dispatching any of them.
+  // Consult the current roster, not the snapshot held by a previously chosen tag.
+  const busyPreview = (selected: { id: string }[]) => {
+    const busy = recipients.find(
+      (row) => row.busy && selected.some((agent) => agent.id === row.id),
+    );
+    if (busy)
+      return preview(
+        `@${busy.name} is busy. Wait or choose another recipient.`,
+        true,
+      );
+  };
   if (error && !peopleOnly) return preview(error, true);
   if (image) {
     if (
@@ -196,6 +213,8 @@ export function routePreview(
         `Shorten your agent question to ${MAX_AGENT_QUESTION} characters.`,
         true,
       );
+    const busy = busyPreview(agents);
+    if (busy) return busy;
     const offline = agents.filter((a) => a.offline);
     const parts = [
       names(agents) + (agents.length === 1 ? " answers" : " answer"),
@@ -205,6 +224,8 @@ export function routePreview(
       parts.push("Queued for " + names(offline) + " until online");
     return preview(parts.join(" · "));
   }
+  if (!message.trim() && !peopleOnly && !data.paused)
+    return preview("Type @ to choose who replies");
   if (peopleOnly || data.paused || people.length || isQuietMessage(message)) {
     if (message.length > MAX_AGENT_ANSWER)
       return preview(
@@ -224,6 +245,8 @@ export function routePreview(
           data.ownedAgents?.map((a) => a.id) ?? [],
         )
       : [];
+  const busy = busyPreview(suggested);
+  if (busy) return busy;
   return preview(
     suggested.length
       ? "Checking with " + suggested.map((a) => a.name).join(", ")

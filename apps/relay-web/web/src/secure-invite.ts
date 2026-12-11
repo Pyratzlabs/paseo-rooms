@@ -10,6 +10,9 @@ import {
 
 const HISTORY_KEY = "paseoRoomsInviteEntry";
 const LEFT_KEY = "paseoRoomsLeft";
+const EXIT_REASON = "paseoRoomsExitReason";
+
+export type RoomExitReason = "left" | "revoked" | "forgotten";
 
 interface InviteEntry {
   id: string;
@@ -26,6 +29,7 @@ interface RoomIdentity {
   pendingRemoval?: string;
   agentOnly?: boolean;
   left?: boolean;
+  exitReason?: RoomExitReason;
 }
 
 function currentPath(): string {
@@ -121,8 +125,17 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
     const invite = secureInviteFromLocation(routeId);
     return { invite, name: null, missingInvite: !invite };
   }
-  if (isObject(history.state) && history.state[LEFT_KEY] === routeId)
-    return { invite: null, name: null, missingInvite: false, left: true };
+  if (isObject(history.state) && history.state[LEFT_KEY] === routeId) {
+    const reason = history.state[EXIT_REASON];
+    return {
+      invite: null,
+      name: null,
+      missingInvite: false,
+      left: true,
+      exitReason:
+        reason === "revoked" || reason === "forgotten" ? reason : "left",
+    };
+  }
   const entry = currentEntry(routeId);
   if (!entry)
     return {
@@ -189,6 +202,7 @@ export function persistSecureRoomIdentity(
         {
           ...(isObject(state) ? state : {}),
           [LEFT_KEY]: undefined,
+          [EXIT_REASON]: undefined,
           [HISTORY_KEY]: entry,
         },
         "",
@@ -228,7 +242,10 @@ export function queueAgentRemoval(routeId: string, id?: string) {
   updateRoomExitState(routeId, { pendingRemoval: id });
 }
 
-export function forgetRoomIdentity(routeId: string) {
+export function forgetRoomIdentity(
+  routeId: string,
+  reason: RoomExitReason = "left",
+) {
   const entry = currentEntry(routeId);
   try {
     if (entry) {
@@ -244,6 +261,7 @@ export function forgetRoomIdentity(routeId: string) {
   const state: Record<string, unknown> = {
     ...(isObject(history.state) ? history.state : {}),
     [LEFT_KEY]: routeId,
+    [EXIT_REASON]: reason,
   };
   delete state[HISTORY_KEY];
   // Strip any invite fragment even if the earlier storage write was unavailable.

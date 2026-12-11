@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendLiveItem, projectTimeline } from "../web/src/timeline.js";
+import {
+  appendLiveItem,
+  projectTimeline,
+  withThreads,
+} from "../web/src/timeline.js";
+import {
+  isRoomAgentCollaboration,
+  type RoomAgentExchange,
+} from "../shared/room-agents.js";
 
 test("live timeline projection ignores malformed optional daemon fields", () => {
   const items = projectTimeline([
@@ -129,8 +137,57 @@ test("user image metadata upserts exact message IDs without merging identical te
   assert.deepEqual((items[0] as { images: unknown[] }).images, [image]);
 });
 
+test("history merges partial user echoes at their first position without renumbering later rows", () => {
+  const image = {
+    id: "x".repeat(24),
+    mimeType: "image/png" as const,
+    byteLength: 100,
+    width: 10,
+    height: 10,
+  };
+  const timestamp = "2026-12-11T08:01:00Z";
+  const user = { type: "user_message", text: "[Maya]\nReady" };
+  assert.deepEqual(
+    projectTimeline(
+      [
+        { item: { ...user, messageId: "first" }, timestamp },
+        { item: { ...user, messageId: "second" } },
+        {
+          item: {
+            ...user,
+            clientMessageId: "first",
+            messageId: "second",
+            roomImages: [image],
+          },
+        },
+        { item: { type: "assistant_message", text: "Checking" } },
+        { item: { ...user, messageId: "first", text: "[Leo]\nSent" } },
+        { item: { type: "assistant_message", text: "Done" } },
+      ],
+      10,
+    ),
+    [
+      {
+        id: "user:first",
+        kind: "user",
+        author: "Leo",
+        text: "Sent",
+        images: [image],
+        timestamp,
+      },
+      { id: "user:second", kind: "user", author: "Maya", text: "Ready" },
+      {
+        id: "13:assistant_message:Checking",
+        kind: "assistant",
+        text: "Checking",
+      },
+      { id: "15:assistant_message:Done", kind: "assistant", text: "Done" },
+    ],
+  );
+});
+
 test("room-only threads keep their original place among reconnected history and streamed updates", async () => {
-  const { withThreads, projectStream } = await import("../web/src/timeline.js");
+  const { projectStream } = await import("../web/src/timeline.js");
   const thread = {
     id: "discussion",
     timestamp: "2026-12-11T08:01:00Z",
@@ -163,4 +220,129 @@ test("room-only threads keep their original place among reconnected history and 
       { item: items[1], index: 1 },
     ]);
   }
+});
+
+const exchange: RoomAgentExchange = {
+  id: "x".repeat(22),
+  agentId: "a".repeat(22),
+  agentName: "Launch",
+  ownerName: "Maya",
+  askedBy: "Host agent",
+  question: "Who owns launch support?",
+  status: "pending",
+  sourceMessageId: "final",
+  timestamp: "2026-12-11T08:03:00Z",
+};
+
+test("standalone agent replies attach to the addressed assistant message through reconnects", () => {
+  const items = projectTimeline([
+    {
+      item: {
+        type: "assistant_message",
+        messageId: "final",
+        text: "A prior unrelated answer.",
+      },
+    },
+    {
+      item: {
+        type: "assistant_message",
+        messageId: "final",
+        text: "@Launch, Who owns launch support?",
+      },
+    },
+    {
+      item: {
+        type: "assistant_message",
+        messageId: "other",
+        text: "@Launch, Who owns launch support?",
+      },
+    },
+  ]);
+  for (const turn of [
+    exchange,
+    {
+      ...exchange,
+      status: "answered" as const,
+      answer: "Maya covers launch support.",
+    },
+    { ...exchange, status: "closed" as const },
+  ]) {
+    assert.deepEqual(withThreads(items, [], [turn]), [
+      { item: items[0], index: 0 },
+      { item: items[1], index: 1 },
+      { exchange: turn, showQuestion: false },
+      { item: items[2], index: 2 },
+    ]);
+  }
+});
+
+test("reused assistant IDs with identical prompts link to the latest turn before dispatch", () => {
+  const items = projectTimeline(
+    ["08:00:00", "08:02:00", "08:04:00"].map((time) => ({
+      timestamp: "2026-12-11T" + time + "Z",
+      item: {
+        type: "assistant_message",
+        messageId: "final",
+        text: "@Launch, Who owns launch support?",
+      },
+    })),
+  );
+  assert.deepEqual(withThreads(items, [], [exchange])[2], {
+    exchange,
+    showQuestion: false,
+  });
+});
+
+test("standalone host questions sort by dispatch time and discussion turns stay in their thread", () => {
+  const [later] = projectTimeline([
+    {
+      timestamp: "2026-12-11T08:04:00Z",
+      item: { type: "user_message", text: "Thanks!" },
+    },
+  ]);
+  const host = { ...exchange, askedBy: "Host", sourceMessageId: undefined };
+  const thread = {
+    id: "thread",
+    author: "Vic",
+    authorId: "vic",
+    timestamp: "2026-12-11T08:02:00Z",
+    message: "Can you help?",
+    participantIds: [],
+    status: "pending" as const,
+  };
+  const nested = { ...exchange, id: "nested", discussionId: thread.id };
+  assert.deepEqual(withThreads([later], [thread], [nested, host]), [
+    { thread },
+    { exchange: host, showQuestion: true },
+    { item: later, index: 0 },
+  ]);
+});
+
+test("older room snapshots only suppress a matching adjacent address, and source metadata is bounded", () => {
+  const legacy = {
+    ...exchange,
+    sourceMessageId: undefined,
+    timestamp: undefined,
+  };
+  const [address] = projectTimeline([
+    {
+      item: {
+        type: "assistant_message",
+        text: "@LAUNCH: Who owns launch support?",
+      },
+    },
+  ]);
+  assert.deepEqual(withThreads([address], [], [legacy]).at(-1), {
+    exchange: legacy,
+    showQuestion: false,
+  });
+  assert.deepEqual(withThreads([], [], [legacy]), [
+    { exchange: legacy, showQuestion: true },
+  ]);
+  const valid = (row: RoomAgentExchange) =>
+    isRoomAgentCollaboration({ agents: [], exchanges: [row] });
+  assert.ok(valid(legacy));
+  assert.ok(valid(exchange));
+  assert.ok(!valid({ ...exchange, timestamp: "invalid" }));
+  assert.ok(!valid({ ...exchange, sourceMessageId: "x".repeat(257) }));
 });

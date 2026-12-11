@@ -63,6 +63,7 @@ export function AgentDirectory({
           <button
             type="button"
             className="agent-directory-row"
+            title={`${agent.name} · ${agent.ownerName}`}
             aria-label={
               pause
                 ? `Mention ${agent.name}, ${agent.ownerName}’s agent`
@@ -74,7 +75,7 @@ export function AgentDirectory({
             <span>
               <bdi>{agent.name}</bdi>
               <small>
-                {agent.ownerName}
+                <bdi>{agent.ownerName}</bdi>
                 {agent.paused ? " · Paused" : agent.offline ? " · Offline" : ""}
               </small>
             </span>
@@ -150,6 +151,7 @@ export function AgentConversation({
   participantName,
   briefAgent,
   session,
+  stop,
   enabled,
   back,
 }: {
@@ -161,6 +163,7 @@ export function AgentConversation({
   participantName: string;
   briefAgent: ChatBriefAgent;
   session: SecureRoomSession | null;
+  stop?: (id: string) => Promise<void>;
   enabled: boolean;
   back: () => void;
 }) {
@@ -253,13 +256,11 @@ export function AgentConversation({
               <button
                 className="agent-link"
                 type="button"
-                disabled={!enabled}
+                disabled={!stop}
                 onClick={() => {
-                  void session
-                    ?.stopDiscussion(x.discussionId ?? x.id)
-                    .catch(() =>
-                      setError("Could not stop the discussion. Try again."),
-                    );
+                  void stop?.(x.discussionId ?? x.id).catch(() =>
+                    setError("Could not stop the discussion. Try again."),
+                  );
                 }}
               >
                 {x.discussionId ? "Stop discussion" : "Stop question"}

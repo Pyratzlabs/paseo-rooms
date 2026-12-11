@@ -26,7 +26,7 @@ export class RoomAttention {
   private own: Set<string>;
   lastTimestamp: number | null = null;
   private collaboration?: RoomAgentCollaboration;
-  private assistant?: { id: string; text: string };
+  private assistant?: { id: string; text: string; messageId?: string };
   constructor(
     private emit: (notice: RoomNotice) => void,
     own: string[],
@@ -50,12 +50,46 @@ export class RoomAttention {
   private notify(notice: RoomNotice) {
     if (this.remember(notice.key)) this.emit(notice);
   }
+  async stop(id: string, send: (id: string) => Promise<void>) {
+    // The host may publish the closure before the Stop acknowledgement arrives.
+    const key = "stopped:" + id;
+    this.remember(key);
+    try {
+      await send(id);
+    } catch (error) {
+      this.seen.delete(key);
+      throw error;
+    }
+  }
   briefQuestion(id: string) {
     this.notify({
       key: "brief:" + id,
       label: "Your chat brief needs your answer.",
       destination: "brief",
       itemId: id,
+    });
+  }
+  // Only the authenticated owner's tab sees this reminder. A browser brief
+  // already has an immediate reply form and must not also generate a nudge.
+  remindOwner(id: string) {
+    const state = this.collaboration;
+    const turn = state?.exchanges.find((x) => x.id === id);
+    if (
+      !state ||
+      turn?.status !== "pending" ||
+      this.seen.has("brief:" + id) ||
+      !state.ownedAgents?.some(
+        (a) => a.id === turn.agentId && a.status === "approved",
+      )
+    )
+      return;
+    const thread = state.threads?.find((t) => t.id === turn.discussionId);
+    this.notify({
+      key: "owner:" + id,
+      label: turn.agentName + " is still waiting. Check your agent’s app.",
+      destination: thread ? "reply" : "exchange",
+      itemId: thread?.id ?? id,
+      agentId: turn.agentId,
     });
   }
   requested(id: string) {
@@ -85,6 +119,17 @@ export class RoomAttention {
           itemId: thread.id,
         });
       if (
+        thread.status === "closed" &&
+        mine &&
+        !this.seen.has("stopped:" + thread.id)
+      )
+        this.notify({
+          key: result,
+          label: "Your discussion closed without an answer.",
+          destination: "reply",
+          itemId: thread.id,
+        });
+      if (
         thread.status === "answered" &&
         (mine || this.tagged(thread.answer ?? ""))
       )
@@ -105,6 +150,7 @@ export class RoomAttention {
       if (!last || turns.some((turn) => turn.status === "pending")) continue;
       this.own.delete(id);
       this.save([...this.own]);
+      if (last.status === "closed" && this.seen.has("stopped:" + id)) continue;
       this.notify({
         key: "result:" + id,
         label:
@@ -199,16 +245,24 @@ export class RoomAttention {
     const time = Date.parse(timestamp ?? "");
     if (Number.isFinite(time))
       this.lastTimestamp = Math.max(this.lastTimestamp ?? 0, time);
-    if (item?.kind === "assistant") {
-      // A mention can span streamed tokens. Resolve the name when the message finishes.
-      const pending = (this.assistant ??= { id: item.id, text: "" });
-      pending.text += item.text;
-      return;
-    }
     const pending = this.assistant;
-    if (pending) {
+    // Keep streamed mentions aligned with the bubble boundaries in appendLiveItem.
+    if (
+      pending &&
+      (item?.kind !== "assistant" ||
+        (item.messageId && item.messageId !== pending.messageId))
+    ) {
       this.mention(pending.id, pending.text);
       this.resetStream();
+    }
+    if (item?.kind === "assistant") {
+      const current = (this.assistant ??= {
+        id: item.id,
+        messageId: item.messageId,
+        text: "",
+      });
+      current.text += item.text;
+      return;
     }
     if (item?.kind === "user")
       this.mention(item.id, item.text, item.author ?? "Host");

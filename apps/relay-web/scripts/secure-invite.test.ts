@@ -194,3 +194,23 @@ test("offline member actions survive refresh; confirmed leave wipes this history
   url.hash += "&owner=" + "a".repeat(43);
   assert.equal(readSecureRoomIdentity(routeId).agentOnly, true);
 });
+
+for (const reason of ["revoked", "forgotten"] as const) {
+  test(`a ${reason} invitation stays cleared on refresh without losing the exit reason`, (t) => {
+    const { url, storage } = browser(t);
+    const { invite } = readSecureRoomIdentity(routeId);
+    assert.ok(invite);
+    persistSecureRoomIdentity(invite, "Ada", "m".repeat(43));
+    queueRoomDeparture(routeId);
+    forgetRoomIdentity(routeId, reason);
+    assert.equal(storage.size, 0);
+    const exit = readSecureRoomIdentity(routeId);
+    assert.equal(exit.left, true);
+    assert.equal(exit.exitReason, reason);
+    assert.equal(exit.invite, null);
+    assert.equal(exit.participantSecret, undefined);
+    url.hash = fragment;
+    persistSecureRoomIdentity(invite);
+    assert.equal(readSecureRoomIdentity(routeId).exitReason, undefined);
+  });
+}

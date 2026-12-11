@@ -21,7 +21,7 @@ import {
   type DisplayItem,
 } from "./timeline";
 import { Timeline } from "./components/Timeline";
-import { useRoomAlerts } from "./use-room-alerts";
+import { useOwnerReminders, useRoomAlerts } from "./use-room-alerts";
 import { RoomNoticeBanner } from "./components/RoomNotice";
 import { Composer } from "./components/Composer";
 import { useChatBriefAgent } from "./chat-brief-agent";
@@ -49,6 +49,7 @@ import {
   queueAgentRemoval,
   forgetRoomIdentity,
   readSecureRoomIdentity,
+  type RoomExitReason,
 } from "./secure-invite";
 
 import { tokenFromPath } from "./room-path";
@@ -61,7 +62,8 @@ import {
 const SECURE_WELCOME_TIMEOUT_MS = 20_000;
 
 const messageErrors: Record<string, string> = {
-  rate_limited: "You have sent several messages. Try again in a minute.",
+  rate_limited:
+    "Message limit reached. Your draft is saved. Try again in a minute.",
   message_too_large: "Shorten your message to send it.",
   agent_unavailable: "That agent is unavailable. Choose another recipient.",
   invalid_recipient: "A recipient has left. Check the names and try again.",
@@ -86,10 +88,19 @@ function isParticipant(value: unknown): value is RoomParticipant {
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
   const [identity, setIdentity] = useState(() => readSecureRoomIdentity(token));
-  const finishLeave = useCallback(() => {
-    if (token) forgetRoomIdentity(token);
-    setIdentity({ invite: null, name: null, missingInvite: false, left: true });
-  }, [token]);
+  const finishLeave = useCallback(
+    (exitReason: RoomExitReason = "left") => {
+      if (token) forgetRoomIdentity(token, exitReason);
+      setIdentity({
+        invite: null,
+        name: null,
+        missingInvite: false,
+        left: true,
+        exitReason,
+      });
+    },
+    [token],
+  );
   useEffect(() => {
     function openPastedInvitation() {
       if (secureInviteFromLocation(token)) location.reload();
@@ -101,8 +112,28 @@ export default function App() {
     return (
       <main className="room-error">
         <RoomMark />
-        <h1>You’ve left the room</h1>
-        <p>Open the original invitation if you want to join again.</p>
+        {identity.exitReason === "revoked" ? (
+          <>
+            <h1>The host ended this room</h1>
+            <p>
+              This invitation is no longer active. Ask the host for a new link.
+            </p>
+          </>
+        ) : identity.exitReason === "forgotten" ? (
+          <>
+            <h1>Invitation cleared</h1>
+            <p>
+              The host couldn’t confirm your departure. If the room is still
+              active, disconnect your agents in their apps or ask the host to
+              remove them.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1>You’ve left the room</h1>
+            <p>Open the original invitation if you want to join again.</p>
+          </>
+        )}
       </main>
     );
   return (
@@ -117,7 +148,7 @@ function JoinedRoom({
 }: {
   identity: ReturnType<typeof readSecureRoomIdentity>;
   token: string | null;
-  finishLeave: () => void;
+  finishLeave: (reason?: RoomExitReason) => void;
 }) {
   const alerts = useRoomAlerts(token);
   const { attention } = alerts;
@@ -159,6 +190,12 @@ function JoinedRoom({
     "connecting",
   );
   const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
+  useOwnerReminders(
+    state === "live" ? collaboration : undefined,
+    briefQuestionId,
+    attention,
+    dismiss,
+  );
   const [showAgents, setShowAgents] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [mention, setMention] =
@@ -195,6 +232,10 @@ function JoinedRoom({
       if (frame.type === "collaboration") {
         attention.agents(frame.collaboration, false);
         setCollaboration(frame.collaboration);
+        // The live recipient preview now reflects the host’s latest availability.
+        setError((current) =>
+          current === messageErrors.agent_busy ? null : current,
+        );
         return;
       }
       if (frame.type === "presence" && Array.isArray(frame.participants)) {
@@ -247,6 +288,7 @@ function JoinedRoom({
       (items.length === 0 &&
         questions.length === 0 &&
         !collaboration?.threads?.length &&
+        !collaboration?.exchanges.length &&
         !working)
     )
       return;
@@ -258,6 +300,7 @@ function JoinedRoom({
     scrollToLatest,
     working,
     collaboration?.threads,
+    collaboration?.exchanges,
     showAgents,
   ]);
 
@@ -339,8 +382,12 @@ function JoinedRoom({
               );
               attention.history(welcome.history);
               streamPosition.current = welcome.history.length;
-              if (welcome.collaboration)
+              if (welcome.collaboration) {
                 attention.agents(welcome.collaboration, true);
+                setError((current) =>
+                  current === messageErrors.agent_busy ? null : current,
+                );
+              }
               welcome.room.questions?.forEach((q) => attention.question(q));
               setCollaboration(welcome.collaboration);
               setQuestions(welcome.room.questions ?? []);
@@ -352,7 +399,11 @@ function JoinedRoom({
             },
             onEvent(frame) {
               if (!isCurrent()) return;
-              if (frame.type === "participant_left") finishLeave();
+              if (frame.type === "room_revoked") {
+                activeAttempt = null;
+                window.clearTimeout(welcomeTimer);
+                finishLeave("revoked");
+              } else if (frame.type === "participant_left") finishLeave();
               else if (!departureRequested.current) applyLiveFrame(frame);
             },
             onClose: reconnectSecure,
@@ -435,6 +486,9 @@ function JoinedRoom({
 
   const readySession =
     state === "live" && imageCache ? secureSession.current : null;
+  const stopDiscussion = readySession
+    ? (id: string) => attention.stop(id, readySession.stopDiscussion)
+    : undefined;
   useEffect(() => {
     if (!leaving || !readySession || !participant) return;
     let active = true;
@@ -597,12 +651,25 @@ function JoinedRoom({
     return (
       <main className="room-error" aria-live="polite">
         <RoomMark />
-        <h1>Leaving the room…</h1>
+        <h1>{state === "live" ? "Leaving the room…" : "Departure queued"}</h1>
         <p>
           {state === "live"
             ? "Removing you and your connected agents."
-            : "Waiting for the host. Keep this tab open or return to it to finish leaving."}
+            : "The host is offline. Leave this tab open and we’ll remove you and your agents when the host reconnects."}
         </p>
+        {state === "reconnecting" && (
+          <details className="offline-exit">
+            <summary>Has the host already ended the room?</summary>
+            <p>
+              Clearing this invitation stops retries. If the room is still
+              active, your agents may stay connected until you or the host
+              remove them.
+            </p>
+            <button type="button" onClick={() => finishLeave("forgotten")}>
+              Clear invitation from this tab
+            </button>
+          </details>
+        )}
       </main>
     );
   if (identity.agentOnly)
@@ -666,6 +733,12 @@ function JoinedRoom({
     setMention({ name: person.name, id: person.id, kind: "person" });
   }
   const alert = alerts.notices.at(-1);
+  const inChat =
+    alert?.destination === "exchange" &&
+    collaboration?.routing &&
+    collaboration.exchanges.some(
+      (x) => x.id === alert.itemId && !x.discussionId,
+    );
   const target = !alert
     ? ""
     : alert.destination === "message"
@@ -678,14 +751,17 @@ function JoinedRoom({
             ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
             : alert.destination === "brief"
               ? `[data-brief-question-id="${CSS.escape(alert.itemId)}"]`
-              : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+              : inChat
+                ? `[data-chat-exchange-id="${CSS.escape(alert.itemId)}"]`
+                : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
   const noticeInAgents =
-    alert?.destination === "exchange" || alert?.destination === "brief";
+    (alert?.destination === "exchange" && !inChat) ||
+    alert?.destination === "brief";
   function showNotice() {
     if (!alert) return;
     setShowAgents(noticeInAgents);
     if (alert.destination === "brief") setRecipient("");
-    if (alert.agentId) setRecipient(alert.agentId);
+    if (noticeInAgents && alert.agentId) setRecipient(alert.agentId);
     alerts.dismiss(alert.key);
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(target);
@@ -693,21 +769,27 @@ function JoinedRoom({
       row?.scrollIntoView({ block: "center" });
     });
   }
-  const alertSettings = alerts.permission !== undefined && (
-    <button
-      className="room-alert-setting"
-      type="button"
-      disabled={alerts.permission === "denied"}
-      aria-pressed={alerts.enabled}
-      onClick={() => void alerts.toggleDesktop()}
-    >
-      {alerts.permission === "denied"
-        ? "Desktop alerts blocked"
-        : alerts.enabled
-          ? "Desktop alerts on"
-          : "Enable desktop alerts"}
-    </button>
-  );
+  const alertSettings =
+    alerts.permission === "denied" ? (
+      <details className="alert-help">
+        <summary>Desktop alerts blocked</summary>
+        <p>
+          Mentions and replies still appear here and on this tab. For desktop
+          alerts, allow notifications for this site in a regular browser window.
+        </p>
+      </details>
+    ) : (
+      alerts.permission !== undefined && (
+        <button
+          className="room-alert-setting"
+          type="button"
+          aria-pressed={alerts.enabled}
+          onClick={() => void alerts.toggleDesktop()}
+        >
+          {alerts.enabled ? "Desktop alerts on" : "Enable desktop alerts"}
+        </button>
+      )
+    );
   const directory = collaboration ? (
     <AgentDirectory
       agents={collaboration.agents}
@@ -823,6 +905,7 @@ function JoinedRoom({
             onSelect={setRecipient}
             onAsked={(id) => attention.requested(id)}
             session={secureSession.current}
+            stop={stopDiscussion}
             enabled={state === "live"}
             back={() => setShowAgents(false)}
           />
@@ -847,7 +930,7 @@ function JoinedRoom({
               <Timeline
                 items={items}
                 collaboration={collaboration}
-                stop={readySession?.stopDiscussion}
+                stop={stopDiscussion}
                 questions={questions}
                 onAnswer={answer}
                 onAnswerPrompts={answerPrompts}

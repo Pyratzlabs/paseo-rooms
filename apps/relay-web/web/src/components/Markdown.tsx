@@ -1,9 +1,11 @@
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MermaidDiagram } from "./MermaidDiagram";
 
-/** Ignore raw HTML; Mermaid SVG goes through a separate strict renderer. */
-export function Markdown({ text }: { text: string }) {
+// A streamed token only changes one message. Keep the rest of the history
+// mounted so its Markdown and any diagrams are not rebuilt on every update.
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
@@ -65,4 +67,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
