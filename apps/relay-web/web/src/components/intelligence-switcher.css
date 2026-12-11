@@ -41,6 +41,13 @@
 .intelligence-trigger[aria-expanded="true"] .intelligence-chevron {
   transform: rotate(180deg);
 }
+.live-room .intelligence-trigger-mark {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  border-radius: 50%;
+  background: #fff;
+}
 .intelligence-dropdown {
   position: absolute;
   inset-block-start: 100%;

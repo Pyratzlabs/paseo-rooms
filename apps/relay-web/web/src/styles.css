@@ -102,7 +102,7 @@ button {
   background: var(--surface-1);
 }
 .live-room {
-  --surface-1: #fdfaff;
+  --surface-1: #fff;
   --surface-2: #f2e9fc;
   --border: #e7d8f4;
   --field-border: #8f78a6;
@@ -110,16 +110,11 @@ button {
   --accent-surface: #eadbfc;
   --action: #6427ad;
   --action-hover: #512184;
-  --room-wash: #efe0ff;
   --message-surface: #eee1ff;
-  background:
-    radial-gradient(ellipse at 4% 12%, var(--room-wash), transparent 66%),
-    var(--surface-1);
 }
 @media (prefers-color-scheme: dark) {
   .live-room {
-    --surface-0: #211a2c;
-    --surface-1: #15111d;
+    --surface-1: #151416;
     --surface-2: #312440;
     --border: #423351;
     --field-border: #a38bbd;
@@ -127,7 +122,6 @@ button {
     --accent-surface: #442d5e;
     --action: #7d48be;
     --action-hover: #6d3aa5;
-    --room-wash: #2b1d3d;
     --message-surface: #38264f;
   }
 }
@@ -136,6 +130,9 @@ button {
   position: relative;
   z-index: 4;
   padding: 8px;
+}
+.live-room .room-header {
+  padding-inline: var(--gutter);
 }
 .header {
   position: relative;
@@ -150,6 +147,12 @@ button {
   border-radius: 16px;
   background: var(--surface-0);
   box-shadow: var(--header-shadow);
+}
+.live-room .header {
+  max-width: var(--frame-width);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 10%, var(--surface-0)),
+    var(--header-shadow);
 }
 .header-actions {
   display: flex;
@@ -298,12 +301,15 @@ button {
     flex: 0 0 auto;
     align-items: center;
     gap: 6px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 4px 9px 4px 5px;
     border: 0;
     border-radius: 999px;
     background: var(--surface-2);
     font-weight: 650;
+  }
+  .participants-trigger:hover {
+    background: var(--accent-surface);
   }
   .participants-trigger .participant-avatar {
     width: 24px;
@@ -409,6 +415,32 @@ button {
   padding: 10px 15px 12px;
   border-radius: 17px;
   background: var(--message-surface);
+}
+.message-author {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 5px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-0) 58%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.message-author bdi {
+  min-width: 0;
+}
+.message-author .participant-avatar {
+  width: 18px;
+  height: 18px;
+}
+.message-author .participant-avatar img {
+  width: 10px;
+  height: 13px;
 }
 .assistant-message {
   width: 100%;
@@ -990,6 +1022,12 @@ button {
   }
 }
 @media (max-width: 430px) {
+  .live-room .header {
+    column-gap: 4px;
+  }
+  .live-room .header-actions {
+    gap: 4px;
+  }
   .connection-status:not(.live) .connection-status-text {
     position: absolute;
     width: 1px;

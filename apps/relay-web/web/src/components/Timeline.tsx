@@ -3,6 +3,7 @@ import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
 import type { DisplayItem } from "../timeline";
 import { RoomImage } from "./RoomImage";
+import { ParticipantAvatar } from "./Participants";
 import type { RoomImageCache } from "../image-cache";
 
 export function Timeline({
@@ -26,16 +27,21 @@ export function Timeline({
   return (
     <>
       {items.map((item) => {
-        if (item.kind === "user")
+        if (item.kind === "user") {
+          const author = item.author ?? "Host";
           return (
             <article className="message user-message" key={item.id}>
-              <span className="author">{item.author}</span>
+              <div className="message-author">
+                <ParticipantAvatar seed={author} />
+                <bdi>{author}</bdi>
+              </div>
               <Markdown text={item.text} />
               {item.images?.map((image) => (
                 <RoomImage image={image} cache={imageCache} key={image.id} />
               ))}
             </article>
           );
+        }
         if (item.kind === "assistant")
           return (
             <article className="message assistant-message" key={item.id}>
