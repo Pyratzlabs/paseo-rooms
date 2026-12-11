@@ -189,6 +189,8 @@ function isRoomInfo(value: unknown): value is RoomInfo {
   if (!isRecord(value)) return false;
   if (value.label !== undefined && typeof value.label !== "string")
     return false;
+  if (value.description !== undefined && typeof value.description !== "string")
+    return false;
   if (value.createdAt !== undefined && typeof value.createdAt !== "string")
     return false;
   if (

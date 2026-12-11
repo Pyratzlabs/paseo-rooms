@@ -26,6 +26,7 @@ export interface RoomQuestionAnswer {
 
 export interface RoomInfo {
   label?: string;
+  description?: string;
   createdAt?: string;
   agent?: { title?: string; status?: string; provider?: string } | null;
   questions?: RoomQuestion[];

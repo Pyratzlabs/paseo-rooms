@@ -103,6 +103,7 @@ export async function shareSession(
     body: JSON.stringify({
       agentId: input.agentId,
       ...(input.label ? { label: input.label } : {}),
+      ...(input.description ? { description: input.description } : {}),
       ...(relayOrigin ? { relayOrigin } : {}),
       ...(relayKey ? { relayKey } : {}),
       relayMode: input.relayMode ?? "auto",
@@ -144,6 +145,7 @@ export async function listShareSessions(
       token?: unknown;
       url?: unknown;
       label?: unknown;
+      description?: unknown;
       createdAt?: unknown;
     }>;
   };
@@ -162,6 +164,9 @@ export async function listShareSessions(
         token: room.token,
         url: room.url,
         label: room.label,
+        ...(typeof room.description === "string" && room.description
+          ? { description: room.description }
+          : {}),
         createdAt: room.createdAt,
       },
     ];

@@ -439,7 +439,10 @@ export default function App() {
         : "Connecting…";
   return (
     <div className="app live-room">
-      <RoomHeader title={room?.label || "Shared session"}>
+      <RoomHeader
+        title={room?.label || "Shared session"}
+        description={room?.description}
+      >
         <span
           className={`connection-status ${state}`}
           aria-live="polite"

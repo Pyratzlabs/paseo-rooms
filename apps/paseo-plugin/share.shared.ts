@@ -1,10 +1,17 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { ROOM_DESCRIPTION_LIMIT } from "../relay-web/shared/room-details";
+
+export {
+  ROOM_DESCRIPTION_LIMIT,
+  ROOM_TITLE_LIMIT,
+} from "../relay-web/shared/room-details";
 
 const SharedRoomSchema = z.object({
   token: z.string(),
   url: z.string(),
   label: z.string(),
+  description: z.string().optional(),
   createdAt: z.string(),
 });
 
@@ -18,6 +25,7 @@ export const shareSessionRpc = defineRpc({
   input: z.object({
     agentId: z.string().min(1),
     label: z.string().optional(),
+    description: z.string().trim().max(ROOM_DESCRIPTION_LIMIT).optional(),
     relayOrigin: z.string().max(512).optional(),
     /** Trusted local IPC only; never returned from this RPC. */
     relayKey: z.string().min(1).max(4096).optional(),

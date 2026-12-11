@@ -19,11 +19,12 @@ import {
   relayRoutes,
   relayTokens,
   timingSafeEqual,
-  toPublicRoom,
+  summarizeRoom,
   type AnyRoom,
   type Room,
   type SecureRoom,
 } from "./rooms.js";
+import { ROOM_DESCRIPTION_LIMIT } from "../shared/room-details.js";
 import { closeSecureRoom, openSecureRoomSocket } from "./secure-room.js";
 import {
   startRelayClient,
@@ -446,9 +447,21 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const info = await agentInfo(agentId);
       if (!info) return json(404, { error: "no such agent" });
       const label =
-        typeof body.label === "string"
-          ? body.label
-          : (info.title ?? "Shared session");
+        (typeof body.label === "string" ? body.label.trim() : "") ||
+        info.title?.trim() ||
+        "Shared session";
+      const description =
+        typeof body.description === "string"
+          ? body.description.trim()
+          : undefined;
+      if (
+        body.description !== undefined &&
+        (description === undefined ||
+          description.length > ROOM_DESCRIPTION_LIMIT)
+      )
+        return json(400, {
+          error: `description must be at most ${ROOM_DESCRIPTION_LIMIT} characters`,
+        });
       const requestedRelay =
         typeof body.relayOrigin === "string" ? body.relayOrigin : undefined;
       const relayOrigin = requestedRelay
@@ -508,12 +521,11 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       const room = isLegacyRequest
         ? createLegacyRoom(agentId, label)
-        : createRoom(
-            agentId,
-            label,
-            relayOrigin ?? undefined,
-            !!policy?.routeOwnership,
-          );
+        : createRoom(agentId, label, {
+            description: description || undefined,
+            relayOrigin: relayOrigin ?? undefined,
+            protectedRoute: !!policy?.routeOwnership,
+          });
       if (relayClient) {
         try {
           if (isSecureRoom(room)) {
@@ -557,7 +569,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!checkAdmin()) return json(401, { error: "unauthorized" });
       return json(200, {
         rooms: listRooms().map((room) => ({
-          ...toPublicRoom(room),
+          ...summarizeRoom(room),
           url: publicRoomUrl(room, PUBLIC_BASE_URL),
         })),
       });

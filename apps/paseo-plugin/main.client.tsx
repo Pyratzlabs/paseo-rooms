@@ -22,6 +22,8 @@ import {
   relayStatusRpc,
   listShareSessionsRpc,
   revokeShareSessionRpc,
+  ROOM_DESCRIPTION_LIMIT,
+  ROOM_TITLE_LIMIT,
   shareSessionRpc,
 } from "./share.shared";
 
@@ -82,6 +84,14 @@ export function SharePanel({
       }),
   });
   const [confirmingToken, setConfirmingToken] = useState<string | null>(null);
+  const [invitationDraft, setInvitationDraft] = useState({
+    agentId,
+    title: "",
+    description: "",
+  });
+  if (invitationDraft.agentId !== agentId) {
+    setInvitationDraft({ agentId, title: "", description: "" });
+  }
   const [{ choice: clientChoice, customOrigin }, setClientOriginPreference] =
     useState(loadClientOriginPreference);
   const [isClientMenuOpen, setClientMenuOpen] = useState(false);
@@ -137,10 +147,15 @@ export function SharePanel({
   const needsKey = policy?.registration === "key" && !policy.hasSavedKey;
   const shareMutation = useMutation({
     mutationFn: callShare,
-    onSuccess: () => {
+    onSuccess: (_result, { agentId: sharedAgentId }) => {
+      setInvitationDraft((draft) =>
+        draft.agentId === sharedAgentId
+          ? { agentId: sharedAgentId, title: "", description: "" }
+          : draft,
+      );
       setRelayKey("");
       void queryClient.invalidateQueries({
-        queryKey: ["share-sessions", agentId],
+        queryKey: ["share-sessions", sharedAgentId],
       });
       void queryClient.invalidateQueries({ queryKey: ["relay-status"] });
     },
@@ -295,17 +310,25 @@ export function SharePanel({
         paddingHorizontal: 10,
         paddingVertical: 8,
       },
+      multilineInput: {
+        minHeight: 84,
+        textAlignVertical: "top" as const,
+      },
       disabled: { opacity: 0.5 },
       pressed: { opacity: 0.8 },
     }),
     [colors, compact, controlSurface, layout?.platform, line, surface],
   );
 
+  const fallbackTitle = agent?.title?.trim();
   const handleShare = () => {
     if (!normalizedRelayOrigin || !policy || (needsKey && !relayKey)) return;
+    const title = invitationDraft.title.trim();
+    const description = invitationDraft.description.trim();
     shareMutation.mutate({
       agentId,
-      label: agent?.title ?? undefined,
+      ...(title ? { label: title } : {}),
+      ...(description ? { description } : {}),
       ...relaySelection,
       relayMode,
       ...(policy.registration === "key" && relayKey
@@ -345,6 +368,37 @@ export function SharePanel({
             Invite a teammate or client to follow this conversation and respond
             in their browser.
           </Text>
+        </View>
+        <View style={styles.heading}>
+          <Text style={styles.label}>Room title (optional)</Text>
+          <TextInput
+            accessibilityLabel="Room title (optional)"
+            editable={!shareMutation.isPending}
+            maxLength={ROOM_TITLE_LIMIT}
+            onChangeText={(title) =>
+              setInvitationDraft((draft) => ({ ...draft, title }))
+            }
+            placeholder={fallbackTitle || "Shared session"}
+            placeholderTextColor={colors.foregroundMuted}
+            style={styles.input}
+            value={invitationDraft.title}
+          />
+        </View>
+        <View style={styles.heading}>
+          <Text style={styles.label}>Room description (optional)</Text>
+          <TextInput
+            accessibilityLabel="Room description (optional)"
+            editable={!shareMutation.isPending}
+            maxLength={ROOM_DESCRIPTION_LIMIT}
+            multiline
+            onChangeText={(description) =>
+              setInvitationDraft((draft) => ({ ...draft, description }))
+            }
+            placeholder="Tell guests what this room is for"
+            placeholderTextColor={colors.foregroundMuted}
+            style={[styles.input, styles.multilineInput]}
+            value={invitationDraft.description}
+          />
         </View>
         {relayQuery.isPending && normalizedRelayOrigin ? (
           <Text accessibilityLiveRegion="polite" style={styles.detail}>
@@ -662,6 +716,9 @@ export function SharePanel({
         {sharesQuery.data?.rooms.map((room) => (
           <View key={room.token} style={styles.card}>
             <Text style={styles.label}>{room.label}</Text>
+            {room.description ? (
+              <Text style={styles.detail}>{room.description}</Text>
+            ) : null}
             {/* Keep the complete URL selectable so guests can receive the invitation. */}
             <Text selectable style={styles.url}>
               {selectedClientOrigin
