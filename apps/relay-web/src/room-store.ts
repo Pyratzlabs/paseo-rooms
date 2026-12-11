@@ -1,14 +1,85 @@
-import { randomUUID } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  hkdfSync,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isObject } from "../shared/room-attachments.js";
 import { routeTokenForSecret } from "./relay/route-ownership.js";
 import { normalizeRelayOrigin } from "./relay-target.js";
 import type { SecureRoom } from "./rooms.js";
+import type { RoomAgents } from "./room-agents.js";
+import type { RoomMembers } from "./room-members.js";
 
 const tokenPattern = /^(?:o_)?[A-Za-z0-9_-]{43}$/;
 const keyPattern = /^[A-Za-z0-9+/]{43}=$/;
 export const MAX_REPLAY_IDS = 512;
+
+interface Checkpoint {
+  members: ReturnType<RoomMembers["checkpoint"]>;
+  agents: ReturnType<RoomAgents["checkpoint"]>;
+}
+
+// Keep recovery data out of room metadata, RPC responses and the browser build.
+// The versioned checkpoint travels in the same atomic file as its invitation,
+// so revoking a room also revokes all recovery information. Its encryption key
+// is derived from the host-only key in that file. Host account access remains
+// the security boundary, as it is for the invitation itself.
+const checkpoints = new WeakMap<SecureRoom, () => Checkpoint>();
+export function trackRoomState(room: SecureRoom, read: () => Checkpoint) {
+  const saved = checkpoints.get(room)?.();
+  checkpoints.set(room, read);
+  return saved;
+}
+
+function checkpointKey(room: SecureRoom) {
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      room.hostKeyPair.secretKey,
+      room.token,
+      "paseo-rooms:host-checkpoint:v1",
+      32,
+    ),
+  );
+}
+
+function seal(room: SecureRoom) {
+  const read = checkpoints.get(room);
+  if (!read) return;
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", checkpointKey(room), nonce);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(read())),
+    cipher.final(),
+  ]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]).toString(
+    "base64",
+  );
+}
+
+function unseal(room: SecureRoom, sealed: unknown) {
+  if (typeof sealed !== "string" || sealed.length > 1024 * 1024)
+    throw new Error("Invalid room checkpoint");
+  const data = Buffer.from(sealed, "base64");
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    checkpointKey(room),
+    data.subarray(0, 12),
+    { authTagLength: 16 },
+  );
+  decipher.setAuthTag(data.subarray(12, 28));
+  // Only authenticated data written by this version of the host is decoded.
+  const plaintext = Buffer.concat([
+    decipher.update(data.subarray(28)),
+    decipher.final(),
+  ]);
+  const saved: Checkpoint = JSON.parse(plaintext.toString("utf8"));
+  checkpoints.set(room, () => saved);
+}
 
 function storePath(directory: string) {
   return path.join(directory, "secure-rooms");
@@ -72,6 +143,7 @@ export function saveInvitation(
         fd,
         JSON.stringify({
           version: 1,
+          collaborationV1: seal(room),
           ...(room.agentsPaused && { agentsPaused: true }),
           agentId: room.agentId,
           label: room.label,
@@ -157,7 +229,7 @@ export function restoreInvitations(directory: string): Map<string, SecureRoom> {
         )
       )
         throw new Error("Invalid invitation");
-      rooms.set(token, {
+      const room: SecureRoom = {
         ...(r.agentsPaused === true && { agentsPaused: true }),
         token,
         protocol: 2,
@@ -175,7 +247,19 @@ export function restoreInvitations(directory: string): Map<string, SecureRoom> {
         },
         seenJoinAttemptIds: r.seenJoinAttemptIds,
         seenClientRecordIds: [],
-      });
+      };
+      if (r.collaborationV1 !== undefined) {
+        try {
+          unseal(room, r.collaborationV1);
+        } catch {
+          // A damaged checkpoint must never grant access. Keep the invitation
+          // usable and require new approval from the host.
+          console.error(
+            "Could not verify room state. Please pair agents again.",
+          );
+        }
+      }
+      rooms.set(token, room);
     } catch {
       console.error(
         "Could not safely restore a room invitation. Check the host data directory.",

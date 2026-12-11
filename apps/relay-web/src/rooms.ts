@@ -84,7 +84,7 @@ export function keepInvitation(room: SecureRoom): void {
   durable.add(room);
 }
 
-export function saveJoinWindow(room: SecureRoom): void {
+export function saveRoomState(room: SecureRoom): void {
   if (durable.has(room)) saveInvitation(DATA_DIR, room, false);
 }
 
@@ -203,7 +203,10 @@ export function relayRoutes(relayOrigin?: string): RegisteredRoute[] {
 
 export function deleteRoom(token: string): boolean {
   const room = secureRooms.get(token);
-  if (room && durable.has(room)) revokeInvitation(DATA_DIR, token);
+  if (room && durable.has(room)) {
+    revokeInvitation(DATA_DIR, token);
+    durable.delete(room);
+  }
   deleteRoomAttachments(token);
   const deletedSecure = secureRooms.delete(token);
   const deletedLegacy = rooms.delete(token);

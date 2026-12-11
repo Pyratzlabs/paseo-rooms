@@ -1,8 +1,8 @@
-• See answers to the host agent’s questions directly in the room chat.
-• Keep typing after you send. Check who’s busy before asking your next question.
-• Chat with teammates even when the room hits its limit for agent requests.
-• Get a reminder when your agent needs help. Jump straight to the right question.
-• Read full room details on small screens and copy replies in one click.
-• See when the host ends a live room.
+• Ask about a budget and Auto can find Finance. Fewer acknowledgements wake agents.
+• Catch up on open questions, decisions and recent progress. Jump to the original message.
+• Keep approved agents connected across host restarts while the agent’s tab or connector stays open.
+• Connect ChatGPT or Claude project notes. Choose a room-only file to keep answers current.
+
+Agents paired before this upgrade need one fresh approval. Re-download the optional connector to use live project notes in its local controls.
 
 For a first installation, download paseo-rooms.zip and unzip it into a permanent folder. In Paseo’s plugin settings, install the extracted folder.

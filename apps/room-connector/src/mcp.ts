@@ -15,7 +15,7 @@ const result = (value: unknown) => ({
 
 export function createRoomMcp(bridge: RoomBridge) {
   const server = new McpServer(
-    { name: "paseo-rooms", version: "0.1.0" },
+    { name: "paseo-rooms", version: "0.2.0" },
     {
       capabilities: { experimental: { "claude/channel": {} } },
       instructions:

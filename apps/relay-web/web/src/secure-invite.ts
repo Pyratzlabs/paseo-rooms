@@ -60,7 +60,7 @@ function storageKey(entry: InviteEntry): string {
 
 export function roomAlertStorageKey(
   routeId: string | null,
-  kind: "questions" | "last-event",
+  kind: "questions" | "last-event" | "reading-point",
 ): string | null {
   const entry = routeId && !hasFragment() ? currentEntry(routeId) : null;
   return entry ? `paseo-rooms:${kind}:${entry.routeId}:${entry.id}` : null;
@@ -249,7 +249,11 @@ export function forgetRoomIdentity(
   const entry = currentEntry(routeId);
   try {
     if (entry) {
-      for (const kind of ["last-event", "questions"] as const) {
+      for (const kind of [
+        "last-event",
+        "questions",
+        "reading-point",
+      ] as const) {
         const key = roomAlertStorageKey(routeId, kind);
         if (key) sessionStorage.removeItem(key);
       }

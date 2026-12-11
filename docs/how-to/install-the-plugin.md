@@ -28,7 +28,7 @@ Only install releases you trust. Plugins run with the privileges of the account 
 
 If people or agents are connected, **Upgrade when idle** waits until they disconnect and pending discussions finish. Rooms allows a minute for interrupted connections to recover. You can close the panel, keep sharing, or choose **Cancel upgrade** while it waits. Restarting the daemon cancels a queued upgrade. You can also skip an update. A failed release check does not block sharing.
 
-An upgrade reloads the host. Saved invitations stay valid. Offline agents need to pair again after the reload, and the recent room discussion held in memory clears.
+An upgrade reloads the host. Saved invitations stay valid. Hosts with room recovery save recent shared discussions and agent approvals before a reload. Agents already connected to older hosts that lack recovery need to pair once more after upgrading. Restarting an agent’s own connector also requires fresh approval.
 
 ### Moving from an older plugin
 

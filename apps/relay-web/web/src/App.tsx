@@ -23,6 +23,12 @@ import {
 import { Timeline } from "./components/Timeline";
 import { useOwnerReminders, useRoomAlerts } from "./use-room-alerts";
 import { RoomNoticeBanner } from "./components/RoomNotice";
+import { CatchUpBar, CatchUpDialog } from "./components/RoomCatchUp";
+import {
+  roomHighlights,
+  type CatchUpScope,
+  type Source,
+} from "./room-catch-up";
 import { Composer } from "./components/Composer";
 import { useChatBriefAgent } from "./chat-brief-agent";
 import { NameGate } from "./components/NameGate";
@@ -151,7 +157,7 @@ function JoinedRoom({
   finishLeave: (reason?: RoomExitReason) => void;
 }) {
   const alerts = useRoomAlerts(token);
-  const { attention } = alerts;
+  const { attention, welcome: welcomeAlerts, returned, setReturned } = alerts;
   const briefAgent = useChatBriefAgent();
   const [participant, setParticipant] = useState<ParticipantControls>();
   const briefQuestionId = briefAgent.pendingQuestion?.id;
@@ -190,6 +196,39 @@ function JoinedRoom({
     "connecting",
   );
   const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
+  const [recap, setRecap] = useState<CatchUpScope>();
+  const [missed, setMissed] = useState<{
+    since: CatchUpScope;
+    count: number;
+  }>();
+  useEffect(() => {
+    if (!returned || !collaboration || state !== "live") return;
+    setReturned(undefined);
+    if (returned !== "recent" && returned.member !== participant?.id) {
+      setMissed(undefined);
+      return;
+    }
+    // Summarize on return or on demand, never for every streaming token.
+    const updates = roomHighlights(
+      items,
+      collaboration,
+      questions,
+      returned === "recent" ? undefined : returned,
+    );
+    const count = Object.values(updates).reduce(
+      (n, group) => n + group.length,
+      0,
+    );
+    if (count) setMissed({ since: returned, count });
+  }, [
+    returned,
+    collaboration,
+    state,
+    participant,
+    items,
+    questions,
+    setReturned,
+  ]);
   useOwnerReminders(
     state === "live" ? collaboration : undefined,
     briefQuestionId,
@@ -376,7 +415,7 @@ function JoinedRoom({
                 return;
               }
               setRoom(welcome.room);
-              attention.selfId = welcome.participant?.id;
+              welcomeAlerts(welcome.participant?.id, welcome.room.createdAt);
               attention.participants(
                 welcome.participants.filter(isParticipant),
               );
@@ -476,6 +515,7 @@ function JoinedRoom({
   }, [
     applyLiveFrame,
     attention,
+    welcomeAlerts,
     customRelayConfirmed,
     identity.missingInvite,
     finishLeave,
@@ -769,6 +809,34 @@ function JoinedRoom({
       row?.scrollIntoView({ block: "center" });
     });
   }
+  function jumpToHighlight(source: Source) {
+    setRecap(undefined);
+    setShowAgents(false);
+    followTimeline.current = false;
+    requestAnimationFrame(() => {
+      const row = timeline.current?.querySelector<HTMLElement>(
+        `[data-${source.attribute}="${CSS.escape(source.id)}"]`,
+      );
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    });
+  }
+  const catchUp = collaboration && (
+    <button
+      type="button"
+      className="agent-link catch-up-action"
+      aria-haspopup="dialog"
+      onClick={() => {
+        document
+          .querySelector<HTMLElement>(".participants-popover:popover-open")
+          ?.hidePopover();
+        setRecap("recent");
+        setMissed(undefined);
+      }}
+    >
+      Catch up
+    </button>
+  );
   const alertSettings =
     alerts.permission === "denied" ? (
       <details className="alert-help">
@@ -878,6 +946,7 @@ function JoinedRoom({
           onMention={mentionPerson}
         >
           {directory}
+          {catchUp}
           {alertSettings}
           {exitControl}
         </ParticipantsMenu>
@@ -889,6 +958,7 @@ function JoinedRoom({
           onMention={mentionPerson}
         >
           {directory}
+          {catchUp}
           {alertSettings}
           {exitControl}
         </Participants>
@@ -911,6 +981,16 @@ function JoinedRoom({
           />
         )}
         <div className="room-thread" hidden={agentView}>
+          {missed && collaboration && (
+            <CatchUpBar
+              count={missed.count}
+              open={() => {
+                setRecap(missed.since);
+                setMissed(undefined);
+              }}
+              dismiss={() => setMissed(undefined)}
+            />
+          )}
           <main
             className="timeline"
             aria-busy={!room}
@@ -967,6 +1047,19 @@ function JoinedRoom({
           />
         </div>
       </div>
+      {recap && collaboration && (
+        <CatchUpDialog
+          highlights={roomHighlights(
+            items,
+            collaboration,
+            questions,
+            recap === "recent" ? undefined : recap,
+          )}
+          missed={recap !== "recent"}
+          close={() => setRecap(undefined)}
+          jump={jumpToHighlight}
+        />
+      )}
     </div>
   );
 }

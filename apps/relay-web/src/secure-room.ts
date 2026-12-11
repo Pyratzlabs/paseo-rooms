@@ -1,9 +1,9 @@
 import { mentionsParticipant } from "../shared/room-mentions.js";
 import { clearRoomAttention, requestRoomAttention } from "./room-attention.js";
 import crypto from "node:crypto";
-import { MAX_REPLAY_IDS } from "./room-store.js";
+import { MAX_REPLAY_IDS, trackRoomState } from "./room-store.js";
 import { agentNameKey, HostAgentQuestions } from "./host-agent-questions.js";
-import { RoomAgents } from "./room-agents.js";
+import { RoomAgents, unref } from "./room-agents.js";
 import { routeMessage } from "./room-routing.js";
 import {
   ROOM_AGENTS_CAPABILITY,
@@ -25,7 +25,7 @@ import {
 } from "./public-events.js";
 import {
   getRoom,
-  saveJoinWindow,
+  saveRoomState,
   isSecureRoom,
   timingSafeEqual,
   type AnyRoom,
@@ -142,12 +142,63 @@ type ClientRecord = {
 
 const membersByRoom = new WeakMap<SecureRoom, RoomMembers>();
 function roomMembers(room: SecureRoom): RoomMembers {
-  let members = membersByRoom.get(room);
-  if (!members) {
-    members = new RoomMembers();
-    membersByRoom.set(room, members);
+  roomAgents(room); // Restore the roster and its owners together before a join.
+  return membersByRoom.get(room)!;
+}
+const lastCheckpoint = new WeakMap<SecureRoom, number>();
+// A failed write can leave a retired membership or agent grant on disk.
+// One retry timer per room runs independently of incoming tickets.
+// Until a write succeeds, close stale reconnects without a terminal receipt.
+const checkpointRetries = new WeakMap<
+  SecureRoom,
+  ReturnType<typeof setTimeout>
+>();
+function retryCheckpoint(room: SecureRoom, delay: number) {
+  const timer = setTimeout(() => {
+    if (getRoom(room.token) !== room) {
+      checkpointRetries.delete(room);
+      return;
+    }
+    try {
+      checkpoint(room);
+    } catch (error) {
+      if (!(
+        error instanceof Error && error.message === "room_storage_unavailable"
+      ))
+        throw error;
+      retryCheckpoint(room, Math.min(60_000, delay * 2));
+    }
+  }, delay);
+  unref(timer);
+  checkpointRetries.set(room, timer);
+}
+
+function checkpoint(room: SecureRoom, publish = false) {
+  const retry = checkpointRetries.get(room);
+  try {
+    saveRoomState(room);
+    lastCheckpoint.set(room, Date.now());
+  } catch {
+    if (retry === undefined) {
+      // Never log a private filesystem path, invitation or credential.
+      console.error(
+        "Could not save room state. Check the host data directory.",
+      );
+      retryCheckpoint(room, 1_000);
+    }
+    throw new Error("room_storage_unavailable");
   }
-  return members;
+  if (retry !== undefined) {
+    clearTimeout(retry);
+    checkpointRetries.delete(room);
+  }
+  // Recover the roster update that could not be published during the outage.
+  if (publish || retry !== undefined) {
+    const agents = agentsByRoom.get(room);
+    if (agents) syncHostObserver(room, agents);
+    const live = liveSecureRooms.get(room.token);
+    if (live) broadcastCollaboration(room, live);
+  }
 }
 const agentsByRoom = new WeakMap<SecureRoom, RoomAgents>();
 const hostObservers = new Map<
@@ -479,11 +530,7 @@ export function roomAgents(room: SecureRoom): RoomAgents {
   if (!agents) {
     const resultKeys = new Set<string>();
     agents = new RoomAgents(
-      () => {
-        syncHostObserver(room, roomAgents(room));
-        const live = liveSecureRooms.get(room.token);
-        if (live) broadcastCollaboration(room, live);
-      },
+      () => checkpoint(room, true),
       (request, pending) => {
         if (!pending || !request.pairingCode) {
           clearRoomAttention(room.token, request.id);
@@ -567,7 +614,21 @@ export function roomAgents(room: SecureRoom): RoomAgents {
           .map((p) => p.name) ?? ["Host"],
     );
     agentsByRoom.set(room, agents);
-    if (room.agentsPaused) agents.setPaused(true);
+    const saved = trackRoomState(room, () => ({
+      members: membersByRoom.get(room)!.checkpoint(),
+      agents: agentsByRoom.get(room)!.checkpoint(),
+    }));
+    const members = new RoomMembers(saved?.members);
+    membersByRoom.set(room, members);
+    if (saved) {
+      // Leaving invalidates all owner-bound approvals, even if a crash happened
+      // while several of the owner's connections were being removed.
+      const owners = new Set(saved.members.identities.map((m) => m.id));
+      saved.agents.approved = saved.agents.approved.filter(
+        (a) => !a.ownerId || owners.has(a.ownerId),
+      );
+      agents.restore(saved.agents, !!room.agentsPaused);
+    } else if (room.agentsPaused) agents.setPaused(true);
   }
   return agents;
 }
@@ -815,7 +876,13 @@ async function handleClientRecord(
     if (!client.connector) client.close();
     else if (record.kind === "agent_disconnect")
       roomAgents(client.room).remove(client.memberId);
-    else await sendSecure(live, client, "agent_pong", {});
+    else {
+      // Keep silent, connected agents recoverable after a crash. Offline
+      // agents retain their original absolute expiry through every write.
+      if (Date.now() - (lastCheckpoint.get(client.room) ?? 0) >= 60 * 60_000)
+        checkpoint(client.room);
+      await sendSecure(live, client, "agent_pong", {});
+    }
     return;
   }
   const isAgentReply =
@@ -865,9 +932,14 @@ async function handleClientRecord(
     // Revoke the grant synchronously before closing any sockets. A newly joining
     // connector cannot win a race against a confirmed departure.
     roomMembers(room).leave(participant);
-    agents.cancelMember(participant.id);
-    for (const agent of agents.ownedBy(participant.id))
-      agents.removeOwned(agent.id, participant.id);
+    try {
+      agents.leaveMember(participant.id);
+    } catch (error) {
+      // Cancel work in every tab, even though no tab can get a receipt yet.
+      for (const peer of live.clients)
+        if (peer.participant === participant) peer.close();
+      throw error;
+    }
     for (const peer of live.clients) {
       if (peer.participant !== participant) continue;
       cancelClientWork(peer);
@@ -1260,6 +1332,7 @@ export async function openSecureRoomSocket(
     ) {
       // Only a rejection authenticated by the pinned host ends a retry series.
       // Never downgrade a stale ticket into a fresh registration.
+      if (checkpointRetries.has(room)) return channel.close();
       await channel.send(
         encodeJson({
           v: 2,
@@ -1305,10 +1378,6 @@ export async function openSecureRoomSocket(
       return;
     }
 
-    // A new connection after a restart gets a fresh session id. Retain the join
-    // replay window before issuing that first welcome under the durable host key.
-    saveJoinWindow(room);
-
     // A previous live room can be retired while this socket is handshaking.
     const live = getLiveSecureRoom(room, join.kind === "join_agent");
     admittedRoom = live;
@@ -1324,19 +1393,29 @@ export async function openSecureRoomSocket(
         )
       : undefined;
     if (participant === null) {
-      await channel.send(
-        encodeJson({
-          v: 2,
-          sessionId: live.sessionId,
-          seq: 1,
-          id: randomId(),
-          kind: "participant_left",
-          payload: {},
-        }),
-      );
+      if (!checkpointRetries.has(room))
+        await channel.send(
+          encodeJson({
+            v: 2,
+            sessionId: live.sessionId,
+            seq: 1,
+            id: randomId(),
+            kind: "participant_left",
+            payload: {},
+          }),
+        );
       channel.close();
       if (!live.clients.size) retireLiveSecureRoom(room.token, live);
       return;
+    }
+    // Atomically persist the join replay window and any new browser identity
+    // before issuing a welcome under the durable host key.
+    try {
+      checkpoint(room);
+    } catch (error) {
+      if (participant) participant.connections--;
+      if (!live.clients.size) retireLiveSecureRoom(room.token, live);
+      throw error;
     }
     client = {
       socket,
@@ -1642,7 +1721,7 @@ export async function closeSecureRoom(
       } else client.close();
     }
   }
-  if (room && isSecureRoom(room)) {
+  if (reason === "revoked" && room && isSecureRoom(room)) {
     const roster = agentsByRoom.get(room);
     if (roster)
       for (const agent of roster.registrations()) roster.remove(agent.id);

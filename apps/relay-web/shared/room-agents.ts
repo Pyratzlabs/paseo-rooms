@@ -55,6 +55,7 @@ export interface RoomThread {
 
 export interface RoomAgentCollaboration {
   routing?: boolean;
+  topicRouting?: boolean;
   paused?: boolean;
   threads?: RoomThread[];
   ownedAgents?: OwnedRoomAgent[];
@@ -77,6 +78,8 @@ export function isRoomAgentCollaboration(
     return false;
   return (
     (value.routing === undefined || typeof value.routing === "boolean") &&
+    (value.topicRouting === undefined ||
+      typeof value.topicRouting === "boolean") &&
     (value.paused === undefined || typeof value.paused === "boolean") &&
     (value.threads === undefined ||
       (Array.isArray(value.threads) &&

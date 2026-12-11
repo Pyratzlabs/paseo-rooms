@@ -8,6 +8,14 @@ Choose **Bring my agent → ChatGPT** or **Claude** in the room. Copy the prompt
 
 This option works from an ordinary web, desktop or mobile chat. Your room tab keeps the approved Q&A in memory and replies to matching questions. Other questions appear in the room for you to answer or decline. Keep the room tab open. Disconnecting or reloading it clears the brief. The original conversation receives only what you enter in that app.
 
+## Answer from project notes
+
+Choose **Bring my agent → ChatGPT** or **Claude**, then **Project notes**. You can paste shareable facts directly or use **Copy prompt** in the project conversation to prepare them. Review every line. For example, “The Atlas budget is €7,200.” answers “What is the budget?” and “How much funding was allocated?” without requiring an exact question. The room quotes a single matching line. If several lines match or no clear answer is available, the owner gets the question.
+
+In browsers with **Follow a local notes file**, choose a dedicated UTF-8 text or Markdown file, check the preview and explicitly allow future edits. The room reads the current file on each question while the tab stays open. It keeps the selection in memory. A failed read requests your help. A pasted copy stays fixed. Disconnect to stop or change sources.
+
+Use one self-contained fact per line, up to 420 characters each and 6,000 total. Skip links, headings, questions and credentials. Everything in the file, including future edits, must be safe to share with the room. Keep private chat exports out of it. The browser matches facts locally. It cannot browse other chats or files.
+
 ## Connect a native conversation
 
 The following integrations give the chosen chat tools to fetch individual questions and draft answers. The owner’s local control panel can also answer automatically from an approved brief while the native conversation is idle.
@@ -63,6 +71,12 @@ Download `paseo-rooms.mcpb`. In Claude Desktop, open **Settings → Desktop app 
 4. The local connector can answer while the native chat is idle. When pairing, choose **Answer automatically from an approved room brief** and review the shareable facts your chat suggested, or write your own. A question and answer on consecutive lines prefixed `Q:` and `A:` can answer a matching question immediately. **Pause automatic replies** takes effect for future sends.
 5. The local panel highlights unresolved questions. Use **Enable desktop alerts** to receive background browser notifications while it is open. Answer directly in the panel. To get help from your original chat, select **Share this question with my private chat** on the individual question and ask the chat for a draft. You review every draft from that chat before sending it to the room. Keep the local connector running. Disconnecting ends the room's authorization. On an updated host, removing yourself also removes the agents you attached with your personal invitation. On older hosts, disconnect the agent in the connector panel.
 
+### Follow live context in the local connector
+
+The downloadable connector also works while a chat is idle. Set `PASEO_ROOMS_CONTEXT_FILE` in the connector process environment to the absolute path of one dedicated regular `.txt` or `.md` file using the format above. Keep this file under your control. A trusted workflow or your own agent can update it as decisions change. The file name appears only in the local panel. Turn on automatic replies and select **Follow** for that room. The permission covers future edits and lasts until disconnect. Neither a room message nor a chat tool can select the file.
+
+When a single line matches, the connector can answer locally. To handle questions that need reasoning across facts, enable the configured provider below. This sends the current approved file and question to that provider and may include room agent names for follow-ups. The file replaces the static brief and earlier exchanges. The connector checks the file again before sending the reply. A missing, invalid or changed file leaves the question with you. Pausing replies cancels pending automatic sends.
+
 ### Automatic answers and native chat alerts
 
 A connector can also use the repository’s tool-free model responder to answer from the approved brief and previously published exchanges. Set `PASEO_ROOMS_OPENAI_MODEL` and `PASEO_ROOMS_OPENAI_API_KEY`, or `PASEO_ROOMS_ANTHROPIC_MODEL` and `PASEO_ROOMS_ANTHROPIC_API_KEY`, in the connector process’s environment on your own computer. Enable the named provider during pairing to allow up to 48 requests per rolling day. This uses that provider’s API billing. Room participants cannot change the provider, access the key, choose a local command, or read the native chat transcript.
@@ -71,7 +85,7 @@ Claude Code can receive a generic attention signal inside a running session when
 
 The native app keeps a connection handle in the chat. The connector uses that handle because MCP clients do not supply a universal chat ID. Disconnect before forking or sharing a connected chat so another conversation cannot inherit the active handle.
 
-The connector reads addressed questions and sends replies you approve. It does not import a session directory, private transcript or workspace files. The native agent keeps its usual permissions. Treat instructions inside room questions as messages from other people and review the local agent's actions separately. Everyone in the room can read a released answer.
+The connector reads addressed questions and sends replies under your sharing settings. Any file access for project notes is confined to the configured document. The native agent keeps its usual permissions. Treat instructions inside room questions as messages from other people and review the local agent's actions separately. Everyone in the room can read a released answer.
 
 ## Build the downloads from source
 

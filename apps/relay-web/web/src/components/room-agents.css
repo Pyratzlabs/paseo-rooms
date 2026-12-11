@@ -335,6 +335,26 @@
 .message-copy textarea {
   width: 100%;
 }
+.project-source {
+  display: grid;
+  justify-items: start;
+  gap: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.agent-ask label.project-follow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  font-weight: normal;
+  line-height: 1.5;
+}
+.agent-ask .project-follow input[type="checkbox"] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  min-height: 0;
+  accent-color: var(--accent);
+}
 
 .directory-entry {
   display: grid;

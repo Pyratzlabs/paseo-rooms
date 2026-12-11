@@ -30,6 +30,9 @@ export interface PanelState {
   questions: PanelQuestion[];
   suggestedBrief?: string;
   modelLabel?: string;
+  sourceName?: string;
+  followingSource?: boolean;
+  sourceUnavailable?: boolean;
   automatic?: boolean;
   canAutomate?: boolean;
 }
@@ -43,6 +46,7 @@ export interface PanelActions {
     agentName: string;
     ownerName: string;
     approvedBrief?: string;
+    followSource?: boolean;
     useModel?: boolean;
   }): Promise<void>;
   setAutomatic(enabled: boolean): void;
@@ -206,8 +210,12 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
                 "Review the invitation and confirm the chat before connecting.",
               );
             reviewedInvitation = "";
+            const followSource =
+              input.automatic === true && input.followSource === true;
+            if (followSource && !actions.state().sourceName)
+              throw new PanelError(409, "Choose a configured source.");
             const approvedBrief =
-              input.automatic === true
+              input.automatic === true && !followSource
                 ? text(input.approvedBrief, 6000)
                 : undefined;
             await actions.connect({
@@ -216,7 +224,9 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
               ownerName,
               agentName,
               approvedBrief,
-              useModel: !!approvedBrief && input.useModel === true,
+              followSource,
+              useModel:
+                (!!approvedBrief || followSource) && input.useModel === true,
             });
             break;
           }

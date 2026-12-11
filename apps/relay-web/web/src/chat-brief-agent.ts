@@ -10,6 +10,8 @@ import type { SecureInvite } from "./secure-room-client.js";
 import { openRoomSocket, roomWebSocketTransport } from "./room-websocket.js";
 import { createClientChannel } from "./paseo-e2ee.js";
 import { sanitizeDisplayName } from "./name.js";
+import { roomFacts, relevantFact } from "../../shared/room-context.js";
+import { readProjectNotes, type NotesFile } from "./project-notes.js";
 
 type Question = { id: string; askedBy: string; text: string };
 type BriefState = {
@@ -20,6 +22,7 @@ type BriefState = {
   error?: string;
   question?: Question;
   sending?: boolean;
+  following?: string;
 };
 type ActiveBrief = {
   controller: AbortController;
@@ -83,16 +86,21 @@ export function useChatBriefAgent() {
     participantName: string,
     rawName: string,
     notes: string,
+    project?: { file?: NotesFile },
   ) {
     if (active.current) return;
     const name = sanitizeDisplayName(rawName);
-    const pairs = notes.length <= MAX_ROOM_NOTES ? answerPairs(notes) : [];
-    if (!name || !pairs.length || !invite.ownerKey) {
+    const pairs =
+      !project && notes.length <= MAX_ROOM_NOTES ? answerPairs(notes) : [];
+    const facts = project ? roomFacts(notes) : [];
+    if (!name || (!pairs.length && !facts.length) || !invite.ownerKey) {
       setState({
         status: "idle",
         error: !invite.ownerKey
           ? "Update the host plugin to connect a chat brief."
-          : "Enter an agent name and at least one Q: and A: pair.",
+          : project
+            ? "Check your agent name and approved facts."
+            : "Enter an agent name and at least one Q: and A: pair.",
       });
       return;
     }
@@ -113,6 +121,7 @@ export function useChatBriefAgent() {
       () => {
         clearTimeout(deadline);
         pairs.length = 0;
+        facts.length = 0;
       },
       { once: true },
     );
@@ -125,7 +134,12 @@ export function useChatBriefAgent() {
             setState({ status: "pairing", code, name });
           },
           approve() {
-            if (current === active.current) setState({ status: "ready", name });
+            if (current === active.current)
+              setState({
+                status: "ready",
+                name,
+                following: project?.file?.name,
+              });
           },
           question(id, text, askedBy) {
             if (current !== active.current || current.question) {
@@ -136,13 +150,27 @@ export function useChatBriefAgent() {
             const exact = pairs.find(
               (p) => p.question === normalizeQuestion(text),
             );
-            if (exact) void reply(id, exact.answer);
-            else
-              setState((s) => ({
-                ...s,
-                question: current.question,
-                error: undefined,
-              }));
+            const turn = current.question;
+            const respond = async () => {
+              let answer = exact?.answer;
+              let error: string | undefined;
+              if (project) {
+                try {
+                  const source = project.file
+                    ? roomFacts(await readProjectNotes(project.file))
+                    : facts;
+                  answer = relevantFact(text, source) ?? undefined;
+                } catch {
+                  error =
+                    "Couldn’t read the latest notes. Please answer or reconnect your file.";
+                }
+              }
+              if (active.current !== current || current.question !== turn)
+                return;
+              if (answer) await reply(id, answer);
+              else setState((s) => ({ ...s, question: turn, error }));
+            };
+            void respond();
           },
           cancel(id) {
             if (current !== active.current || current.question?.id !== id)

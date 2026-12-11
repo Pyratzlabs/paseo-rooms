@@ -5,7 +5,7 @@ import type {
   RoomThread,
 } from "../shared/room-agents.js";
 import { MAX_AGENT_QUESTION } from "../shared/room-agents.js";
-import { isQuietMessage } from "../shared/room-routing.js";
+import { isAcknowledgement } from "../shared/room-routing.js";
 
 const key = (s: string) =>
   s
@@ -30,7 +30,7 @@ export class RoomDiscussion {
   private readonly candidates: RoomAgent[];
   private readonly seen = new Set<string>();
   private readonly answers = new Map<string, Source>();
-  private readonly deadline = Date.now() + MAX_AUTOMATIC_MS;
+  private deadline = Date.now() + MAX_AUTOMATIC_MS;
   private needsDecision = false;
   private turns = 0;
   readonly participants = new Set<string>();
@@ -60,6 +60,44 @@ export class RoomDiscussion {
         (!directed ||
           (recipients.length > 1 && recipients.some((r) => r.id === a.id))),
     );
+  }
+
+  checkpoint() {
+    return {
+      threadId: this.thread.id,
+      candidates: this.candidates,
+      deadline: this.deadline,
+      seen: [...this.seen],
+      answers: [...this.answers],
+      participants: [...this.participants],
+      turns: this.turns,
+      needsDecision: this.needsDecision,
+    };
+  }
+
+  /** Restore the same thread, without widening the original routing scope,
+   * restarting the follow-up clock or spending a second turn on a retry. */
+  static resume(
+    thread: RoomThread,
+    saved: ReturnType<RoomDiscussion["checkpoint"]>,
+  ) {
+    const d = new RoomDiscussion(
+      thread.authorId,
+      thread.author,
+      thread.message,
+      thread.participantIds,
+      saved.candidates,
+      false,
+      [],
+    );
+    Object.assign(d.thread, thread);
+    d.deadline = saved.deadline;
+    d.turns = saved.turns;
+    d.needsDecision = saved.needsDecision;
+    for (const id of saved.participants) d.participants.add(id);
+    for (const question of saved.seen) d.seen.add(question);
+    for (const [k, answer] of saved.answers) d.answers.set(k, answer);
+    return d;
   }
 
   peers(agentId: string, people: string[]) {
@@ -114,7 +152,7 @@ export class RoomDiscussion {
       return this.task(peers[0].id, entry.agentName, question);
     }
     const normalized = key(text);
-    if (!normalized || isQuietMessage(text) || this.answers.has(normalized))
+    if (!normalized || isAcknowledgement(text) || this.answers.has(normalized))
       return;
     this.answers.set(normalized, { name: entry.agentName, answer: text });
   }

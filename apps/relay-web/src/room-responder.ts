@@ -8,6 +8,7 @@ import {
   normalizeQuestion,
   MAX_ROOM_NOTES,
 } from "../shared/room-brief.js";
+import { relevantFact, roomFacts } from "../shared/room-context.js";
 export { MAX_ROOM_NOTES } from "../shared/room-brief.js";
 const MAX_HISTORY = 6;
 export const MAX_ROOM_MODEL_CALLS = 48;
@@ -177,6 +178,7 @@ export function createRoomResponder(
       question: string,
       signal: AbortSignal,
       peers?: string[],
+      projectNotes?: string,
     ): Promise<string | null> {
       if (
         lifetime.signal.aborted ||
@@ -185,10 +187,20 @@ export function createRoomResponder(
         question.length > MAX_QUESTION
       )
         return null;
+      if (projectNotes !== undefined) {
+        const facts = roomFacts(projectNotes);
+        if (!facts.length) return null;
+        const quote = relevantFact(question, facts);
+        if (quote) return quote;
+      }
       const normalized = normalizeQuestion(question);
       const exact = pairs.find((pair) => pair.question === normalized);
       if (exact) return exact.answer;
-      if (!route || busy || (!approvedNotes.trim() && !history.length))
+      if (
+        !route ||
+        busy ||
+        (!approvedNotes.trim() && !history.length && !projectNotes)
+      )
         return null;
       const time = now();
       modelCalls = modelCalls.filter((at) => at > time - DAY);
@@ -202,8 +214,10 @@ export function createRoomResponder(
       ]);
       try {
         const input = JSON.stringify({
-          approvedNotes,
-          publishedExchanges: history,
+          approvedNotes: projectNotes ?? approvedNotes,
+          // A newer document supersedes previously shared facts. Retain the
+          // call budget across edits without feeding back outdated answers.
+          publishedExchanges: projectNotes === undefined ? history : [],
           ...(peers?.length && { roomAgents: peers }),
           question,
         });

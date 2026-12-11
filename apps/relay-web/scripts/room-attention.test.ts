@@ -479,3 +479,243 @@ test("busy previews release each agent as its turn ends and preserve selected ta
     );
   }
 });
+
+test("returning to the same membership alerts on missed answers and new mentions once", async () => {
+  const { parseReadingPoint } = await import("../web/src/room-catch-up.js");
+  const maya = "maya____________",
+    leo = "leo_____________";
+  const notices: RoomNotice[] = [];
+  function open(id = maya) {
+    const tracker = new RoomAttention(
+      (notice) => notices.push(notice),
+      [],
+      () => {},
+    );
+    tracker.name = "Maya";
+    tracker.selfId = id;
+    return tracker;
+  }
+  const base = {
+    timestamp: new Date().toISOString(),
+    author: "Maya",
+    authorId: maya,
+    participantIds: [],
+    message: "Who owns the pilot?",
+  };
+  const answered = {
+    ...base,
+    id: "answered________",
+    status: "answered" as const,
+    answer: "The launch team.",
+  };
+  const pending = {
+    ...base,
+    id: "pending_________",
+    status: "pending" as const,
+  };
+  const tagged = {
+    ...base,
+    id: "mentioned_______",
+    status: "sent" as const,
+    author: "Leo",
+    authorId: leo,
+    participantIds: [maya],
+  };
+  const room = {
+    agents: [],
+    exchanges: [],
+    threads: [answered, tagged, pending],
+  };
+  const old = open();
+  old.agents(room, true);
+  const position = old.position();
+  assert.ok(position);
+  assert.deepEqual(
+    parseReadingPoint(JSON.parse(JSON.stringify(position))),
+    position,
+  );
+  for (const bad of [
+    null,
+    {},
+    { ...position, timestamp: Infinity },
+    { ...position, threads: ["secret!"] },
+    { ...position, replies: Array(65).fill(pending.id) },
+  ])
+    assert.equal(parseReadingPoint(bad), undefined);
+  assert.doesNotMatch(JSON.stringify(position), /pilot|launch team|Maya|Leo/);
+  const updated = {
+    ...room,
+    threads: [
+      answered,
+      tagged,
+      { ...answered, id: pending.id },
+      { ...tagged, id: "additional______" },
+    ],
+  };
+  const next = open();
+  next.restore(position);
+  next.agents(updated, true);
+  next.agents(updated, true);
+  const other = open("other___________");
+  other.restore(position);
+  other.agents(updated, true);
+  const again = open();
+  again.restore(next.position());
+  again.agents(updated, true);
+  assert.deepEqual(
+    notices.map((n) => n.key),
+    ["reply:pending_________", "thread:additional______"],
+  );
+});
+
+test("catch-up cites only shared highlights and active requests with current source targets", async () => {
+  const { roomHighlights, readingPoint } =
+    await import("../web/src/room-catch-up.js");
+  const timestamp = new Date(500).toISOString();
+  const base = {
+    author: "Leo",
+    authorId: "l",
+    message: "Which day?",
+    participantIds: [],
+    timestamp,
+  };
+  const pending = { ...base, id: "active", status: "pending" as const };
+  const request = { ...base, id: "pilot", status: "pending" as const };
+  const turn = {
+    id: "x",
+    ownerName: "Vic",
+    askedBy: "Host agent",
+    agentId: "f",
+    agentName: "Finance",
+    question: "How many credits?",
+    status: "pending" as const,
+  };
+  const before = readingPoint("maya", 100, {
+    agents: [],
+    exchanges: [turn],
+    threads: [request],
+  });
+  const result = roomHighlights(
+    [
+      {
+        kind: "reasoning",
+        id: "unused",
+        label: "Thinking",
+        detail: "unreleased thought",
+        timestamp,
+      },
+      {
+        kind: "user",
+        id: "old",
+        text: "Earlier message",
+        timestamp: new Date(100).toISOString(),
+      },
+      {
+        kind: "assistant",
+        id: "untrusted-content",
+        text: "We agreed to proceed.",
+        timestamp,
+      },
+      { kind: "activity", id: "shell", label: "Tool call" },
+      { kind: "user", id: "thanks", text: "Thanks!", timestamp },
+    ],
+    {
+      routing: true,
+      agents: [],
+      threads: [
+        {
+          ...request,
+          status: "answered",
+          speaker: "Launch",
+          answer: "Monday.",
+        },
+        pending,
+        { ...base, id: "past", status: "closed" },
+        {
+          ...base,
+          id: "decision",
+          status: "sent",
+          message: "Decision: Add a second pilot.",
+        },
+        {
+          ...base,
+          id: "mention",
+          status: "sent",
+          message: "Are we there yet?",
+        },
+      ],
+      exchanges: [
+        { ...turn, status: "answered", answer: "Ten credits." },
+        {
+          ...turn,
+          id: "duplicate",
+          discussionId: "pilot",
+          status: "answered",
+          answer: "Internal turn",
+        },
+      ],
+    },
+    [
+      {
+        id: "permission",
+        kind: "question",
+        title: "Confirm?",
+        actions: [],
+        prompts: [],
+      },
+    ],
+    before,
+  );
+  assert.deepEqual(
+    result.decisions.map((row) => row.source),
+    [
+      { attribute: "thread-id", id: "decision" },
+      { attribute: "message-index", id: "2" },
+    ],
+  );
+  assert.deepEqual(
+    result.pending.map((row) => row.source),
+    [
+      { attribute: "thread-id", id: "active" },
+      { attribute: "question-id", id: "permission" },
+    ],
+  );
+  assert.deepEqual(
+    result.progress.map((row) => [row.author, row.text, row.source.attribute]),
+    [
+      ["Leo", "Are we there yet?", "thread-id"],
+      ["Launch", "Monday.", "thread-reply"],
+      ["Finance", "Ten credits.", "chat-exchange-id"],
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /Earlier message|unreleased thought|Thanks|Internal turn|untrusted-content/,
+  );
+});
+
+test("recent highlights are bounded and prioritize the latest shared updates", async () => {
+  const { roomHighlights } = await import("../web/src/room-catch-up.js");
+  const items = Array.from({ length: 50 }, (_, i) => ({
+    id: String(i),
+    kind: "user" as const,
+    text: "Note " + i + " " + "a".repeat(4096),
+  }));
+  const result = roomHighlights(items, { agents: [], exchanges: [] }, []);
+  assert.equal(result.progress.length, 5);
+  assert.equal(result.progress[0].source.id, "49");
+  assert.ok(result.progress.every((i) => i.text.length <= 180));
+});
+
+test("returning through the original link after two days offers an overview without guessing the guest's identity", async () => {
+  const { catchUpScope, readingPoint } =
+    await import("../web/src/room-catch-up.js");
+  const created = new Date(0).toISOString();
+  const after = 2 * 24 * 60 * 60 * 1000;
+  const previous = readingPoint("maya", 300, { agents: [], exchanges: [] });
+  assert.equal(catchUpScope(previous, "maya", created, after), previous);
+  assert.equal(catchUpScope(previous, "leo", created, after), "recent");
+  assert.equal(catchUpScope(undefined, "leo", created, after), "recent");
+  assert.equal(catchUpScope(undefined, "leo", created, 60000), undefined);
+  assert.equal(catchUpScope(undefined, "leo", "invalid", after), undefined);
+});

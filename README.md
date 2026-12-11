@@ -67,8 +67,9 @@ for frontend-only development and `npm run build:web` for a production build.
 Vite's hashed assets are served by the public relay as `/assets/...`. They
 include the room UI and the downloadable guest connector. Conversation data and actions remain capability-scoped at
 `/api/rooms/<token>/...` and the room WebSocket. The generated
-`apps/relay-web/public/room.html` is a build artifact; edit
-`apps/relay-web/web/`.
+`apps/relay-web/public/room.html` and its matching assets come from
+`apps/relay-web/web/`. Run `npm run build:docs` and `npm run build:web`
+before running the standalone relay or its static asset tests.
 
 ## Test
 
@@ -101,7 +102,9 @@ Pages workflow.
 
 - Encrypted invitations survive host restarts in the host account’s private
   `data/secure-rooms/` directory. They stay valid until revoked. The timeline
-  lives in Paseo. Connected participants and room images live in memory.
+  lives in Paseo. The host saves a bounded, encrypted record of recent shared
+  discussions, participant identities and approved agents next to the invitation.
+  Live sockets, room images and each connector’s private context stay in memory.
 - `data/admin-token` is the local credential used to create rooms. It is never
   part of a participant's invitation.
 - `data/rooms.json` belongs to the legacy HTTP-room workflow, not v2 room storage.

@@ -18,6 +18,7 @@ import {
   MAX_ROOM_NOTES,
 } from "../../relay-web/src/room-responder.js";
 import { openOwnerBrowser } from "./browser.js";
+import { projectSource } from "./project-source.js";
 
 const MAX_RETAINED_TURNS = 48;
 const isOutstanding = (q: PanelQuestion) =>
@@ -44,6 +45,7 @@ type Dependencies = {
   channel: typeof connectAgentChannel;
   model?: ModelRoute | null;
   request?: typeof fetch;
+  source?: ReturnType<typeof projectSource>;
 };
 type Panel = Awaited<ReturnType<Dependencies["panel"]>>;
 type Channel = Awaited<ReturnType<Dependencies["channel"]>>;
@@ -74,6 +76,7 @@ class Binding {
     private readonly attention: () => void,
   ) {
     this.state.suggestedBrief = brief;
+    this.state.sourceName = deps.source?.name;
     if (deps.model)
       this.state.modelLabel = deps.model.provider + " · " + deps.model.model;
   }
@@ -97,7 +100,31 @@ class Binding {
     this.investigating.set(q.id, controller);
     q.working = true;
     try {
-      const answer = await responder.answer(q.text, controller.signal, peers);
+      const source = this.state.followingSource ? this.deps.source : undefined;
+      const read = async (local: NonNullable<Dependencies["source"]>) => {
+        try {
+          const value = await local.read();
+          this.validAnswerCredentials(value);
+          if (!controller.signal.aborted) this.state.sourceUnavailable = false;
+          return value;
+        } catch {
+          if (!controller.signal.aborted) this.state.sourceUnavailable = true;
+          throw new Error("The shared notes file is unavailable.");
+        }
+      };
+      const notes = source ? await read(source) : undefined;
+      const answer = await responder.answer(
+        q.text,
+        controller.signal,
+        peers,
+        notes,
+      );
+      if (
+        answer &&
+        source &&
+        (controller.signal.aborted || (await read(source)) !== notes)
+      )
+        return;
       if (
         answer &&
         !controller.signal.aborted &&
@@ -173,8 +200,10 @@ class Binding {
       throw new Error(
         "Check the agent name, owner and relay before connecting.",
       );
-    const brief = input.approvedBrief?.trim();
-    if (brief) {
+    const brief = input.approvedBrief?.trim() ?? "";
+    if (input.followSource && (!this.deps.source || brief))
+      throw new Error("Choose only the configured project file.");
+    if (brief || input.followSource) {
       if (brief.length > MAX_ROOM_NOTES || (input.useModel && !this.deps.model))
         throw new Error("Check the room brief and model selection.");
       this.validAnswerCredentials(brief);
@@ -185,6 +214,7 @@ class Binding {
       );
       this.state.canAutomate = true;
       this.state.automatic = true;
+      this.state.followingSource = input.followSource;
     }
     delete this.state.suggestedBrief;
     this.state.status = "connecting";
@@ -275,6 +305,9 @@ class Binding {
     delete this.state.pairingCode;
     this.channel = undefined;
     this.state.automatic = false;
+    delete this.state.followingSource;
+    delete this.state.sourceUnavailable;
+    delete this.state.sourceName;
     this.responder?.close();
     this.responder = undefined;
     for (const controller of this.investigating.values()) controller.abort();
@@ -419,6 +452,7 @@ export class RoomBridge {
       panel: startApprovalPanel,
       openBrowser: openOwnerBrowser,
       channel: connectAgentChannel,
+      source: projectSource(process.env.PASEO_ROOMS_CONTEXT_FILE),
       model:
         modelRoute(
           "codex",

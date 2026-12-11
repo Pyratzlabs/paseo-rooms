@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RoomAttention, type RoomNotice } from "./room-attention";
+import {
+  catchUpScope,
+  parseReadingPoint,
+  type CatchUpScope,
+  type ReadingPoint,
+} from "./room-catch-up";
 import { validId } from "../../shared/room-attachments";
 
 import { roomAlertStorageKey } from "./secure-invite";
@@ -64,6 +70,19 @@ function desktopEnabled() {
 }
 
 export function useRoomAlerts(roomId: string | null) {
+  const [saved] = useState(() => {
+    try {
+      const key = roomAlertStorageKey(roomId, "reading-point");
+      if (key)
+        return parseReadingPoint(
+          JSON.parse(sessionStorage.getItem(key) ?? "null"),
+        );
+    } catch {
+      // Private browsing may disable storage.
+    }
+  });
+  const [returned, setReturned] = useState<CatchUpScope>();
+  const away = useRef<ReadingPoint | undefined>(undefined);
   const [notices, setNotices] = useState<RoomNotice[]>([]);
   const [enabled, setEnabled] = useState(desktopEnabled);
   const [permission, setPermission] = useState(() =>
@@ -140,18 +159,52 @@ export function useRoomAlerts(roomId: string | null) {
     }
     return tracker;
   });
+  const welcome = useCallback(
+    (member?: string, createdAt?: string) => {
+      const previous = attention.position();
+      attention.selfId = member;
+      if (!previous) attention.restore(saved);
+      if (!away.current)
+        setReturned(catchUpScope(previous ?? saved, member, createdAt));
+    },
+    [attention, saved],
+  );
   useEffect(() => {
     const savePosition = () => {
+      // The first blur is the reading position. A later pagehide must not
+      // mark background answers as read just because the socket stayed open.
+      away.current ??= attention.position();
       try {
-        const key = roomAlertStorageKey(roomId, "last-event");
-        if (key && attention.lastTimestamp !== null)
-          sessionStorage.setItem(key, String(attention.lastTimestamp));
+        if (away.current) {
+          const key = roomAlertStorageKey(roomId, "reading-point");
+          if (key) sessionStorage.setItem(key, JSON.stringify(away.current));
+        } else {
+          const key = roomAlertStorageKey(roomId, "last-event");
+          if (key && attention.lastTimestamp !== null)
+            sessionStorage.setItem(key, String(attention.lastTimestamp));
+        }
       } catch {
         /* Storage may be disabled in this tab. */
       }
     };
+    const resume = () => {
+      if (document.hidden || !document.hasFocus() || !away.current) return;
+      setReturned(away.current);
+      away.current = undefined;
+    };
+    const visibility = () => (document.hidden ? savePosition() : resume());
+    window.addEventListener("blur", savePosition);
+    window.addEventListener("focus", resume);
     window.addEventListener("pagehide", savePosition);
-    return () => window.removeEventListener("pagehide", savePosition);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.removeEventListener("blur", savePosition);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pagehide", savePosition);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", visibility);
+    };
   }, [roomId, attention]);
   const title = useRef(document.title);
   useEffect(() => {
@@ -188,5 +241,15 @@ export function useRoomAlerts(roomId: string | null) {
       setEnabled(false);
     }
   }
-  return { attention, notices, dismiss, enabled, permission, toggleDesktop };
+  return {
+    attention,
+    notices,
+    dismiss,
+    enabled,
+    permission,
+    toggleDesktop,
+    welcome,
+    returned,
+    setReturned,
+  };
 }
