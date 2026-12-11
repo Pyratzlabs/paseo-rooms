@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { validateArtifact } from "./artifact.mjs";
 import { REPOSITORY, verifyRelease } from "./release.mjs";
 import {
+  callbackFailure,
   triggerAndWait,
+  verifiedWorkflowRelease,
   workflowRelease,
 } from "../../scripts/gitlab-callback.mjs";
 import { deploymentConfig, publicHealth, shellQuote } from "./deploy.mjs";
@@ -89,6 +91,7 @@ function simulation(
   let time = 0;
   const requests = [];
   const logs = [];
+  const waits = [];
   let polls = 0;
   const fetchImpl = async (url, options) => {
     requests.push({ url, options });
@@ -111,9 +114,11 @@ function simulation(
   return {
     requests,
     logs,
+    waits,
     options: {
       fetchImpl,
       sleep: async (ms) => {
+        waits.push(ms);
         time += ms;
       },
       now: () => time,
@@ -166,7 +171,14 @@ test("missing read/job permissions never trigger a deployment", async () => {
 });
 
 test("failed, skipped, blocked and timed-out pipelines cannot report success", async () => {
-  for (const status of ["failed", "canceled", "skipped", "manual", "running"]) {
+  for (const status of [
+    "failed",
+    "canceled",
+    "skipped",
+    "manual",
+    "blocked",
+    "running",
+  ]) {
     const s = simulation([status]);
     await assert.rejects(triggerAndWait(request, s.options));
   }
@@ -181,6 +193,164 @@ test("failed, skipped, blocked and timed-out pipelines cannot report success", a
     denied.requests.filter((x) => x.options.method === "POST").length,
     1,
   );
+});
+
+test("GitHub read retries retain the latest-main and dry-run checks", async () => {
+  const env = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: sha,
+    GITHUB_TOKEN: "github-secret",
+  };
+  const s = simulation([]);
+  const visited = new Set();
+  const options = {
+    ...s.options,
+    fetchImpl: async (url, init) => {
+      assert.equal(init.redirect, "error");
+      assert.equal(init.headers.Authorization, "Bearer github-secret");
+      if (!visited.has(url)) {
+        visited.add(url);
+        return json("private upstream error", 503);
+      }
+      if (url.includes("/actions/workflows/"))
+        return json({ workflow_runs: [good] });
+      if (url.endsWith("/123")) return json(good);
+      return json({ object: { sha } });
+    },
+  };
+  assert.deepEqual(await verifiedWorkflowRelease({}, env, options), {
+    sha,
+    runId: "123",
+    dryRun: true,
+  });
+  assert.deepEqual(s.waits, [1000, 1000, 1000]);
+  assert.match(
+    s.logs.join(" "),
+    /GitHub CI run lookup.*GitHub CI run verification.*GitHub main revision check/,
+  );
+  assert.doesNotMatch(s.logs.join(" "), /private|secret/);
+  await assert.rejects(
+    verifiedWorkflowRelease({}, env, {
+      ...options,
+      fetchImpl: async (url, init) =>
+        url.endsWith("/heads/main")
+          ? json("private", 403)
+          : options.fetchImpl(url, init),
+    }),
+    /GitHub main revision check returned HTTP 403/,
+  );
+  const event = { repository: good.repository, workflow_run: good };
+  const automatic = { GITHUB_EVENT_NAME: "workflow_run" };
+  assert.equal(
+    (
+      await verifiedWorkflowRelease(event, automatic, {
+        fetchImpl: async (url) =>
+          json(url.endsWith("/123") ? good : { object: { sha } }),
+      })
+    ).dryRun,
+    false,
+  );
+  await assert.rejects(
+    verifiedWorkflowRelease(event, automatic, {
+      fetchImpl: async (url) =>
+        json(url.endsWith("/123") ? good : { object: { sha: "b".repeat(40) } }),
+    }),
+    /GitHub release verification failed/,
+  );
+});
+
+test("each GitLab read can recover without repeating the trigger", async () => {
+  const s = simulation(["success"]);
+  const seen = new Set();
+  const fetchImpl = async (url, options) => {
+    const response = await s.options.fetchImpl(url, options);
+    if (options.method === "POST" || seen.has(url)) return response;
+    seen.add(url);
+    if (url.includes("/pipelines?")) throw new Error(request.token);
+    if (url.endsWith("/99/jobs?per_page=1")) {
+      // The socket can close after successful headers but before the body.
+      response.json = async () => {
+        throw new Error("sensitive body");
+      };
+      return response;
+    }
+    if (url.endsWith("/42")) {
+      const rateLimit = json("sensitive body", 429);
+      rateLimit.headers.set("Retry-After", "3");
+      return rateLimit;
+    }
+    return json("sensitive body", 502);
+  };
+  const result = await triggerAndWait(request, {
+    ...s.options,
+    fetchImpl,
+    timeoutMs: 10000,
+  });
+  assert.equal(result.pipelineId, 42);
+  assert.deepEqual(s.waits, [1000, 1000, 3000, 1000]);
+  assert.equal(s.requests.filter((x) => x.options.method === "POST").length, 1);
+  assert.match(
+    s.logs.join(" "),
+    /read credential preflight.*job permission preflight.*pipeline status.*deployment job status/,
+  );
+  assert.doesNotMatch(s.logs.join(" "), /sensitive|secret/);
+});
+
+test("read retries stop at permanent errors, the attempt limit and the poll deadline", async () => {
+  for (const status of [401, 503]) {
+    const s = simulation(["success"], { preflightStatus: status });
+    await assert.rejects(triggerAndWait(request, s.options), (error) => {
+      assert.equal(
+        callbackFailure(error),
+        `GitLab read credential preflight returned HTTP ${status}.`,
+      );
+      return true;
+    });
+    assert.deepEqual(s.waits, status === 401 ? [] : [1000, 2000]);
+    assert.ok(s.requests.every((r) => !r.options.method));
+  }
+  const s = simulation(["success"]);
+  const fetchImpl = async (url, options) =>
+    url.endsWith("/42")
+      ? json("private", 503)
+      : s.options.fetchImpl(url, options);
+  await assert.rejects(
+    triggerAndWait(request, { ...s.options, fetchImpl }),
+    /GitLab pipeline status returned HTTP 503/,
+  );
+  assert.deepEqual(s.waits, []);
+});
+
+test("an uncertain POST is never retried and diagnostics only show safe details", async () => {
+  for (const fail of [
+    () => {
+      throw new Error(request.token);
+    },
+    () => json("sensitive body", 503),
+    () => new Response("sensitive invalid JSON"),
+  ]) {
+    const s = simulation(["success"]);
+    const fetchImpl = async (url, options) => {
+      const res = await s.options.fetchImpl(url, options);
+      return options.method === "POST" ? fail() : res;
+    };
+    await assert.rejects(
+      triggerAndWait(request, { ...s.options, fetchImpl }),
+      (error) => {
+        const line = callbackFailure(error);
+        assert.match(line, /GitLab trigger.*Check GitLab/);
+        assert.doesNotMatch(line, /sensitive|secret/);
+        return true;
+      },
+    );
+    assert.equal(
+      s.requests.filter((x) => x.options.method === "POST").length,
+      1,
+    );
+    assert.deepEqual(s.waits, []);
+  }
+  assert.doesNotMatch(callbackFailure(new Error(request.token)), /secret/);
 });
 
 const configuration = {
