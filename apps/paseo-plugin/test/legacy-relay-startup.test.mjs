@@ -106,9 +106,16 @@ test("plugin startup restores persisted legacy links from saved or dotenv keys w
     );
     runtime = module.exports;
     const store = new RelayCredentialStore({ configHome: config, env: {} });
-    const roomStatus = async () =>
-      (await fetch(`http://127.0.0.1:${relay.port}/r/persisted-test-link`))
-        .status;
+    // Probe the restored route all the way to the host. A plugin-only
+    // checkout does not have the relay's generated web client.
+    const roomStatus = async () => {
+      const response = await fetch(
+        `http://127.0.0.1:${relay.port}/api/rooms/persisted-test-link`,
+      );
+      if (response.ok) assert.equal((await response.json()).label, "Legacy");
+      else await response.body?.cancel();
+      return response.status;
+    };
     for (const source of ["legacy", "saved"]) {
       if (source === "legacy")
         await writeFile(
