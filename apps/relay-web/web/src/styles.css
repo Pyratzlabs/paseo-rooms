@@ -110,8 +110,6 @@ button {
   --accent-surface: #eadbfc;
   --action: #6427ad;
   --action-hover: #512184;
-  --room-header-background: #6427ad;
-  --room-header-secondary: #f4eaff;
   --message-surface: #eee1ff;
 }
 @media (prefers-color-scheme: dark) {
@@ -133,6 +131,9 @@ button {
   z-index: 4;
   padding: 8px;
 }
+.live-room .room-header {
+  padding-inline: var(--gutter);
+}
 .header {
   position: relative;
   display: flex;
@@ -148,22 +149,10 @@ button {
   box-shadow: var(--header-shadow);
 }
 .live-room .header {
-  background: var(--room-header-background);
-  color: #fff;
-}
-.live-room .header > .mark {
-  --room-mark-surface: #ffffff24;
-}
-.live-room .room-brand,
-.live-room .room-description,
-.live-room .connection-status {
-  color: var(--room-header-secondary);
-}
-.live-room .connection-status.live {
-  color: #c5f9dc;
-}
-.live-room .connection-status.reconnecting {
-  color: #ffe4b4;
+  max-width: var(--frame-width);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 10%, var(--surface-0)),
+    var(--header-shadow);
 }
 .header-actions {
   display: flex;
@@ -316,17 +305,11 @@ button {
     padding: 4px 9px 4px 5px;
     border: 0;
     border-radius: 999px;
-    background: #ffffff24;
+    background: var(--surface-2);
     font-weight: 650;
   }
   .participants-trigger:hover {
-    background: #ffffff36;
-  }
-  .participants-trigger:focus-visible {
-    outline-color: #fff;
-  }
-  .participants-trigger .participant-count {
-    color: #fff;
+    background: var(--accent-surface);
   }
   .participants-trigger .participant-avatar {
     width: 24px;
@@ -1039,6 +1022,12 @@ button {
   }
 }
 @media (max-width: 430px) {
+  .live-room .header {
+    column-gap: 4px;
+  }
+  .live-room .header-actions {
+    gap: 4px;
+  }
   .connection-status:not(.live) .connection-status-text {
     position: absolute;
     width: 1px;

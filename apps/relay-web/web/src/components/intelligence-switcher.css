@@ -41,21 +41,10 @@
 .intelligence-trigger[aria-expanded="true"] .intelligence-chevron {
   transform: rotate(180deg);
 }
-.live-room .intelligence-trigger,
-.live-room .intelligence-chevron {
-  color: inherit;
-}
-.live-room .intelligence-trigger:hover,
-.live-room .intelligence-trigger[aria-expanded="true"] {
-  background: #ffffff20;
-}
-.live-room .intelligence-trigger:focus-visible {
-  outline-color: #fff;
-}
 .live-room .intelligence-trigger-mark {
-  width: 23px;
-  height: 23px;
-  padding: 3px;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
   border-radius: 50%;
   background: #fff;
 }
