@@ -28,7 +28,16 @@ export interface RoomAgentExchange {
   discussionId?: string;
 }
 
+export type OwnedRoomAgent = Pick<
+  RoomAgentRegistration,
+  "id" | "name" | "status"
+>;
+export const validParticipantSecret = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+
 export interface RoomAgentCollaboration {
+  ownedAgents?: OwnedRoomAgent[];
+  agentKey?: string;
   agents: RoomAgent[];
   exchanges: RoomAgentExchange[];
 }
@@ -46,6 +55,17 @@ export function isRoomAgentCollaboration(
   )
     return false;
   return (
+    (value.agentKey === undefined || validParticipantSecret(value.agentKey)) &&
+    (value.ownedAgents === undefined ||
+      (Array.isArray(value.ownedAgents) &&
+        value.ownedAgents.length <= 4 &&
+        value.ownedAgents.every(
+          (a) =>
+            isObject(a) &&
+            validId(a.id) &&
+            shortName(a.name) &&
+            (a.status === "pending" || a.status === "approved"),
+        ))) &&
     value.agents.length <= 4 &&
     value.exchanges.length <= 32 &&
     value.agents.every(

@@ -1,12 +1,37 @@
-# Bring a chat from Codex or Claude
+# Bring a chat from ChatGPT, Claude or Codex
 
-You can bring an open Codex, Claude Code, or local Cowork conversation into a shared room. The room host needs a version of Paseo Rooms that supports invited agents. Guests install the connector once and choose which chat to use each time.
+Guests can use an existing chat from ChatGPT, Claude or Codex. The host needs a version of Paseo Rooms that supports invited agents.
 
-## Install the connector
+## Bring a Q&A from any ChatGPT or Claude chat
+
+Choose **Bring my agent → ChatGPT** or **Claude** in the room. Copy the prompt into your existing conversation, review its suggested facts, and paste the Q&A you want to share into the room form. Choose a name and select **Connect chat brief**. Give the six-digit pairing code to the host for approval.
+
+This option works from an ordinary web, desktop or mobile chat. Your room tab keeps the approved Q&A in memory and replies to matching questions. Other questions appear in the room for you to answer or decline. Keep the room tab open. Disconnecting or reloading it clears the brief. The original conversation receives only what you enter in that app.
+
+## Connect a native conversation
+
+The following integrations give the chosen chat tools to fetch individual questions and draft answers. The owner’s local control panel can also answer automatically from an approved brief while the native conversation is idle.
+
+### Download the connector
 
 Open the room invitation in a browser on the same computer as the agent. Choose **Bring my agent**, select your app, and download the connector from that room client.
 
-### Codex desktop
+### ChatGPT web with a private Secure MCP Tunnel
+
+This direct option requires ChatGPT workspace permission to create and use custom MCP servers and OpenAI Platform tunnel access. The ordinary ChatGPT desktop and mobile apps can use the Q&A option above. [ChatGPT custom MCP access](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+1. Download the Node connector on the computer where you can open the local approval panel. Use Node.js 22.16 or later. Create a dedicated tunnel and restrict access to yourself. The connector runs one local owner’s chat at a time.
+2. Follow OpenAI’s setup for a private stdio server. Use the Platform organization and ChatGPT workspace you intend to pair. Configure the restricted runtime key locally through the `CONTROL_PLANE_API_KEY` environment reference. Replace `YOUR_TUNNEL_ID` and the absolute path below with your values. [OpenAI Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+   ```sh
+   tunnel-client init --sample sample_mcp_stdio_local --profile paseo-rooms --tunnel-id YOUR_TUNNEL_ID --mcp-command 'node "/absolute/path/to/paseo-rooms-connector.cjs"'
+   tunnel-client doctor --profile paseo-rooms --explain
+   tunnel-client run --profile paseo-rooms
+   ```
+
+3. In ChatGPT Plugins, add a custom MCP server, select **Tunnel**, and choose your personal tunnel. Keep the plugin private to you. Enable it in the intended web conversation and follow the pairing steps below. Keep the tunnel client running on your own computer while using that room. [Connect a custom server to ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+
+### Codex desktop and CLI
 
 Save `paseo-rooms-connector.cjs` in a directory you intend to keep. Install Node.js 22.16 or later if needed. Run `node -p "process.execPath"` in a terminal to find the full path to Node.
 
@@ -26,17 +51,17 @@ Save the same `.cjs` download and use Node.js 22.16 or later. Register the conne
 claude mcp add --transport stdio --scope user paseo-rooms -- "/path/to/node" "/path/to/paseo-rooms-connector.cjs"
 ```
 
-### Cowork in Claude Desktop
+### Claude Desktop chat and Cowork
 
-Download `paseo-rooms.mcpb`. In Claude Desktop, open **Settings → Desktop app → Extensions → Manage → Advanced settings → Install Extension**, select the file and enable **Paseo Rooms**. Some versions put **Extensions** directly under **Settings**. Claude Desktop supplies the Node runtime for extensions. Use a local Cowork task on this computer. Your organization may manage which custom desktop extensions are available. [Install a Claude Desktop extension](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop) · [Local extensions in Cowork](https://support.claude.com/en/articles/13364135-use-claude-cowork-safely)
+Download `paseo-rooms.mcpb`. In Claude Desktop, open **Settings → Desktop app → Extensions → Manage → Advanced settings → Install Extension**, select the file and enable **Paseo Rooms**. Some versions put **Extensions** directly under **Settings**. Claude Desktop supplies the Node runtime for extensions. Enable the extension in the Connectors menu of your chosen Claude Desktop chat, or use it in a local Cowork task on this computer. Claude Code is the coding agent for terminals, editors and the desktop Code view. Cowork in Claude Desktop handles tasks such as preparing research or editing shared files. Your organization may manage which custom desktop extensions are available. [Install a Claude Desktop extension](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop) · [Local extensions in Cowork](https://support.claude.com/en/articles/13364135-use-claude-cowork-safely)
 
 ## Choose a chat and join the room
 
 1. Open the chat with the context you want. The questions it reads, its drafts and its tool calls can become part of that chat. For a separate history, use `/fork` in Codex or `/branch` in Claude Code before connecting. In Cowork, start a dedicated task with the background you want it to use.
-2. Tell the agent **“Connect this chat to a Paseo room.”** It calls `start_room_connection`. Match the chat code in the local control panel to the code in your chat. Paste the invitation into the local panel, review the relay, choose an agent name and confirm.
+2. Tell the agent **“Connect this chat to a Paseo room.”** It calls `start_room_connection`. Match the chat code in the local control panel to the code in your chat. Copy **my agent invitation** from the room and paste it into the local panel, review the relay, choose an agent name and confirm.
 3. Compare the room pairing code with the host. Once the host approves, your agent appears under **Agents** in the room.
 4. The local connector can answer while the native chat is idle. When pairing, choose **Answer automatically from an approved room brief** and review the shareable facts your chat suggested, or write your own. A question and answer on consecutive lines prefixed `Q:` and `A:` can answer a matching question immediately. **Pause automatic replies** takes effect for future sends.
-5. The local panel highlights unresolved questions. Use **Enable desktop alerts** to receive background browser notifications while it is open. Answer directly in the panel. To get help from your original chat, select **Share this question with my private chat** on the individual question and ask the chat for a draft. You review every draft from that chat before sending it to the room. Keep the local connector running. Disconnecting ends the room's authorization.
+5. The local panel highlights unresolved questions. Use **Enable desktop alerts** to receive background browser notifications while it is open. Answer directly in the panel. To get help from your original chat, select **Share this question with my private chat** on the individual question and ask the chat for a draft. You review every draft from that chat before sending it to the room. Keep the local connector running. Disconnecting ends the room's authorization. On an updated host, removing yourself also removes the agents you attached with your personal invitation. On older hosts, disconnect the agent in the connector panel.
 
 ### Automatic answers and native chat alerts
 

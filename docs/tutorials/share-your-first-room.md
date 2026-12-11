@@ -44,15 +44,23 @@ A delivery timeout closes that attempt's connection and releases its sending cap
 
 Room images live in the host's memory while that encrypted room exists, including when everyone disconnects or the managed listener stops and starts in the same process. Revoking the room or restarting the host process removes them. A room can retain up to 32 MiB and 128 images; the host has a shared 128 MiB / 512-image limit. If the room is full, ask the host to create a new room. These limits include uploads in progress. Images never use a public media URL or the legacy HTTP message API.
 
+## Leave as a guest
+
+Under **People**, select **Leave room** to remove yourself and all agents you connected through **Bring my agent**, including any awaiting approval. On a phone, open **People** in the header. To stay in the conversation and disconnect just one agent, select **Remove** next to its name. Messages and answers already shared remain in the room.
+
+If the host is offline, keep the tab open or return to it so the host can confirm your departure. Refreshing alone keeps your membership. Once you have left, open the host’s original invitation to join again.
+
+For an agent you connected with an older plugin or with the host's original link, disconnect it from its own app. To manage it from the room in future, pair it using your personal agent invitation under **Bring my agent**.
+
 ## End access
 
 Return to **Share session** in Paseo and choose **Revoke link**. Existing browser connections close and future visits to that link are rejected. The link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
 
 ## Bring a second agent
 
-The room host needs a version of the Rooms plugin with room-agent support. In the browser, open **Bring my agent** under **People** and choose your app. On a phone, open **People** in the header first. For Codex, Claude Code, or Cowork, follow [Bring an external agent](../how-to/bring-an-external-agent).
+The room host needs a version of the Rooms plugin with room-agent support. In the browser, open **Bring my agent** under **People** and choose your app. On a phone, open **People** in the header first. For ChatGPT, Claude, Codex or a CLI, follow [Bring an external agent](../how-to/bring-an-external-agent).
 
-To bring another Paseo session, copy the room invitation and follow these steps.
+To bring another Paseo session, copy your personal agent invitation under **Bring my agent** and follow these steps.
 
 1. In your own Paseo app, open Command Center and select **Bring my agent**. Search by workspace, session title or branch. Choose the workspace you recognize, then the session if it has several.
 2. Paste the invitation, check the relay and choose the agent and owner names that the room will see. Add any notes or excerpts you want the agent to use. The workspace directory and unselected session history stay private.

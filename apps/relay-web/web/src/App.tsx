@@ -24,6 +24,7 @@ import { Timeline } from "./components/Timeline";
 import { useRoomAlerts } from "./use-room-alerts";
 import { RoomNoticeBanner } from "./components/RoomNotice";
 import { Composer } from "./components/Composer";
+import { useChatBriefAgent } from "./chat-brief-agent";
 import { NameGate } from "./components/NameGate";
 import { Participants, ParticipantsMenu } from "./components/Participants";
 import type { RoomAgentCollaboration } from "../../shared/room-agents";
@@ -40,9 +41,13 @@ import {
   connectSecureRoom,
   secureInviteFromLocation,
   type SecureEvent,
+  type ParticipantControls,
 } from "./secure-room-client";
 import {
   persistSecureRoomIdentity,
+  queueRoomDeparture,
+  queueAgentRemoval,
+  forgetRoomIdentity,
   readSecureRoomIdentity,
 } from "./secure-invite";
 
@@ -62,9 +67,58 @@ function isParticipant(value: unknown): value is RoomParticipant {
 
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
+  const [identity, setIdentity] = useState(() => readSecureRoomIdentity(token));
+  const finishLeave = useCallback(() => {
+    if (token) forgetRoomIdentity(token);
+    setIdentity({ invite: null, name: null, missingInvite: false, left: true });
+  }, [token]);
+  useEffect(() => {
+    function openPastedInvitation() {
+      if (secureInviteFromLocation(token)) location.reload();
+    }
+    window.addEventListener("hashchange", openPastedInvitation);
+    return () => window.removeEventListener("hashchange", openPastedInvitation);
+  }, [token]);
+  if (identity.left)
+    return (
+      <main className="room-error">
+        <RoomMark />
+        <h1>You’ve left the room</h1>
+        <p>Open the original invitation if you want to join again.</p>
+      </main>
+    );
+  return (
+    <JoinedRoom identity={identity} token={token} finishLeave={finishLeave} />
+  );
+}
+
+function JoinedRoom({
+  identity,
+  token,
+  finishLeave,
+}: {
+  identity: ReturnType<typeof readSecureRoomIdentity>;
+  token: string | null;
+  finishLeave: () => void;
+}) {
   const alerts = useRoomAlerts(token);
   const { attention } = alerts;
-  const [identity] = useState(() => readSecureRoomIdentity(token));
+  const briefAgent = useChatBriefAgent();
+  const [participant, setParticipant] = useState<ParticipantControls>();
+  const briefQuestionId = briefAgent.pendingQuestion?.id;
+  const dismiss = alerts.dismiss;
+  useEffect(() => {
+    if (!briefQuestionId) return;
+    attention.briefQuestion(briefQuestionId);
+    return () => dismiss("brief:" + briefQuestionId);
+  }, [briefQuestionId, attention, dismiss]);
+  const resumeSecret = useRef(identity.participantSecret);
+  const [leaving, setLeaving] = useState(identity.leaving === true);
+  const departureRequested = useRef(leaving);
+  const [removing, setRemoving] = useState<string | null>(
+    identity.pendingRemoval ?? null,
+  );
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const secureInvite = useRef(identity.invite);
   const secureSession = useRef<Awaited<
     ReturnType<typeof connectSecureRoom>
@@ -106,16 +160,6 @@ export default function App() {
   useEffect(() => {
     if (secureInvite.current) persistSecureRoomIdentity(secureInvite.current);
   }, []);
-
-  useEffect(() => {
-    function openPastedInvitation() {
-      // Pasting the full URL into an existing room tab can navigate only the
-      // fragment. Load the new invitation even when the path is unchanged.
-      if (secureInviteFromLocation(token)) location.reload();
-    }
-    window.addEventListener("hashchange", openPastedInvitation);
-    return () => window.removeEventListener("hashchange", openPastedInvitation);
-  }, [token]);
 
   const scrollToLatest = useCallback((force = false) => {
     if (force) followTimeline.current = true;
@@ -242,9 +286,15 @@ export default function App() {
             onWelcome(welcome) {
               if (!isCurrent()) return;
               window.clearTimeout(welcomeTimer);
-              persistSecureRoomIdentity(invite, name);
+              resumeSecret.current = welcome.participant?.secret;
+              setParticipant(welcome.participant);
+              persistSecureRoomIdentity(invite, name, resumeSecret.current);
               retryDelay = 1000;
               setState("live");
+              if (departureRequested.current) {
+                if (!welcome.participant) finishLeave();
+                return;
+              }
               setRoom(welcome.room);
               attention.participants(
                 welcome.participants.filter(isParticipant),
@@ -263,12 +313,15 @@ export default function App() {
               continueAssistant.current = false;
             },
             onEvent(frame) {
-              if (isCurrent()) applyLiveFrame(frame);
+              if (!isCurrent()) return;
+              if (frame.type === "participant_left") finishLeave();
+              else if (!departureRequested.current) applyLiveFrame(frame);
             },
             onClose: reconnectSecure,
             onError: reconnectSecure,
           },
           attempt.signal,
+          resumeSecret.current,
         )
           .then((session) => {
             if (!isCurrent()) {
@@ -336,10 +389,87 @@ export default function App() {
     attention,
     customRelayConfirmed,
     identity.missingInvite,
+    finishLeave,
     name,
     sync,
     token,
   ]);
+
+  const readySession =
+    state === "live" && imageCache ? secureSession.current : null;
+  useEffect(() => {
+    if (!leaving || !readySession || !participant) return;
+    let active = true;
+    void readySession.leaveRoom().then(
+      () => {
+        if (active) finishLeave();
+      },
+      () => {
+        // A lost receipt may mean the host already removed us. Reconnect with
+        // the same identity to confirm departure, including after a page reload.
+        if (active) readySession.close();
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [leaving, readySession, participant, finishLeave]);
+
+  function leave() {
+    if (departureRequested.current) return;
+    departureRequested.current = true;
+    briefAgent.disconnect();
+    if (!resumeSecret.current || !token) {
+      finishLeave();
+      return;
+    }
+    queueRoomDeparture(token);
+    setLeaving(true);
+  }
+
+  const availableOwnedAgents = collaboration?.ownedAgents;
+  const stillOwnsRemoval = availableOwnedAgents?.some((a) => a.id === removing);
+  useEffect(() => {
+    if (!removing || leaving || !readySession || !room || !token) return;
+    const finish = () => {
+      queueAgentRemoval(token);
+      setRemoving(null);
+    };
+    if (!stillOwnsRemoval) {
+      finish();
+      return;
+    }
+    let active = true;
+    void readySession.removeMyAgent(removing).then(
+      () => {
+        if (active) finish();
+      },
+      (cause) => {
+        if (!active) return;
+        if (
+          cause instanceof Error &&
+          ["connection_closed", "request_timeout"].includes(cause.message)
+        ) {
+          readySession.close();
+        } else {
+          finish();
+          setRemoveError(
+            "Removal could not be confirmed. Check your agents and try again.",
+          );
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [removing, stillOwnsRemoval, leaving, readySession, room, token]);
+
+  function removeAgent(id: string) {
+    if (!token || removing || departureRequested.current) return;
+    queueAgentRemoval(token, id);
+    setRemoveError(null);
+    setRemoving(id);
+  }
 
   async function send(
     message: string,
@@ -420,6 +550,29 @@ export default function App() {
     }
   }
 
+  if (leaving)
+    return (
+      <main className="room-error" aria-live="polite">
+        <RoomMark />
+        <h1>Leaving the room…</h1>
+        <p>
+          {state === "live"
+            ? "Removing you and your connected agents."
+            : "Waiting for the host. Keep this tab open or return to it to finish leaving."}
+        </p>
+      </main>
+    );
+  if (identity.agentOnly)
+    return (
+      <main className="room-error">
+        <RoomMark />
+        <h1>This invitation is for your agent</h1>
+        <p>
+          Paste it into your agent’s connection panel. To enter as a person,
+          open the room invitation from the host.
+        </p>
+      </main>
+    );
   if (identity.missingInvite)
     return (
       <main className="room-error">
@@ -476,10 +629,15 @@ export default function App() {
       ? `[data-message-index="${items.findIndex((i) => i.id === alert.itemId)}"]`
       : alert.destination === "question"
         ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
-        : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+        : alert.destination === "brief"
+          ? `[data-brief-question-id="${CSS.escape(alert.itemId)}"]`
+          : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+  const noticeInAgents =
+    alert?.destination === "exchange" || alert?.destination === "brief";
   function showNotice() {
     if (!alert) return;
-    setShowAgents(alert.destination === "exchange");
+    setShowAgents(noticeInAgents);
+    if (alert.destination === "brief") setRecipient("");
     if (alert.agentId) setRecipient(alert.agentId);
     alerts.dismiss(alert.key);
     requestAnimationFrame(() => {
@@ -506,6 +664,11 @@ export default function App() {
   const directory = collaboration ? (
     <AgentDirectory
       agents={collaboration.agents}
+      owned={collaboration.ownedAgents ?? []}
+      remove={removeAgent}
+      removing={removing}
+      online={Boolean(readySession)}
+      removeError={removeError}
       open={(id) => {
         document
           .querySelector<HTMLElement>(".participants-popover:popover-open")
@@ -515,6 +678,19 @@ export default function App() {
       }}
     />
   ) : null;
+  const exitControl = (
+    <div className="room-exit-control">
+      <button type="button" className="room-exit-button" onClick={leave}>
+        Leave room
+      </button>
+      {Boolean(collaboration?.ownedAgents?.length) && (
+        <small>Your agents will leave with you.</small>
+      )}
+      {collaboration && !participant && state === "live" && (
+        <small>On this older host, disconnect your agent in its app.</small>
+      )}
+    </div>
+  );
   const agentView = Boolean(
     showAgents && collaboration && secureInvite.current,
   );
@@ -534,7 +710,7 @@ export default function App() {
             <RoomNoticeBanner
               notice={alert}
               selector={target}
-              inView={agentView === (alert.destination === "exchange")}
+              inView={agentView === noticeInAgents}
               count={alerts.notices.length}
               dismiss={alerts.dismiss}
               view={showNotice}
@@ -550,20 +726,35 @@ export default function App() {
           <i className="dot" aria-hidden="true" />
           <span className="connection-status-text">{liveText}</span>
         </span>
-        <ParticipantsMenu participants={participants} onMention={mentionPerson}>
+        <ParticipantsMenu
+          participants={participants}
+          selfId={participant?.id}
+          onMention={mentionPerson}
+        >
           {directory}
           {alertSettings}
+          {exitControl}
         </ParticipantsMenu>
       </RoomHeader>
       <div className="room-body">
-        <Participants participants={participants} onMention={mentionPerson}>
+        <Participants
+          participants={participants}
+          selfId={participant?.id}
+          onMention={mentionPerson}
+        >
           {directory}
           {alertSettings}
+          {exitControl}
         </Participants>
         {agentView && collaboration && secureInvite.current && (
           <AgentConversation
             data={collaboration}
-            invite={secureInvite.current}
+            invite={{
+              ...secureInvite.current,
+              ownerKey: collaboration.agentKey ?? participant?.agentKey,
+            }}
+            participantName={name}
+            briefAgent={briefAgent}
             selected={recipient}
             onSelect={setRecipient}
             onAsked={(id) => attention.requested(id)}

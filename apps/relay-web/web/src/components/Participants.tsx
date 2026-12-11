@@ -22,9 +22,11 @@ export function ParticipantAvatar({ seed }: { seed: string }) {
 
 function ParticipantList({
   participants,
+  selfId,
   onMention,
 }: {
   participants: RoomParticipant[];
+  selfId?: string;
   onMention: (name: string) => void;
 }) {
   return (
@@ -47,6 +49,9 @@ function ParticipantList({
               >
                 {participant.name}
               </button>
+              {participant.id === selfId && (
+                <small className="participant-role">You</small>
+              )}
               {participant.role === "host" && participant.name !== "Host" && (
                 <span className="participant-role">Host</span>
               )}
@@ -61,15 +66,21 @@ function ParticipantList({
 export function Participants({
   participants,
   children,
+  selfId,
   onMention,
 }: {
   participants: RoomParticipant[];
   children?: ReactNode;
+  selfId?: string;
   onMention: (name: string) => void;
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
-      <ParticipantList participants={participants} onMention={onMention} />
+      <ParticipantList
+        participants={participants}
+        selfId={selfId}
+        onMention={onMention}
+      />
       {children}
     </aside>
   );
@@ -78,10 +89,12 @@ export function Participants({
 export function ParticipantsMenu({
   participants,
   children,
+  selfId,
   onMention,
 }: {
   participants: RoomParticipant[];
   children?: ReactNode;
+  selfId?: string;
   onMention: (name: string) => void;
 }) {
   const popover = useId();
@@ -102,7 +115,11 @@ export function ParticipantsMenu({
         popover="auto"
         aria-label="People in this room"
       >
-        <ParticipantList participants={participants} onMention={onMention} />
+        <ParticipantList
+          participants={participants}
+          selfId={selfId}
+          onMention={onMention}
+        />
         {children}
       </aside>
     </>

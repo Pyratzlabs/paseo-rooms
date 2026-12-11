@@ -9,7 +9,10 @@ const host: RoomParticipant = { id: "host", name: "Host", role: "host" };
 /** Keep public display names short and unable to imitate timeline markup. */
 export function sanitizeParticipantName(raw: unknown): string | null {
   if (typeof raw !== "string" || /[\n\r]/.test(raw)) return null;
-  const name = raw.replace(/[\[\]]/g, "").trim().slice(0, 40);
+  const name = raw
+    .replace(/[\[\]]/g, "")
+    .trim()
+    .slice(0, 40);
   return name.length > 0 ? name : null;
 }
 
@@ -29,13 +32,13 @@ export class RoomPresence<Socket extends object> {
   private nextId = 1;
   private participants = new Map<Socket, RoomParticipant>();
 
-  join(socket: Socket, rawName: unknown): boolean {
+  join(socket: Socket, rawName: unknown, memberId?: string): boolean {
     const name = sanitizeParticipantName(rawName);
     if (!name) return false;
     const existing = this.participants.get(socket);
     if (existing) return false;
     this.participants.set(socket, {
-      id: `participant-${this.nextId++}`,
+      id: memberId ?? `participant-${this.nextId++}`,
       name,
       role: "collaborator",
     });
@@ -43,10 +46,18 @@ export class RoomPresence<Socket extends object> {
   }
 
   leave(socket: Socket): boolean {
-    return this.participants.delete(socket);
+    const departing = this.participants.get(socket);
+    if (!departing) return false;
+    this.participants.delete(socket);
+    // A resumed browser can overlap its previous connection. Only broadcast a
+    // departure once all connections for the same participant have closed.
+    return ![...this.participants.values()].some((p) => p.id === departing.id);
   }
 
   list(): RoomParticipant[] {
-    return [host, ...this.participants.values()];
+    const unique = new Map(
+      [...this.participants.values()].map((p) => [p.id, p]),
+    );
+    return [host, ...unique.values()];
   }
 }

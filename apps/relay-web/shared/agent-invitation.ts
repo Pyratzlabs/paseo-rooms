@@ -14,6 +14,7 @@ export function parseAgentInvitation(raw: string, defaultRelay: string) {
   const params = new URLSearchParams(url.hash.slice(1));
   const secret = params.get("i") ?? "";
   const key = params.get("hp") ?? "";
+  const ownerKey = params.get("owner");
   const relay = normalizeRelayOrigin(params.get("relay") ?? defaultRelay);
   if (
     !normalizeRelayOrigin(url.origin) ||
@@ -22,9 +23,11 @@ export function parseAgentInvitation(raw: string, defaultRelay: string) {
     !relay ||
     !routeId ||
     params.get("v") !== "2" ||
+    (ownerKey !== null &&
+      (ownerKey !== secret || !/^[A-Za-z0-9_-]{43}$/.test(ownerKey))) ||
     !/^[A-Za-z0-9_-]{43}$/.test(secret) ||
     !/^[A-Za-z0-9+/]{43}=$/.test(key)
   )
     throw new Error("invalid_invitation");
-  return { routeId, secret, key, relay };
+  return { routeId, secret, key, relay, ...(ownerKey ? { ownerKey } : {}) };
 }

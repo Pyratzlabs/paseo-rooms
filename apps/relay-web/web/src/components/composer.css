@@ -12,9 +12,7 @@
   border: 1px solid var(--border);
   border-radius: 23px;
   background: var(--surface-0);
-  box-shadow:
-    0 10px 24px rgb(24 17 34 / 0.06),
-    0 1px 3px rgb(24 17 34 / 0.05);
+  box-shadow: 0 10px 25px rgb(0 0 0 / 0.24);
 }
 
 .composer-input {
@@ -211,12 +209,6 @@
   width: min(120px, 100%);
   height: 8px;
   accent-color: var(--action);
-}
-
-@media (prefers-color-scheme: dark) {
-  .composer-surface {
-    box-shadow: 0 10px 25px rgb(0 0 0 / 0.24);
-  }
 }
 
 @media (max-width: 540px) {

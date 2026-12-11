@@ -104,7 +104,7 @@ The host keeps the following state for a v2 room:
 routeId       32 random bytes, base64url encoded
 inviteSecret  32 random bytes
 hostTransport fresh Curve25519 keypair
-members       live participant records only
+members       process-local participant records and agent ownership
 ```
 
 After relay admission, the host atomically stores the route (including its
@@ -175,8 +175,8 @@ mode remains unambiguous. The outer WebSocket wrapper remains text JSON.
 
 4. The host checks the active invite in constant time, bounds and validates all
    fields, and rejects replayed `joinAttemptId` values. A new join obtains a
-   random `memberId`. V2.0 treats reconnect as a new session; resumable
-   membership is deferred until its state and replay rules are implemented.
+   fresh per-socket `memberId`. A browser advertising `participantControls`
+   can also resume its participant identity as described below.
 5. The host sends encrypted `Welcome` with `{ sessionId, memberId,
 nextClientSeq, room, history, participants, working }`. Receipt and
    successful decryption of this record authenticates the host to the browser.
@@ -224,12 +224,20 @@ browser creates a new WebSocket and encrypted channel and rejoins from the
 invitation. The host returns a bounded fresh snapshot followed by subsequent
 events. Explicit removal and room revocation invalidate their in-memory state.
 
+### Participant ownership and departure
+
+A browser that requests `participantControls` receives a private `participant` object containing its presence `id`, a resumption `secret` and an `agentKey`. On reload or reconnect the browser sends its stored `participantSecret` in the encrypted join. The host can restore that identity and its agent associations across socket changes. After a host process restart it issues a fresh identity. The host keeps at most 512 participant records per room and reclaims disconnected records with no attached agent when necessary.
+
+The browser's **Bring my agent** link uses the single-use `agentKey` in both the invitation fragment's `i` and `owner` fields. The connector sends it as `inviteSecret` and `ownerKey` in `join_agent`. Its authority is limited to requesting admission for that room participant. The host takes the owner's display name from the participant record and rotates the key at registration. Subsequent private collaboration updates carry the owner's new key and their pending or approved `ownedAgents`. The ordinary room invitation keeps its own secret, and the browser resumption secret stays out of both links.
+
+On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentId}` disconnects one owned agent. `leave_room` with `{requestId}` revokes the participant identity and its agent key and disconnects all its pending and approved agents. Outstanding turns close. The initiating socket receives a response and closes. Other sockets using that identity receive `participant_left` and close. A reconnect with a retired credential receives the same terminal event. The regular room invitation remains available for an explicit new join.
+
 ### Optional room agents
 
 A room can admit a separate encrypted connection from a teammate’s Paseo
 plugin. The plugin chooses the local source session. A connector sends
 `join_agent` as its first encrypted record, with the invitation secret,
-join attempt ID, agent display name and owner display name. Older hosts
+join attempt ID, agent display name, owner display name and, for an owner-bound link, its `ownerKey`. Legacy invitations without an owner key require host or connector controls to disconnect the agent. Older hosts
 reject this record. An agent connection must never retry as a browser guest.
 
 The host assigns a fresh connection ID and sends `agent_welcome` with that

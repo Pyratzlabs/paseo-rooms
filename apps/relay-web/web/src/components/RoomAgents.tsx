@@ -5,36 +5,84 @@ import type {
 } from "../../../shared/room-agents";
 import { MAX_AGENT_QUESTION } from "../../../shared/room-agents";
 import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
+import type { ChatBriefAgent } from "../chat-brief-agent";
 import { RoomLink } from "./RoomLink";
 import { ParticipantAvatar } from "./Participants";
 import "./room-agents.css";
 
 export function AgentDirectory({
   agents,
+  owned,
+  removing,
+  online,
+  removeError,
+  remove,
   open,
 }: {
   agents: RoomAgent[];
+  owned: NonNullable<RoomAgentCollaboration["ownedAgents"]>;
+  removing: string | null;
+  online: boolean;
+  removeError: string | null;
+  remove: (id: string) => void;
   open: (id?: string) => void;
 }) {
+  const removeButton = (id: string, name: string) => (
+    <button
+      className="agent-remove"
+      type="button"
+      aria-label={`Remove ${name} from room`}
+      disabled={removing !== null}
+      onClick={() => remove(id)}
+    >
+      {removing === id
+        ? online
+          ? "Removing…"
+          : "Queued for removal"
+        : "Remove"}
+    </button>
+  );
   return (
     <section className="agent-directory" aria-label="Room agents">
       <div className="participants-heading">
         Agents <span className="participant-count">{agents.length}</span>
       </div>
       {agents.map((agent) => (
-        <button
-          type="button"
-          className="agent-directory-row"
-          key={agent.id}
-          onClick={() => open(agent.id)}
-        >
-          <ParticipantAvatar seed={agent.id} />
-          <span>
-            <bdi>{agent.name}</bdi>
-            <small>{agent.ownerName}</small>
-          </span>
-        </button>
+        <div className="directory-entry" key={agent.id}>
+          <button
+            type="button"
+            className="agent-directory-row"
+            onClick={() => open(agent.id)}
+          >
+            <ParticipantAvatar seed={agent.id} />
+            <span>
+              <bdi>{agent.name}</bdi>
+              <small>{agent.ownerName}</small>
+            </span>
+          </button>
+          {owned.some((a) => a.id === agent.id) &&
+            removeButton(agent.id, agent.name)}
+        </div>
       ))}
+      {owned
+        .filter((agent) => agent.status === "pending")
+        .map((agent) => (
+          <div className="directory-entry" key={agent.id}>
+            <div className="agent-directory-row">
+              <ParticipantAvatar seed={agent.id} />
+              <span>
+                <bdi>{agent.name}</bdi>
+                <small>Awaiting approval</small>
+              </span>
+            </div>
+            {removeButton(agent.id, agent.name)}
+          </div>
+        ))}
+      {removeError && (
+        <p role="alert" className="agent-context-note">
+          {removeError}
+        </p>
+      )}
       <button className="agent-link" type="button" onClick={() => open()}>
         <span aria-hidden="true">＋</span> Bring my agent
       </button>
@@ -47,6 +95,8 @@ export function AgentConversation({
   onSelect,
   onAsked,
   invite,
+  participantName,
+  briefAgent,
   session,
   enabled,
   back,
@@ -56,6 +106,8 @@ export function AgentConversation({
   onSelect: (id: string) => void;
   onAsked: (id: string) => void;
   invite: SecureInvite;
+  participantName: string;
+  briefAgent: ChatBriefAgent;
   session: SecureRoomSession | null;
   enabled: boolean;
   back: () => void;
@@ -114,7 +166,12 @@ export function AgentConversation({
         {data.agents.length === 0 && (
           <p>Bring an agent to ask it a question here.</p>
         )}
-        <RoomLink invite={invite} expanded={!selected} />
+        <RoomLink
+          invite={invite}
+          participantName={participantName}
+          briefAgent={briefAgent}
+          expanded={!selected}
+        />
         {data.exchanges.map((x) => (
           <article
             key={x.id}

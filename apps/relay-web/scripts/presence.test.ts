@@ -44,3 +44,17 @@ test("only a bounded, display-safe hello frame creates presence", () => {
   assert.equal(parsePresenceHello('{"type":"message","name":"Thomas"}'), null);
   assert.equal(parsePresenceHello("not json"), null);
 });
+
+test("overlapping connections share one roster entry and one departure", () => {
+  const presence = new RoomPresence<object>();
+  const first = {};
+  const resumed = {};
+  const different = {};
+  presence.join(first, "Alex", "owner");
+  presence.join(resumed, "Alex", "owner");
+  presence.join(different, "Alex", "bystander");
+  assert.deepEqual(presence.list().map((p) => p.id), ["host", "owner", "bystander"]);
+  assert.equal(presence.leave(first), false);
+  assert.equal(presence.leave(resumed), true);
+  assert.deepEqual(presence.list().map((p) => p.id), ["host", "bystander"]);
+});

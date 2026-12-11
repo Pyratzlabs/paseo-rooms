@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
   persistSecureRoomIdentity,
+  forgetRoomIdentity,
+  queueRoomDeparture,
+  queueAgentRemoval,
   readSecureRoomIdentity,
 } from "../web/src/secure-invite.js";
 
@@ -164,4 +167,30 @@ test("a blocked storage write or history update leaves the original fragment usa
   assert.equal(url.hash, fragment);
   assert.deepEqual(readSecureRoomIdentity(routeId).invite, invite);
   assert.equal(storage.size, 0);
+});
+
+test("offline member actions survive refresh; confirmed leave wipes this history entry", (t) => {
+  const { storage, url, history } = browser(t);
+  const { invite } = readSecureRoomIdentity(routeId);
+  assert.ok(invite);
+  const secret = "m".repeat(43);
+  persistSecureRoomIdentity(invite, "Ada", secret);
+  assert.equal(readSecureRoomIdentity(routeId).participantSecret, secret);
+  assert.equal(JSON.stringify(history.state).includes(secret), false);
+  queueAgentRemoval(routeId, "agent_1234567890123456");
+  queueRoomDeparture(routeId);
+  persistSecureRoomIdentity(invite, "Ada", secret);
+  assert.equal(readSecureRoomIdentity(routeId).leaving, true);
+  assert.equal(
+    readSecureRoomIdentity(routeId).pendingRemoval,
+    "agent_1234567890123456",
+  );
+  forgetRoomIdentity(routeId);
+  assert.equal(storage.size, 0);
+  assert.equal(readSecureRoomIdentity(routeId).left, true);
+  url.hash = fragment;
+  assert.equal(readSecureRoomIdentity(routeId).left, undefined);
+  assert.equal(readSecureRoomIdentity(routeId).name, null);
+  url.hash += "&owner=" + "a".repeat(43);
+  assert.equal(readSecureRoomIdentity(routeId).agentOnly, true);
 });

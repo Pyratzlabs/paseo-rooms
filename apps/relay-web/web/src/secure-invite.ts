@@ -1,3 +1,4 @@
+import { validParticipantSecret } from "../../shared/room-agents.js";
 import { isObject, validId } from "../../shared/room-attachments.js";
 import { isProtectedRoomRoute } from "../../src/relay/protocol.js";
 import { sanitizeDisplayName } from "./name.js";
@@ -8,6 +9,7 @@ import {
 } from "./secure-room-client.js";
 
 const HISTORY_KEY = "paseoRoomsInviteEntry";
+const LEFT_KEY = "paseoRoomsLeft";
 
 interface InviteEntry {
   id: string;
@@ -19,6 +21,11 @@ interface RoomIdentity {
   invite: SecureInvite | null;
   name: string | null;
   missingInvite: boolean;
+  participantSecret?: string;
+  leaving?: boolean;
+  pendingRemoval?: string;
+  agentOnly?: boolean;
+  left?: boolean;
 }
 
 function currentPath(): string {
@@ -67,7 +74,7 @@ function sameInvite(left: SecureInvite | null, right: SecureInvite): boolean {
 
 function readStoredIdentity(
   entry: InviteEntry,
-): { invite: SecureInvite; name: string | null } | null {
+): Omit<RoomIdentity, "missingInvite"> | null {
   const raw = sessionStorage.getItem(storageKey(entry));
   if (!raw) return null;
   const stored: unknown = JSON.parse(raw);
@@ -88,6 +95,13 @@ function readStoredIdentity(
       : null;
   if (invite.relayOrigin !== undefined && !relayOrigin) return null;
   return {
+    ...(validParticipantSecret(stored.participantSecret)
+      ? { participantSecret: stored.participantSecret }
+      : {}),
+    ...(validId(stored.pendingRemoval)
+      ? { pendingRemoval: stored.pendingRemoval }
+      : {}),
+    ...(stored.leaving === true ? { leaving: true } : {}),
     invite: {
       routeId: entry.routeId,
       inviteSecret: invite.inviteSecret,
@@ -102,9 +116,13 @@ function readStoredIdentity(
 export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
   if (!routeId) return { invite: null, name: null, missingInvite: false };
   if (hasFragment()) {
+    if (new URLSearchParams(location.hash.slice(1)).has("owner"))
+      return { invite: null, name: null, missingInvite: true, agentOnly: true };
     const invite = secureInviteFromLocation(routeId);
     return { invite, name: null, missingInvite: !invite };
   }
+  if (isObject(history.state) && history.state[LEFT_KEY] === routeId)
+    return { invite: null, name: null, missingInvite: false, left: true };
   const entry = currentEntry(routeId);
   if (!entry)
     return {
@@ -125,6 +143,7 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
 export function persistSecureRoomIdentity(
   invite: SecureInvite,
   name?: string,
+  participantSecret?: string,
 ): void {
   try {
     const acceptedName = name === undefined ? null : sanitizeDisplayName(name);
@@ -135,7 +154,13 @@ export function persistSecureRoomIdentity(
       if (!stored || !sameInvite(stored.invite, invite)) return;
       sessionStorage.setItem(
         storageKey(entry),
-        JSON.stringify({ path: entry.path, invite, name: acceptedName }),
+        JSON.stringify({
+          path: entry.path,
+          ...stored,
+          invite,
+          name: acceptedName,
+          participantSecret,
+        }),
       );
       return;
     }
@@ -151,6 +176,7 @@ export function persistSecureRoomIdentity(
       path: entry.path,
       invite,
       name: acceptedName,
+      participantSecret,
     });
     sessionStorage.setItem(key, persisted);
     if (sessionStorage.getItem(key) !== persisted) return;
@@ -160,7 +186,11 @@ export function persistSecureRoomIdentity(
     const state: unknown = history.state;
     try {
       history.replaceState(
-        { ...(isObject(state) ? state : {}), [HISTORY_KEY]: entry },
+        {
+          ...(isObject(state) ? state : {}),
+          [LEFT_KEY]: undefined,
+          [HISTORY_KEY]: entry,
+        },
         "",
         entry.path,
       );
@@ -169,5 +199,57 @@ export function persistSecureRoomIdentity(
     }
   } catch {
     // The current page can still use its invite when storage is disabled.
+  }
+}
+
+/** Queue only an explicit action on this tab’s host-issued membership. */
+function updateRoomExitState(
+  routeId: string,
+  change: { leaving?: true; pendingRemoval?: string },
+) {
+  try {
+    const entry = currentEntry(routeId);
+    if (!entry) return;
+    const saved = readStoredIdentity(entry);
+    if (saved)
+      sessionStorage.setItem(
+        storageKey(entry),
+        JSON.stringify({ ...saved, ...change, path: entry.path }),
+      );
+  } catch {
+    // The open page can still complete the request if storage is unavailable.
+  }
+}
+
+export function queueRoomDeparture(routeId: string) {
+  updateRoomExitState(routeId, { leaving: true });
+}
+export function queueAgentRemoval(routeId: string, id?: string) {
+  updateRoomExitState(routeId, { pendingRemoval: id });
+}
+
+export function forgetRoomIdentity(routeId: string) {
+  const entry = currentEntry(routeId);
+  try {
+    if (entry) {
+      for (const kind of ["last-event", "questions"] as const) {
+        const key = roomAlertStorageKey(routeId, kind);
+        if (key) sessionStorage.removeItem(key);
+      }
+      sessionStorage.removeItem(storageKey(entry));
+    }
+  } catch {
+    /* Still mark the history entry as closed. */
+  }
+  const state: Record<string, unknown> = {
+    ...(isObject(history.state) ? history.state : {}),
+    [LEFT_KEY]: routeId,
+  };
+  delete state[HISTORY_KEY];
+  // Strip any invite fragment even if the earlier storage write was unavailable.
+  try {
+    history.replaceState(state, "", currentPath());
+  } catch {
+    /* In-memory fallback. */
   }
 }

@@ -238,3 +238,40 @@
 .message-copy textarea {
   width: 100%;
 }
+
+.directory-entry {
+  display: grid;
+  justify-items: start;
+}
+.directory-entry .agent-remove {
+  margin-inline-start: calc(34px + 0.5rem);
+  font-size: 0.75rem;
+}
+.agent-remove,
+.room-exit-button {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  padding: 0.35rem 0;
+}
+.agent-remove:hover,
+.room-exit-button:hover {
+  color: var(--danger);
+  text-decoration: underline;
+}
+.agent-remove:disabled {
+  opacity: 0.65;
+}
+.room-exit-control {
+  display: grid;
+  justify-items: start;
+  gap: 0.15rem;
+  margin-top: 1.15rem;
+}
+.room-exit-control small {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}

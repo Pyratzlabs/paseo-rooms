@@ -11,7 +11,7 @@ import { projectTimeline, type DisplayItem } from "./timeline.js";
 export type RoomNotice = {
   key: string;
   label: string;
-  destination: "message" | "question" | "exchange";
+  destination: "message" | "question" | "exchange" | "brief";
   itemId: string;
   agentId?: string;
 };
@@ -47,6 +47,14 @@ export class RoomAttention {
   }
   private notify(notice: RoomNotice) {
     if (this.remember(notice.key)) this.emit(notice);
+  }
+  briefQuestion(id: string) {
+    this.notify({
+      key: "brief:" + id,
+      label: "Your chat brief needs your answer.",
+      destination: "brief",
+      itemId: id,
+    });
   }
   requested(id: string) {
     this.own.add(id);

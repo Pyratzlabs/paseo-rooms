@@ -6,24 +6,11 @@ export function MermaidDiagram({ source }: { source: string }) {
     source: string;
     svg: string | null;
   } | null>(null);
-  const [dark, setDark] = useState(
-    () =>
-      typeof matchMedia === "function" &&
-      matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-  useEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => setDark(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
   useEffect(() => {
     let canceled = false;
     setResult(null);
     void import("../mermaid")
-      .then(({ renderMermaid }) =>
-        renderMermaid(`room-diagram-${id}`, source, dark),
-      )
+      .then(({ renderMermaid }) => renderMermaid(`room-diagram-${id}`, source))
       .then(
         (svg) => {
           if (!canceled) setResult({ source, svg });
@@ -35,7 +22,7 @@ export function MermaidDiagram({ source }: { source: string }) {
     return () => {
       canceled = true;
     };
-  }, [id, source, dark]);
+  }, [id, source]);
   const current = result?.source === source ? result : null;
   return (
     <section className="mermaid-diagram" aria-label="Mermaid diagram">

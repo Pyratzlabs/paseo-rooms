@@ -4,11 +4,13 @@ import {
   MAX_AGENT_ANSWER,
   MAX_AGENT_QUESTION,
   type RoomAgentExchange,
+  type OwnedRoomAgent,
   type RoomAgentRegistration,
   type RoomAgentCollaboration,
 } from "../shared/room-agents.js";
 
 type Connector = {
+  ownerId?: string;
   registration: RoomAgentRegistration;
   send(kind: string, payload: unknown): void;
   close(): void;
@@ -54,6 +56,16 @@ export class RoomAgents {
     return Array.from(this.connectors.values(), (c) => ({ ...c.registration }));
   }
 
+  ownedBy(ownerId: string): OwnedRoomAgent[] {
+    return [...this.connectors.values()]
+      .filter((c) => c.ownerId === ownerId)
+      .map(({ registration: { id, name, status } }) => ({ id, name, status }));
+  }
+
+  removeOwned(id: string, ownerId: string): boolean {
+    return this.connectors.get(id)?.ownerId === ownerId && this.remove(id);
+  }
+
   snapshot(): RoomAgentCollaboration {
     return {
       agents: this.registrations()
@@ -69,6 +81,7 @@ export class RoomAgents {
     ownerName: string,
     send: Connector["send"],
     close: Connector["close"],
+    ownerId?: string,
   ): RoomAgentRegistration {
     if (this.connectors.size >= 4) throw new Error("agent_limit");
     const registration: RoomAgentRegistration = {
@@ -82,7 +95,13 @@ export class RoomAgents {
       () => this.remove(id),
       APPROVAL_TIMEOUT,
     );
-    this.connectors.set(id, { registration, send, close, approvalTimer });
+    this.connectors.set(id, {
+      registration,
+      send,
+      close,
+      approvalTimer,
+      ownerId,
+    });
     this.admission?.(registration, true);
     return registration;
   }
@@ -109,7 +128,7 @@ export class RoomAgents {
     for (const exchange of this.active.values()) {
       if (exchange.first === c || exchange.second === c) this.end(exchange);
     }
-    if (c.registration.status === "approved") this.changed();
+    if (c.registration.status === "approved" || c.ownerId) this.changed();
   }
 
   remove(id: string): boolean {

@@ -10,9 +10,31 @@ import {
   roomAgents,
 } from "../src/secure-room.js";
 import type { RoomSocket } from "../src/relay-client.js";
+import { RoomMembers } from "../src/room-members.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+test("room churn preserves connected and agent-owning memberships and never revives a retired credential", () => {
+  const members = new RoomMembers();
+  const agentOwners = new Set<string>();
+  const join = (secret?: string) =>
+    members.join("Alex", secret, (id) => agentOwners.has(id));
+  const connected = join()!;
+  const owner = join()!;
+  const retired = join()!;
+  const idle = join()!;
+  agentOwners.add(owner.id);
+  owner.connections = 0;
+  idle.connections = 0;
+  members.leave(retired);
+  for (let i = 0; i < 1024; i++) join()!.connections = 0;
+  assert.equal(join(connected.secret), connected);
+  assert.equal(join(owner.secret), owner);
+  assert.equal(join(retired.secret), null);
+  assert.equal(join(idle.secret), null);
+  assert.notEqual(join()!.id, idle.id);
+});
 type SecureRoomDeps = NonNullable<Parameters<typeof openSecureRoomSocket>[4]>;
 type AnswerQuestion = Parameters<typeof openSecureRoomSocket>[3];
 
@@ -856,6 +878,7 @@ async function imageTestGuest(
   name = "Alice",
   answerQuestion: AnswerQuestion = async () => true,
   roomAgents = false,
+  membership?: { secret?: string; departed?: boolean },
 ) {
   const [server, browser] = socketPair(),
     received = receivedRecords();
@@ -893,7 +916,9 @@ async function imageTestGuest(
         joinAttemptId: random(),
         inviteSecret: room.inviteSecret,
         displayName: name,
+        ...(membership?.secret && { participantSecret: membership.secret }),
         capabilities: {
+          ...(membership && { participantControls: true }),
           "room-images-v1": true,
           ...(roomAgents && { roomAgents }),
         },
@@ -901,7 +926,10 @@ async function imageTestGuest(
     ).buffer,
   );
   const welcome = await received.next();
-  assert.equal(welcome.kind, "welcome");
+  assert.equal(
+    welcome.kind,
+    membership?.departed ? "participant_left" : "welcome",
+  );
   async function request(kind: string, payload: Record<string, unknown>) {
     const requestId = random();
     await channel.send(
@@ -924,6 +952,171 @@ async function imageTestGuest(
   }
   return { server, browser, channel, received, welcome, request };
 }
+
+test(
+  "participants remove only their own agents and explicit departure revokes bound invitations across reconnects",
+  { timeout: 8000 },
+  async () => {
+    const room = createRoom("membership", "Launch");
+    const otherRoom = createRoom("membership", "Other room");
+    const fake = fakeDependencies();
+    const join = (options?: { secret?: string; departed?: boolean }) =>
+      imageTestGuest(
+        room,
+        fake.deps,
+        "Alex",
+        async () => true,
+        true,
+        options ?? {},
+      );
+    const membershipOf = (guest: Awaited<ReturnType<typeof join>>) =>
+      guest.welcome.payload.participant as {
+        id: string;
+        secret: string;
+        agentKey: string;
+      };
+    const waitRecord = async (
+      records: ReturnType<typeof receivedRecords>,
+      kind: string,
+    ) => {
+      let record;
+      do record = await records.next();
+      while (record.kind !== kind);
+      return record.payload;
+    };
+    async function attach(
+      agentKey: string,
+      accepted = true,
+      target = room,
+      includeOwner = true,
+    ) {
+      const [server, browser] = socketPair(),
+        records = receivedRecords();
+      const opened = openSecureRoomSocket(
+        `/v2/rooms/${target.token}/ws`,
+        server,
+        () => true,
+        async () => false,
+        fake.deps,
+      );
+      const channel = await createClientChannel(
+        browserTransport(browser),
+        target.hostPublicKey,
+        {
+          onmessage: records.onmessage,
+          onerror() {},
+        },
+      );
+      await opened;
+      await channel.send(
+        encoder.encode(
+          JSON.stringify({
+            v: 2,
+            kind: "join_agent",
+            displayName: "Billing",
+            ownerName: "Impersonated owner",
+            inviteSecret: agentKey,
+            ...(includeOwner && { ownerKey: agentKey }),
+            joinAttemptId: crypto.randomUUID(),
+          }),
+        ).buffer,
+      );
+      if (!accepted) {
+        await waitFor(() => browser.closed);
+        return { id: "", browser };
+      }
+      const welcome = await waitRecord(records, "agent_welcome");
+      return { id: welcome.agentId as string, browser };
+    }
+
+    try {
+      const owner = await join(),
+        other = await join();
+      const original = membershipOf(owner),
+        stranger = membershipOf(other);
+      assert.notEqual(stranger.id, original.id);
+      assert.notEqual(stranger.secret, original.secret);
+      assert.ok(
+        (owner.welcome.payload.participants as { id: string }[]).some(
+          (p) => p.id === original.id,
+        ),
+      );
+      await attach(original.agentKey, false, otherRoom);
+      await attach(original.agentKey, false, room, false);
+      const first = await attach(original.agentKey);
+      await attach(original.agentKey, false);
+      const owned = await waitRecord(owner.received, "collaboration");
+      assert.deepEqual(owned.ownedAgents, [
+        { id: first.id, name: "Billing", status: "pending" },
+      ]);
+      assert.notEqual(owned.agentKey, original.agentKey);
+      const bystander = await waitRecord(other.received, "collaboration");
+      assert.deepEqual(bystander.ownedAgents, []);
+      assert.equal(bystander.agentKey, stranger.agentKey);
+      assert.equal(roomAgents(room).registrations()[0].ownerName, "Alex");
+      assert.equal(
+        (await other.request("remove_my_agent", { agentId: first.id })).ok,
+        false,
+      );
+      const second = await attach(owned.agentKey as string);
+      roomAgents(room).approve(first.id);
+      roomAgents(room).ask(first.id, "When?", "Host");
+      owner.channel.close();
+      const restored = await join({ secret: original.secret });
+      assert.equal(membershipOf(restored).id, original.id);
+      const snapshot = restored.welcome.payload.collaboration as {
+        ownedAgents: { id: string; status: string }[];
+      };
+      assert.deepEqual(
+        snapshot.ownedAgents.map(({ id, status }) => [id, status]),
+        [
+          [first.id, "approved"],
+          [second.id, "pending"],
+        ],
+      );
+      assert.equal(
+        (await restored.request("remove_my_agent", { agentId: first.id })).ok,
+        true,
+      );
+      assert.ok(first.browser.closed);
+      assert.equal(
+        roomAgents(room).snapshot().exchanges.at(-1)?.status,
+        "closed",
+      );
+      assert.equal(second.browser.closed, false);
+      const sibling = await join({ secret: original.secret });
+      const lastKey = membershipOf(sibling).agentKey;
+      const third = await attach(lastKey);
+      roomAgents(room).approve(third.id);
+      const ownByOther = await attach(stranger.agentKey);
+      assert.equal((await restored.request("leave_room", {})).ok, true);
+      await waitRecord(sibling.received, "participant_left");
+      assert.ok(second.browser.closed && third.browser.closed);
+      assert.equal(ownByOther.browser.closed, false);
+      assert.equal(other.browser.closed, false);
+      assert.deepEqual(
+        roomAgents(room)
+          .registrations()
+          .map((r) => r.id),
+        [ownByOther.id],
+      );
+      await attach(lastKey, false);
+      await join({ secret: original.secret, departed: true });
+      const fresh = await join();
+      assert.notEqual(membershipOf(fresh).id, original.id);
+      assert.deepEqual(
+        (fresh.welcome.payload.collaboration as { ownedAgents: unknown[] })
+          .ownedAgents,
+        [],
+      );
+    } finally {
+      closeSecureRoom(room.token);
+      closeSecureRoom(otherRoom.token);
+      deleteRoom(room.token);
+      deleteRoom(otherRoom.token);
+    }
+  },
+);
 
 test("accepted host mentions target its chat exactly once across retries", async () => {
   const agentId = "host-attention";
