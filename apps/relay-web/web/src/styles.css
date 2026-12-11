@@ -433,6 +433,32 @@ button {
   border-radius: 17px;
   background: var(--message-surface);
 }
+.message-author {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 5px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-0) 58%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.message-author bdi {
+  min-width: 0;
+}
+.message-author .participant-avatar {
+  width: 18px;
+  height: 18px;
+}
+.message-author .participant-avatar img {
+  width: 10px;
+  height: 13px;
+}
 .assistant-message {
   width: 100%;
   align-self: flex-start;

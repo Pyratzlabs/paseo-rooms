@@ -2,8 +2,8 @@ import { useId } from "react";
 import type { RoomParticipant } from "../api";
 import egg from "./participant-egg.svg";
 
-function ParticipantAvatar({ id }: { id: string }) {
-  const tint = [...id].reduce(
+export function ParticipantAvatar({ seed }: { seed: string }) {
+  const tint = [...seed].reduce(
     (value, character) => (value * 31 + character.charCodeAt(0)) % 24,
     0,
   );
@@ -34,7 +34,7 @@ function ParticipantList({
       <ul className="participant-list">
         {participants.map((participant) => (
           <li key={participant.id}>
-            <ParticipantAvatar id={participant.id} />
+            <ParticipantAvatar seed={participant.id} />
             <span className="participant-label">
               <span className="participant-name" title={participant.name}>
                 {participant.name}
@@ -76,7 +76,7 @@ export function ParticipantsMenu({
         popoverTarget={popover}
         aria-label={`People in this room (${participants.length})`}
       >
-        <ParticipantAvatar id="room-people" />
+        <ParticipantAvatar seed="room-people" />
         <span className="participant-count">{participants.length}</span>
       </button>
       <aside
