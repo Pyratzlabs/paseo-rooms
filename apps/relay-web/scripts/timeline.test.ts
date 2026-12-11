@@ -128,3 +128,39 @@ test("user image metadata upserts exact message IDs without merging identical te
   assert.equal((items[2] as { text: string }).text, "Hello world");
   assert.deepEqual((items[0] as { images: unknown[] }).images, [image]);
 });
+
+test("room-only threads keep their original place among reconnected history and streamed updates", async () => {
+  const { withThreads, projectStream } = await import("../web/src/timeline.js");
+  const thread = {
+    id: "discussion",
+    timestamp: "2026-12-11T08:01:00Z",
+    author: "Leo",
+    authorId: "leo",
+    participantIds: [],
+    message: "What is the plan?",
+    status: "pending" as const,
+  };
+  const greeting = projectTimeline([
+    {
+      timestamp: "2026-12-11T08:00:00Z",
+      item: { type: "user_message", text: "Good morning" },
+    },
+  ]);
+  const later = projectStream(
+    { type: "timeline", item: { type: "assistant_message", text: "Ready" } },
+    1,
+    "2026-12-11T08:02:00Z",
+  );
+  assert.ok(later);
+  const items = [...greeting, later];
+  for (const t of [
+    thread,
+    { ...thread, status: "answered" as const, answer: "June 8" },
+  ]) {
+    assert.deepEqual(withThreads(items, [t]), [
+      { item: items[0], index: 0 },
+      { thread: t },
+      { item: items[1], index: 1 },
+    ]);
+  }
+});

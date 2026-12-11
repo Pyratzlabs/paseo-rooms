@@ -6,6 +6,8 @@ import {
   type SubmissionReceipt,
 } from "../../../shared/room-attachments.js";
 import { validateImage } from "../../../src/image-validation.js";
+import type { MessageRoute, Routing, Recipient } from "../recipients";
+import { useRecipientPicker } from "./use-recipient-picker";
 import "./composer.css";
 
 export function Composer({
@@ -14,17 +16,20 @@ export function Composer({
   images = false,
   connected = true,
   mention,
+  routing,
 }: {
   onSend: (
     message: string,
     file: File | null,
     key: string,
     progress: (value: number) => void,
+    route?: MessageRoute,
   ) => Promise<SubmissionReceipt | void>;
   error: string | null;
   images?: boolean;
   connected?: boolean;
-  mention?: { name: string };
+  mention?: Pick<Recipient, "id" | "kind" | "name">;
+  routing?: Routing;
 }) {
   const [message, setMessage] = useState(""),
     [file, setFile] = useState<File | null>(null),
@@ -41,6 +46,16 @@ export function Composer({
     validatingRef = useRef(false),
     sendingRef = useRef(false);
   const helpId = useId();
+  const locked = sending || uncertain || validating;
+  const recipients = useRecipientPicker({
+    routing,
+    textarea,
+    message,
+    setMessage,
+    mention,
+    image: !!file,
+    locked,
+  });
   useEffect(() => {
     if (!textarea.current) return;
     textarea.current.style.height = "auto";
@@ -100,6 +115,7 @@ export function Composer({
   async function submit() {
     if (
       (!message.trim() && !file) ||
+      (!uncertain && recipients.preview?.blocked) ||
       sendingRef.current ||
       validatingRef.current ||
       !connected
@@ -115,6 +131,7 @@ export function Composer({
         file,
         submissionKey.current,
         setProgress,
+        recipients.preview?.route,
       );
       if (result && result.status !== "accepted") {
         setUncertain(result.status !== "rejected");
@@ -130,8 +147,16 @@ export function Composer({
       setMessage("");
       setFile(null);
       setUncertain(false);
+      recipients.reset();
       submissionKey.current = crypto.randomUUID().replaceAll("-", "");
     } catch (cause) {
+      if (
+        !file &&
+        cause instanceof Error &&
+        cause.message === "submission_changed"
+      ) {
+        submissionKey.current = crypto.randomUUID().replaceAll("-", "");
+      }
       if (file) {
         const code = cause instanceof Error ? cause.message : "";
         const safe = [
@@ -158,22 +183,6 @@ export function Composer({
       setProgress(null);
     }
   }
-  const locked = sending || uncertain || validating;
-  const lastMention = useRef(mention);
-  useEffect(() => {
-    if (!mention || lastMention.current === mention) return;
-    lastMention.current = mention;
-    if (locked) return;
-    setMessage(
-      (current) =>
-        (current && !/\s$/.test(current) ? current + " " : current) +
-        "@" +
-        mention.name +
-        " ",
-    );
-    textarea.current?.focus();
-  }, [mention, locked]);
-
   const sendLabel = validating
     ? "Checking image…"
     : sending
@@ -190,6 +199,7 @@ export function Composer({
         void submit();
       }}
     >
+      {recipients.menu}
       <div className="composer-surface">
         {(error || attachmentError) && (
           <div className="composer-error" role="alert">
@@ -210,6 +220,7 @@ export function Composer({
                 setFile(null);
                 setUncertain(false);
                 setAttachmentError(null);
+                recipients.reset();
                 submissionKey.current = crypto.randomUUID().replaceAll("-", "");
               }}
             >
@@ -266,7 +277,9 @@ export function Composer({
           ref={textarea}
           value={message}
           disabled={locked}
-          onChange={(event) => setMessage(event.target.value)}
+          onChange={(event) =>
+            recipients.onInput(event.target.value, event.target.selectionStart)
+          }
           onPaste={(event) => {
             if (!images || locked) return;
             const image = Array.from(event.clipboardData.items).find(
@@ -279,6 +292,7 @@ export function Composer({
             }
           }}
           onKeyDown={(event) => {
+            if (recipients.onKeyDown(event)) return;
             if (
               event.key === "Enter" &&
               !event.shiftKey &&
@@ -289,9 +303,16 @@ export function Composer({
             }
           }}
           rows={2}
-          placeholder="Message the agent or @mention someone…"
-          aria-label="Message the agent"
-          aria-describedby={helpId}
+          placeholder={
+            routing
+              ? "Message the room or @mention someone…"
+              : "Message the agent or @mention someone…"
+          }
+          aria-label={routing ? "Message the room" : "Message the agent"}
+          aria-describedby={routing ? helpId + " " + recipients.hintId : helpId}
+          aria-autocomplete={routing ? "list" : undefined}
+          aria-controls={recipients.activeId ? recipients.listId : undefined}
+          aria-activedescendant={recipients.activeId}
         />
         <div className="composer-toolbar">
           {images && (
@@ -329,6 +350,8 @@ export function Composer({
               </button>
             </>
           )}
+          {recipients.control}
+          {locked ? null : recipients.hint}
           {(validating || (sending && progress === null)) && (
             <span className="composer-status" role="status">
               {sendLabel}
@@ -340,7 +363,11 @@ export function Composer({
             aria-label={sendLabel}
             title={sendLabel}
             disabled={
-              sending || validating || !connected || (!message.trim() && !file)
+              sending ||
+              validating ||
+              !connected ||
+              (!message.trim() && !file) ||
+              (!uncertain && recipients.preview?.blocked)
             }
           >
             {uncertain && !sending ? (
@@ -362,7 +389,9 @@ export function Composer({
         </div>
       </div>
       <p className="composer-help" id={helpId}>
-        Enter to send · Shift + Enter for a new line
+        {routing
+          ? "Everyone can read this chat · Tags choose who responds"
+          : "Enter to send · Shift + Enter for a new line"}
         {images ? " · One image up to 2 MiB" : ""}
       </p>
     </form>

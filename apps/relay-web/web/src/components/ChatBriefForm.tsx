@@ -102,7 +102,9 @@ export function ConnectedBrief({ agent }: { agent: ChatBriefAgent }) {
     <div className="agent-ask">
       <strong>{state.name}</strong>
       <div role="status">
-        {state.status === "connecting" ? (
+        {state.reconnecting ? (
+          "Reconnecting your chat brief…"
+        ) : state.status === "connecting" ? (
           "Connecting…"
         ) : state.status === "pairing" ? (
           <>

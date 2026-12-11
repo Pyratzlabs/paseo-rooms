@@ -69,7 +69,7 @@ export function ConnectionCard({
       <Detail colors={colors}>
         {[
           connection.roomLabel,
-          statusLabel[status],
+          connection.reconnecting ? "Reconnecting…" : statusLabel[status],
           connection.autoReply ? "Automatic replies" : "Manual replies",
         ]
           .filter(Boolean)

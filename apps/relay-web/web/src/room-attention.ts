@@ -11,7 +11,8 @@ import { projectTimeline, type DisplayItem } from "./timeline.js";
 export type RoomNotice = {
   key: string;
   label: string;
-  destination: "message" | "question" | "exchange" | "brief";
+  destination:
+    "message" | "question" | "exchange" | "brief" | "thread" | "reply";
   itemId: string;
   agentId?: string;
 };
@@ -19,6 +20,7 @@ export type RoomNotice = {
 /** A browser follows its own request receipts; a display name is only used for explicit mentions. */
 export class RoomAttention {
   name = "";
+  selfId?: string;
   roster: string[] = [];
   private seen = new Set<string>();
   private own: Set<string>;
@@ -65,6 +67,36 @@ export class RoomAttention {
   agents(state: RoomAgentCollaboration, snapshot: boolean) {
     const freshJoin = snapshot && !this.collaboration;
     this.collaboration = state;
+    const threads = new Set(state.threads?.map((t) => t.id));
+    for (const thread of state.threads ?? []) {
+      const mine = thread.authorId === this.selfId;
+      const mention = "thread:" + thread.id;
+      const result = "reply:" + thread.id;
+      if (freshJoin) {
+        this.remember(mention);
+        if (thread.status !== "pending") this.remember(result);
+        continue;
+      }
+      if (!mine && this.selfId && thread.participantIds.includes(this.selfId))
+        this.notify({
+          key: mention,
+          label: thread.author + " mentioned you.",
+          destination: "thread",
+          itemId: thread.id,
+        });
+      if (
+        thread.status === "answered" &&
+        (mine || this.tagged(thread.answer ?? ""))
+      )
+        this.notify({
+          key: result,
+          label:
+            (thread.speaker ?? "An agent") +
+            (mine ? " answered your question." : " mentioned you."),
+          destination: "reply",
+          itemId: thread.id,
+        });
+    }
     for (const id of this.own) {
       const turns = state.exchanges.filter(
         (e) => (e.discussionId ?? e.id) === id,
@@ -88,6 +120,9 @@ export class RoomAttention {
       this.remember("exchange:" + last.id + ":" + last.status);
     }
     for (const exchange of state.exchanges) {
+      // The room shows one result per discussion. Intermediate turns do not
+      // trigger their own mention or answer alerts.
+      if (exchange.discussionId && threads.has(exchange.discussionId)) continue;
       const key = "exchange:" + exchange.id + ":" + exchange.status;
       if (freshJoin) {
         this.remember(key);

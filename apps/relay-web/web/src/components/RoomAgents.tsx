@@ -17,6 +17,8 @@ export function AgentDirectory({
   online,
   removeError,
   remove,
+  pause,
+  paused,
   open,
 }: {
   agents: RoomAgent[];
@@ -25,8 +27,12 @@ export function AgentDirectory({
   online: boolean;
   removeError: string | null;
   remove: (id: string) => void;
+  pause?: (id: string, paused: boolean) => Promise<void>;
+  paused?: boolean;
   open: (id?: string) => void;
 }) {
+  const [updating, setUpdating] = useState<string>();
+  const [pauseError, setPauseError] = useState(false);
   const removeButton = (id: string, name: string) => (
     <button
       className="agent-remove"
@@ -47,21 +53,62 @@ export function AgentDirectory({
       <div className="participants-heading">
         Agents <span className="participant-count">{agents.length}</span>
       </div>
+      {paused && (
+        <small className="agent-context-note" role="status">
+          Agents paused by host
+        </small>
+      )}
       {agents.map((agent) => (
         <div className="directory-entry" key={agent.id}>
           <button
             type="button"
             className="agent-directory-row"
+            aria-label={
+              pause
+                ? `Mention ${agent.name}, ${agent.ownerName}’s agent`
+                : undefined
+            }
             onClick={() => open(agent.id)}
           >
             <ParticipantAvatar seed={agent.id} />
             <span>
               <bdi>{agent.name}</bdi>
-              <small>{agent.ownerName}</small>
+              <small>
+                {agent.ownerName}
+                {agent.paused ? " · Paused" : agent.offline ? " · Offline" : ""}
+              </small>
             </span>
           </button>
-          {owned.some((a) => a.id === agent.id) &&
-            removeButton(agent.id, agent.name)}
+          {owned.some((a) => a.id === agent.id) && (
+            <div className="agent-actions">
+              {pause && (
+                <button
+                  type="button"
+                  className="agent-link"
+                  aria-label={`${agent.paused ? "Resume" : "Pause"} my agent ${agent.name}`}
+                  disabled={!online || !!updating || removing !== null}
+                  onClick={async () => {
+                    setPauseError(false);
+                    setUpdating(agent.id);
+                    try {
+                      await pause(agent.id, !agent.paused);
+                    } catch {
+                      setPauseError(true);
+                    } finally {
+                      setUpdating(undefined);
+                    }
+                  }}
+                >
+                  {updating === agent.id
+                    ? "Saving…"
+                    : agent.paused
+                      ? "Resume"
+                      : "Pause"}
+                </button>
+              )}
+              {removeButton(agent.id, agent.name)}
+            </div>
+          )}
         </div>
       ))}
       {owned
@@ -81,6 +128,11 @@ export function AgentDirectory({
       {removeError && (
         <p role="alert" className="agent-context-note">
           {removeError}
+        </p>
+      )}
+      {pauseError && (
+        <p role="alert" className="agent-context-note">
+          Couldn’t update your agent. Check its status and try again.
         </p>
       )}
       <button className="agent-link" type="button" onClick={() => open()}>
@@ -216,7 +268,7 @@ export function AgentConversation({
           </article>
         ))}
       </div>
-      {data.agents.length > 0 && (
+      {data.agents.length > 0 && !data.routing && (
         <form className="agent-ask" onSubmit={ask}>
           <div className="agent-destinations">
             <label>

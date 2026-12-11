@@ -112,6 +112,10 @@ The Paseo plugin that adds a **Share session** action to the agent context
 lives in [`apps/paseo-plugin`](apps/paseo-plugin). It boots the local room
 server if it is not running, then mints a share URL for the focused agent.
 
+[Install the desktop release](docs/how-to/install-the-plugin.md) for a prebuilt
+copy. From version 0.2.0, **Share session** offers release notes and an upgrade
+button when a newer stable build is available. You can defer it until rooms are idle.
+
 For development, prepare the plugin from this checkout root and install it:
 
 ```bash
@@ -139,9 +143,7 @@ plugin runs the matching local room runtime in its own process, with no
 checkout-path setting, detached process, or systemd unit required. The
 first visit to **Share session** starts the loopback listener. When invitations
 exist, the plugin also starts it on activation and restores their relay routes.
-Plugin reload, disable, update, and daemon shutdown close the old listener. A Git-hosted release channel and
-package-management flow are planned, but are not the supported installation
-path yet.
+Plugin reload, disable, update, and daemon shutdown close the old listener.
 
 ## GitHub Pages
 

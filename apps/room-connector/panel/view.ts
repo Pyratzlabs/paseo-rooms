@@ -524,7 +524,7 @@ export const script = String.raw`
     if (!idle) {
       el("invite").value = "";
       reviewedRelay = "";
-      el("status").textContent = {
+      el("status").textContent = s.reconnecting ? "Reconnecting…" : {
         connecting: "Connecting",
         pending: "Waiting for host",
         approved: "Connected",

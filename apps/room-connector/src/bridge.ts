@@ -87,7 +87,7 @@ class Binding {
     }
   }
 
-  private async answerFromBrief(q: PanelQuestion) {
+  private async answerFromBrief(q: PanelQuestion, peers?: string[]) {
     const responder = this.responder;
     if (!this.state.automatic || !responder) {
       this.attention();
@@ -97,7 +97,7 @@ class Binding {
     this.investigating.set(q.id, controller);
     q.working = true;
     try {
-      const answer = await responder.answer(q.text, controller.signal);
+      const answer = await responder.answer(q.text, controller.signal, peers);
       if (
         answer &&
         !controller.signal.aborted &&
@@ -206,7 +206,7 @@ class Binding {
             delete this.state.pairingCode;
             clearTimeout(this.expiry);
           },
-          question: (id, text, askedBy) => {
+          question: (id, text, askedBy, peers) => {
             if (
               this.state.status !== "approved" ||
               this.state.questions.some((q) => q.id === id)
@@ -235,7 +235,7 @@ class Binding {
               nativeShareKey: randomBytes(16).toString("base64url"),
             };
             questions.push(q);
-            void this.answerFromBrief(q);
+            void this.answerFromBrief(q, peers);
             this.changes.emit("change");
           },
           cancel: (id) => {
@@ -249,6 +249,10 @@ class Binding {
               delete question.proposal;
               this.changes.emit("change");
             }
+          },
+          reconnecting: (value) => {
+            this.state.reconnecting = value;
+            this.changes.emit("change");
           },
           disconnect: () => this.disconnect(),
         },
@@ -266,6 +270,7 @@ class Binding {
   disconnect() {
     if (this.state.status === "disconnected") return;
     this.state.status = "disconnected";
+    delete this.state.reconnecting;
     clearTimeout(this.expiry);
     delete this.state.pairingCode;
     this.channel = undefined;
@@ -477,7 +482,7 @@ export class RoomBridge {
   status(handle: string) {
     const state = this.binding(handle).state;
     return {
-      status: state.status,
+      status: state.reconnecting ? "reconnecting" : state.status,
       turns: state.questions.map((q) => ({
         // The host supplies turn IDs. Keep all participant-controlled values
         // inside local controls until the owner shares that exact question.

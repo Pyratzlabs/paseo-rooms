@@ -6,9 +6,11 @@ export const MAX_AGENT_ANSWER = 3072;
 export const MAX_AGENT_TURN = 5000;
 
 export interface RoomAgent {
+  paused?: boolean;
   id: string;
   name: string;
   ownerName: string;
+  offline?: boolean;
 }
 
 export interface RoomAgentRegistration extends RoomAgent {
@@ -35,7 +37,22 @@ export type OwnedRoomAgent = Pick<
 export const validParticipantSecret = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
+export interface RoomThread {
+  id: string;
+  author: string;
+  authorId: string;
+  message: string;
+  timestamp: string;
+  participantIds: string[];
+  status: "pending" | "answered" | "closed" | "sent";
+  answer?: string;
+  speaker?: string;
+}
+
 export interface RoomAgentCollaboration {
+  routing?: boolean;
+  paused?: boolean;
+  threads?: RoomThread[];
   ownedAgents?: OwnedRoomAgent[];
   agentKey?: string;
   agents: RoomAgent[];
@@ -55,6 +72,32 @@ export function isRoomAgentCollaboration(
   )
     return false;
   return (
+    (value.routing === undefined || typeof value.routing === "boolean") &&
+    (value.paused === undefined || typeof value.paused === "boolean") &&
+    (value.threads === undefined ||
+      (Array.isArray(value.threads) &&
+        value.threads.length <= 64 &&
+        value.threads.every(
+          (t) =>
+            isObject(t) &&
+            validId(t.id) &&
+            validId(t.authorId) &&
+            shortName(t.author) &&
+            typeof t.timestamp === "string" &&
+            Number.isFinite(Date.parse(t.timestamp)) &&
+            typeof t.message === "string" &&
+            t.message.length <= 3072 &&
+            Array.isArray(t.participantIds) &&
+            t.participantIds.length <= 32 &&
+            t.participantIds.every((id) => id === "host" || validId(id)) &&
+            (t.status === "pending" ||
+              t.status === "sent" ||
+              t.status === "closed" ||
+              t.status === "answered") &&
+            (t.speaker === undefined || shortName(t.speaker)) &&
+            (t.answer === undefined ||
+              (typeof t.answer === "string" && t.answer.length <= 4096)),
+        ))) &&
     (value.agentKey === undefined || validParticipantSecret(value.agentKey)) &&
     (value.ownedAgents === undefined ||
       (Array.isArray(value.ownedAgents) &&
@@ -71,7 +114,9 @@ export function isRoomAgentCollaboration(
     value.agents.every(
       (a) =>
         isObject(a) &&
+        (a.offline === undefined || typeof a.offline === "boolean") &&
         validId(a.id) &&
+        (a.paused === undefined || typeof a.paused === "boolean") &&
         shortName(a.name) &&
         shortName(a.ownerName),
     ) &&

@@ -1095,6 +1095,8 @@ button {
   cursor: pointer;
 }
 .room-notice button {
+  flex: none;
+  white-space: nowrap;
   border: none;
   border-radius: 0.55rem;
   padding: 0.35rem 0.55rem;

@@ -72,6 +72,7 @@ export function saveInvitation(
         fd,
         JSON.stringify({
           version: 1,
+          ...(room.agentsPaused && { agentsPaused: true }),
           agentId: room.agentId,
           label: room.label,
           description: room.description,
@@ -157,6 +158,7 @@ export function restoreInvitations(directory: string): Map<string, SecureRoom> {
       )
         throw new Error("Invalid invitation");
       rooms.set(token, {
+        ...(r.agentsPaused === true && { agentsPaused: true }),
         token,
         protocol: 2,
         agentId: r.agentId,

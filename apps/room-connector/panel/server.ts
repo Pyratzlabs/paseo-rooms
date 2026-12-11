@@ -21,6 +21,7 @@ export interface PanelQuestion {
 
 export interface PanelState {
   status: "idle" | "connecting" | "pending" | "approved" | "disconnected";
+  reconnecting?: boolean;
   room?: string;
   pairingCode?: string;
   agentName?: string;

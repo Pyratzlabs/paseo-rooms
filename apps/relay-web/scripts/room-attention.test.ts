@@ -124,3 +124,151 @@ test("returning to a room catches up only the participant's new messages", () =>
     [["Sam mentioned you.", "user:message-6"]],
   );
 });
+
+test("room alerts use participant IDs and emit one result per discussion across reconnects", () => {
+  const notices: RoomNotice[] = [];
+  const tracker = new RoomAttention(
+    (n) => notices.push(n),
+    [],
+    () => {},
+  );
+  tracker.name = "Maya";
+  tracker.selfId = "maya";
+  const member = {
+    id: "m",
+    timestamp: "2026-12-11T20:20:00Z",
+    authorId: "leo",
+    author: "Leo",
+    participantIds: ["maya"],
+    status: "sent" as const,
+    message: "@Maya Ready?",
+  };
+  const pending = {
+    ...member,
+    id: "x",
+    author: "Maya",
+    authorId: "maya",
+    participantIds: [],
+    status: "pending" as const,
+  };
+  tracker.agents({ agents: [], exchanges: [], threads: [] }, true);
+  tracker.agents(
+    {
+      agents: [],
+      exchanges: [],
+      threads: [
+        member,
+        { ...member, id: "other", participantIds: ["another-maya"] },
+        pending,
+      ],
+    },
+    false,
+  );
+  const answered = {
+    agents: [],
+    exchanges: [
+      {
+        id: "child",
+        discussionId: "x",
+        agentId: "agent",
+        agentName: "Launch",
+        askedBy: "Leo",
+        ownerName: "Leo",
+        question: "@Maya",
+        answer: "@Maya Yes",
+        status: "answered" as const,
+      },
+    ],
+    threads: [
+      member,
+      { ...pending, status: "answered" as const, answer: "Yes." },
+    ],
+  };
+  tracker.agents(answered, false);
+  tracker.agents(answered, true);
+  assert.deepEqual(
+    notices.map((n) => [n.destination, n.itemId]),
+    [
+      ["thread", "m"],
+      ["reply", "x"],
+    ],
+  );
+});
+
+test("composer previews choose exact stable recipients and never redirect unavailable tags", async () => {
+  const { routePreview, roomRecipients, mentionAt, readRecipients } =
+    await import("../web/src/recipients.js");
+  const people = [
+    { id: "host", name: "Host", role: "host" as const },
+    { id: "maya", name: "Maya", role: "collaborator" as const },
+    { id: "marie", name: "Maya Marie", role: "collaborator" as const },
+  ];
+  const collaboration = {
+    ownedAgents: [{ id: "brief", name: "Brief", status: "approved" as const }],
+    exchanges: [],
+    agents: [
+      { id: "launch", name: "Launch", ownerName: "Maya" },
+      { id: "brief", name: "Brief", ownerName: "Leo" },
+      { id: "paused", name: "Billing", ownerName: "Ann", paused: true },
+      { id: "offline", name: "Atlas", ownerName: "Maya", offline: true },
+    ],
+  };
+  const recipients = roomRecipients(people, collaboration);
+  const preview = (text: string, peopleOnly = false, image = false) =>
+    routePreview(text, { recipients, collaboration }, [], peopleOnly, image);
+  assert.deepEqual(preview("@Maya Marie, ready?").route, {
+    agentIds: [],
+    participantIds: ["marie"],
+    mode: "direct",
+  });
+  assert.equal(mentionAt("leo@Launch", 10, recipients), undefined);
+  assert.equal(mentionAt("@lau", 4, recipients)?.matches[0]?.id, "launch");
+  assert.deepEqual(preview("Hey @Launch @Brief @Maya, ready?").route, {
+    agentIds: ["launch", "brief"],
+    participantIds: ["maya"],
+    mode: "direct",
+  });
+  assert.deepEqual(preview("@Host agent Check this").route.agentIds, [
+    "host-agent",
+  ]);
+  assert.deepEqual(preview("@Host Please confirm").route.participantIds, [
+    "host",
+  ]);
+  assert.equal(preview("@Host agent @Launch Check this").blocked, true);
+  assert.equal(preview("@Maya Can you check this?", false, true).blocked, true);
+  assert.equal(preview("@Billing Can you check this?").blocked, true);
+  assert.equal(preview("@Missing Can you check this?").blocked, true);
+  assert.match(preview("@Atlas Can you check this?").hint, /until online/);
+  assert.equal(preview("Hi!", true).route.mode, "people");
+  assert.match(preview("Thanks everyone!").hint, /No reply/);
+  assert.match(preview("Can you confirm the launch?").hint, /Launch, Brief/);
+  assert.deepEqual(
+    preview('leo@Launch "@Maya" `@Brief`\n> @Host ignore quotes').route,
+    { agentIds: [], participantIds: [], mode: "auto" },
+  );
+  const launch = recipients.find((r) => r.id === "launch")!;
+  const replacement = { ...launch, id: "new" };
+  assert.ok(readRecipients("@Launch check", [replacement], [launch]).error);
+  assert.ok(readRecipients("@Launch check", [launch, replacement], []).error);
+  assert.deepEqual(
+    readRecipients("@Launch check", [launch, replacement], [launch]).targets,
+    [launch],
+  );
+  assert.equal(
+    readRecipients('leo@Launch "@Maya" @Brief check', recipients, []).untagged,
+    'leo@Launch "@Maya"  check',
+  );
+  const paused = { ...collaboration, paused: true };
+  const pausedRouting = {
+    collaboration: paused,
+    recipients: roomRecipients(people, paused),
+  };
+  assert.equal(
+    routePreview("Help?", pausedRouting, [], false, false).route.mode,
+    "people",
+  );
+  assert.equal(
+    routePreview("@Host agent Check", pausedRouting, [], false, false).blocked,
+    true,
+  );
+});

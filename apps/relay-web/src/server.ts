@@ -17,6 +17,7 @@ import {
   keepInvitation,
   deleteRoom,
   getAdminToken,
+  saveJoinWindow,
   getRoom,
   isSecureRoom,
   listRooms,
@@ -619,7 +620,35 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         return json(404, { error: "unknown room" });
       const agents = roomAgents(room);
       if (req.method === "GET" && parts.length === 4)
-        return json(200, { agents: agents.registrations() });
+        return json(200, {
+          agents: agents.registrations(),
+          paused: agents.paused,
+          threads: agents.snapshot(true).threads,
+        });
+      if (
+        req.method === "POST" &&
+        parts.length === 6 &&
+        parts[4] === "all" &&
+        (parts[5] === "pause" || parts[5] === "resume")
+      ) {
+        const before = room.agentsPaused;
+        room.agentsPaused = parts[5] === "pause";
+        try {
+          saveJoinWindow(room);
+        } catch (error) {
+          room.agentsPaused = before;
+          throw error;
+        }
+        agents.setPaused(room.agentsPaused);
+        return json(200, { ok: true });
+      }
+      if (
+        req.method === "POST" &&
+        parts.length === 6 &&
+        parts[5] === "stop" &&
+        agents.stop(parts[4])
+      )
+        return json(200, { ok: true });
       if (
         req.method === "POST" &&
         parts.length === 6 &&
@@ -665,7 +694,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!room) return json(404, { error: "unknown room" });
       deleteRoom(parts[2]);
       closeLiveRoom(parts[2]);
-      closeSecureRoom(parts[2]);
+      closeSecureRoom(parts[2], room);
       const relayOrigin = isSecureRoom(room)
         ? room.relayOrigin
         : defaultRelayOrigin();

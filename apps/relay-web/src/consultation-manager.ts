@@ -30,6 +30,7 @@ interface LocalConsultation {
   autoReply: boolean;
   pairingCode?: string;
   status: "connecting" | "pending" | "approved" | "disconnected";
+  reconnecting?: boolean;
   error?: string;
   questions: Question[];
 }
@@ -63,6 +64,7 @@ function disconnected(entry: Entry, error?: string) {
   const view = entry.view;
   if (view.status === "disconnected") return;
   view.status = "disconnected";
+  delete view.reconnecting;
   clearRoomAttention(view.id);
   view.error = error;
   delete view.pairingCode;
@@ -102,6 +104,7 @@ async function receiveQuestion(
   id: string,
   text: string,
   askedBy: string,
+  peers?: string[],
 ) {
   if (
     entry.view.status !== "approved" ||
@@ -137,6 +140,7 @@ async function receiveQuestion(
           entry.abort.signal,
           AbortSignal.timeout(45_000),
         ]),
+        peers,
       ));
     if (
       reply &&
@@ -240,11 +244,14 @@ export async function attachConsultation(
           entry.view.status = "approved";
           delete entry.view.pairingCode;
         },
-        question(questionId, text, by) {
-          void receiveQuestion(entry, questionId, text, by);
+        question(questionId, text, by, peers) {
+          void receiveQuestion(entry, questionId, text, by, peers);
         },
         cancel(questionId) {
           cancel(entry, questionId);
+        },
+        reconnecting(value) {
+          entry.view.reconnecting = value;
         },
         disconnect() {
           disconnected(entry, "The room connection closed.");

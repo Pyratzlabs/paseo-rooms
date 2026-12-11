@@ -41,6 +41,7 @@ test("runtime bundles activate independently and keep room authority server-side
         if (name === "@getpaseo/plugin") return pluginSdk;
         if (name === "react-native") return {};
         if (name === "@getpaseo/plugin/client") return {};
+        if (name === "@getpaseo/plugin/client/ui") return {};
         return require(name);
       };
       new Function("require", "module", "exports", code)(
@@ -144,6 +145,10 @@ test("runtime bundles activate independently and keep room authority server-side
             "@getpaseo/plugin/client": {
               useAgent: () => ({ title: "Smoke test" }),
               useRpc: () => async () => ({}),
+              useTabState: (tab, schema, fallback) => [
+                schema.safeParse(tab?.state).data ?? fallback,
+                () => {},
+              ],
             },
             "@tanstack/react-query": {
               useQuery: ({ queryKey }) =>
@@ -167,6 +172,13 @@ test("runtime bundles activate independently and keep room authority server-side
         );
         const tree = Panel({
           params: { agentId: "test-agent" },
+          tab: {
+            state: {
+              agentId: "test-agent",
+              title: "Launch review",
+              description: "Pick a pilot date.",
+            },
+          },
           theme: {
             colors: {
               surface0: "white",
@@ -186,6 +198,19 @@ test("runtime bundles activate independently and keep room authority server-side
           visit(node.props?.children);
         }
         visit(tree);
+        assert.equal(
+          nodes.find(
+            (n) => n.props?.accessibilityLabel === "Room title (optional)",
+          )?.props.value,
+          "Launch review",
+        );
+        assert.equal(
+          nodes.find(
+            (n) =>
+              n.props?.accessibilityLabel === "Room description (optional)",
+          )?.props.value,
+          "Pick a pilot date.",
+        );
         assert.equal(
           nodes.some(
             (node) =>
@@ -221,6 +246,8 @@ test("runtime bundles activate independently and keep room authority server-side
       [...handlers.keys()].sort(),
       [
         "share-session",
+        "room-update",
+        "room-update-status",
         "list-share-sessions",
         "revoke-share-session",
         "relay-status",

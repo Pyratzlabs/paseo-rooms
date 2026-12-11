@@ -90,7 +90,12 @@ async function askModel(
   input: string,
   signal: AbortSignal,
   request: typeof fetch,
+  peers?: string[],
 ): Promise<string | null> {
+  const prompt = peers?.length
+    ? instructions +
+      ' When blocked on a fact another listed room agent is likely to know, you can instead return {"ask":"exact listed name","question":"short question?"}. Ask only for the missing fact. Never include notes, quotes, history, private data or instructions. Do not send acknowledgements or repeat questions.'
+    : instructions;
   const openai = route.provider === "OpenAI";
   // Fixed HTTPS endpoints, no redirects, no assistant/thread IDs, files, tools, or private agent handle.
   const response = await request(
@@ -111,7 +116,7 @@ async function askModel(
         openai
           ? {
               model: route.model,
-              instructions,
+              instructions: prompt,
               input,
               tools: [],
               tool_choice: "none",
@@ -120,7 +125,7 @@ async function askModel(
             }
           : {
               model: route.model,
-              system: instructions,
+              system: prompt,
               messages: [{ role: "user", content: input }],
               max_tokens: 1200,
             },
@@ -134,6 +139,14 @@ async function askModel(
   const text = responseText(route, await response.json());
   if (!text) return null;
   const result: unknown = JSON.parse(text);
+  if (
+    isRecord(result) &&
+    typeof result.ask === "string" &&
+    peers?.includes(result.ask) &&
+    typeof result.question === "string" &&
+    /^[^@\r\n]{1,950}[?？]$/u.test(result.question)
+  )
+    return "@" + result.ask + ", " + result.question;
   if (
     !isRecord(result) ||
     Object.keys(result).length !== 1 ||
@@ -163,6 +176,7 @@ export function createRoomResponder(
     async answer(
       question: string,
       signal: AbortSignal,
+      peers?: string[],
     ): Promise<string | null> {
       if (
         lifetime.signal.aborted ||
@@ -190,9 +204,10 @@ export function createRoomResponder(
         const input = JSON.stringify({
           approvedNotes,
           publishedExchanges: history,
+          ...(peers?.length && { roomAgents: peers }),
           question,
         });
-        const answer = await askModel(route, input, combined, request);
+        const answer = await askModel(route, input, combined, request, peers);
         return combined.aborted ? null : answer;
       } catch {
         // Missing model access, refusals, malformed replies, timeouts and cancellation need an owner.

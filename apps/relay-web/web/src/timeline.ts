@@ -1,7 +1,8 @@
 import type { StreamEvent, TimelineItem } from "./api.js";
 import { isRoomImage, type RoomImage } from "../../shared/room-attachments.js";
+import type { RoomThread } from "../../shared/room-agents.js";
 
-export type DisplayItem =
+export type DisplayItem = { timestamp?: string } & (
   | {
       id: string;
       kind: "user" | "assistant";
@@ -15,7 +16,28 @@ export type DisplayItem =
       label: string;
       detail?: string;
       todos?: Array<{ text: string; done: boolean }>;
-    };
+    }
+);
+
+/** Insert room-only replies without perturbing Paseo's stream order, item IDs
+ * or alert indices. A discussion keeps its place as answers arrive. */
+export function withThreads(items: DisplayItem[], threads: RoomThread[] = []) {
+  const rows: Array<
+    { item: DisplayItem; index: number } | { thread: RoomThread }
+  > = [];
+  const sorted = [...threads].sort(
+    (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
+  );
+  let next = 0;
+  for (const [index, item] of items.entries()) {
+    const time = Date.parse(item.timestamp ?? "");
+    while (next < sorted.length && Date.parse(sorted[next].timestamp) < time)
+      rows.push({ thread: sorted[next++] });
+    rows.push({ item, index });
+  }
+  while (next < sorted.length) rows.push({ thread: sorted[next++] });
+  return rows;
+}
 
 /**
  * Appends a live projection, extending the current assistant bubble only when
@@ -60,7 +82,7 @@ function id(index: number, item: TimelineItem): string {
 }
 
 export function projectTimeline(
-  items: Array<{ item: TimelineItem }>,
+  items: Array<{ item: TimelineItem; timestamp?: string }>,
   startIndex = 0,
 ): DisplayItem[] {
   const output: DisplayItem[] = [];
@@ -136,6 +158,7 @@ export function projectTimeline(
       default:
         output.push({ id: key, kind: "activity", label: "Agent activity" });
     }
+    if (entry.timestamp) output[output.length - 1].timestamp = entry.timestamp;
   }
   return output.reduce<DisplayItem[]>(
     (all, item) => appendLiveItem(all, item, false),
@@ -147,9 +170,12 @@ export function projectTimeline(
 export function projectStream(
   event: StreamEvent,
   position: number,
+  timestamp?: string,
 ): DisplayItem | null {
   if (event.type === "timeline")
-    return projectTimeline([{ item: event.item }], position)[0] ?? null;
+    return (
+      projectTimeline([{ item: event.item, timestamp }], position)[0] ?? null
+    );
   if (event.type === "turn_canceled")
     return {
       id: `stream:${position}`,

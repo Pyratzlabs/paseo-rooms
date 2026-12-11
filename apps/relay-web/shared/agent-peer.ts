@@ -1,168 +1,315 @@
 import { isObject, validId } from "./room-attachments.js";
-import { MAX_AGENT_TURN } from "./room-agents.js";
+import { MAX_AGENT_TURN, validParticipantSecret } from "./room-agents.js";
 
 type ReleaseReceipt = "accepted" | "rejected" | "unconfirmed";
 type AgentInvitation = { secret: string; ownerKey?: string };
 export interface AgentChannelHandlers {
   welcome(room: string, pairingCode: string): void;
   approve(): void;
-  question(id: string, text: string, askedBy: string): void;
+  question(id: string, text: string, askedBy: string, peers?: string[]): void;
   cancel(id: string): void;
+  reconnecting?(value: boolean): void;
   disconnect(): void;
 }
 
 type Channel = { send(data: ArrayBuffer): Promise<void> };
+type OpenChannel = (
+  receive: (data: string | ArrayBuffer) => void,
+  lost: () => void,
+  signal: AbortSignal,
+) => Promise<Channel>;
 
+const encode = (record: unknown) =>
+  new TextEncoder().encode(JSON.stringify(record)).buffer;
+
+const MAX_RETRY_AGE = 7 * 24 * 60 * 60_000;
+
+/**
+ * A connector owns one session in memory. Transports are disposable. Neither
+ * the invitation (which may already have been consumed) nor a user's identity
+ * is used to resume an agent. The host grants a separate, revocable secret.
+ */
 export function createAgentPeer(
   handlers: AgentChannelHandlers,
-  abort: () => void,
+  signal: AbortSignal,
+  open: OpenChannel,
 ) {
-  let session = "";
-  let agentId = "";
-  let allowed = false;
-  let received = 0;
-  let sent = 0;
-  const seen = new Set<string>();
-  const receipts = new Map<
-    string,
-    { settle: (receipt: ReleaseReceipt) => void }
-  >();
-  const deadline = setTimeout(abort, 20_000);
-  let closed = false;
-  let channel: Channel | undefined;
-  const encoder = new TextEncoder();
-  function close() {
-    if (closed) return;
-    closed = true;
-    clearTimeout(deadline);
-    for (const pending of receipts.values()) pending.settle("unconfirmed");
-    receipts.clear();
+  let ticket: { id: string; key: string } | undefined;
+  let approved = false;
+  let stopped = false;
+  let activeQuestion: string | undefined;
+  let outgoing:
+    { id: string; text?: string; resolve(r: ReleaseReceipt): void } | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retrySince = 0;
+  let delay = 500;
+  let current: { stop(): void; sendReply(): void } | undefined;
+
+  function settle(result: ReleaseReceipt) {
+    if (!outgoing) return;
+    if (activeQuestion === outgoing.id) activeQuestion = undefined;
+    outgoing.resolve(result);
+    outgoing = undefined;
+  }
+
+  function finish() {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", finish);
+    clearTimeout(retry);
+    settle("unconfirmed");
+    current?.stop();
+    ticket = undefined;
     handlers.disconnect();
   }
-  function receive(data: string | ArrayBuffer) {
-    try {
-      const r: unknown = JSON.parse(
-        typeof data === "string"
-          ? data
-          : new TextDecoder("utf-8", { fatal: true }).decode(data),
-      );
-      if (
-        !isObject(r) ||
-        r.v !== 2 ||
-        !validId(r.sessionId) ||
-        !validId(r.id) ||
-        !isObject(r.payload) ||
-        r.seq !== received + 1 ||
-        seen.has(r.id) ||
-        (session && r.sessionId !== session)
-      )
-        throw new Error();
-      received++;
-      seen.add(r.id);
-      if (seen.size > 512) seen.delete(seen.values().next().value!);
-      const p = r.payload;
-      if (
-        !session &&
-        r.kind === "agent_welcome" &&
-        validId(p.agentId) &&
-        p.status === "pending" &&
-        typeof p.roomLabel === "string" &&
-        typeof p.pairingCode === "string" &&
-        /^\d{6}$/.test(p.pairingCode)
-      ) {
-        session = r.sessionId;
-        agentId = p.agentId;
-        clearTimeout(deadline);
-        handlers.welcome(p.roomLabel.slice(0, 200), p.pairingCode);
-      } else if (
-        session &&
-        !allowed &&
-        r.kind === "agent_approved" &&
-        p.agentId === agentId
-      ) {
-        allowed = true;
-        handlers.approve();
-      } else if (
-        allowed &&
-        r.kind === "agent_question" &&
-        validId(p.id) &&
-        typeof p.text === "string" &&
-        p.text.length > 0 &&
-        p.text.length <= MAX_AGENT_TURN &&
-        typeof p.askedBy === "string" &&
-        p.askedBy.length <= 120
-      ) {
-        handlers.question(p.id, p.text, p.askedBy);
-      } else if (allowed && r.kind === "agent_cancel" && validId(p.id)) {
-        handlers.cancel(p.id);
-      } else if (
-        allowed &&
-        r.kind === "response" &&
-        validId(p.requestId) &&
-        typeof p.ok === "boolean"
-      ) {
-        receipts.get(p.requestId)?.settle(p.ok ? "accepted" : "rejected");
-      } else {
-        throw new Error();
-      }
-    } catch {
-      abort();
+  signal.addEventListener("abort", finish, { once: true });
+
+  async function join(invite: AgentInvitation, name: string, owner: string) {
+    signal.throwIfAborted();
+    if (stopped) return;
+    const controller = new AbortController();
+    const resuming = ticket;
+    let channel: Channel | undefined;
+    let session = "";
+    let agentId = "";
+    let received = 0;
+    let sent = 0;
+    const seen = new Set<string>();
+    const deadline = setTimeout(lost, 20_000);
+    let ping: ReturnType<typeof setTimeout> | undefined;
+    let receipt: ReturnType<typeof setTimeout> | undefined;
+
+    function clear() {
+      clearTimeout(deadline);
+      clearTimeout(receipt);
+      clearTimeout(ping);
+      current = undefined;
     }
-  }
-  async function join(
-    encrypted: Channel,
-    invite: AgentInvitation,
-    name: string,
-    owner: string,
-  ) {
-    channel = encrypted;
-    await channel.send(
-      encoder.encode(
-        JSON.stringify({
+
+    function lost() {
+      if (controller.signal.aborted || stopped) return;
+      clear();
+      controller.abort();
+      if (!ticket || (retrySince && Date.now() - retrySince > MAX_RETRY_AGE))
+        return finish();
+      if (!retrySince) {
+        retrySince = Date.now();
+        handlers.reconnecting?.(true);
+      }
+      retry = setTimeout(
+        () => {
+          void join(invite, name, owner).catch(finish);
+        },
+        delay + (Math.random() * delay) / 4,
+      );
+      delay = Math.min(delay * 2, 30_000);
+    }
+
+    function send(kind: string, payload: unknown) {
+      return channel!.send(
+        encode({
+          v: 2,
+          sessionId: session,
+          seq: ++sent,
+          id: crypto.randomUUID(),
+          kind,
+          payload,
+        }),
+      );
+    }
+
+    function keepAlive() {
+      clearTimeout(ping);
+      ping = setTimeout(() => {
+        ping = setTimeout(lost, 45_000);
+        void send("agent_ping", {}).catch(lost);
+      }, 60_000);
+    }
+
+    function sendReply() {
+      if (!outgoing || !session || !approved || receipt) return;
+      const { id, text } = outgoing;
+      receipt = setTimeout(lost, 15_000);
+      void send(text === undefined ? "agent_decline" : "agent_reply", {
+        id,
+        text,
+      }).catch(lost);
+    }
+
+    current = {
+      sendReply,
+      stop() {
+        clear();
+        // Intentional disconnect revokes immediately, unlike a socket loss.
+        if (session && ticket) {
+          const close = setTimeout(() => controller.abort(), 1_000);
+          void send("agent_disconnect", {})
+            .catch(() => {})
+            .finally(() => {
+              clearTimeout(close);
+              controller.abort();
+            });
+        } else controller.abort();
+      },
+    };
+
+    function receive(data: string | ArrayBuffer) {
+      if (stopped || controller.signal.aborted) return;
+      try {
+        const r: unknown = JSON.parse(
+          typeof data === "string"
+            ? data
+            : new TextDecoder("utf-8", { fatal: true }).decode(data),
+        );
+        if (
+          !isObject(r) ||
+          r.v !== 2 ||
+          !validId(r.sessionId) ||
+          !validId(r.id) ||
+          !isObject(r.payload) ||
+          r.seq !== received + 1 ||
+          seen.has(r.id) ||
+          (session && r.sessionId !== session)
+        )
+          throw new Error();
+        received++;
+        seen.add(r.id);
+        if (seen.size > 512) seen.delete(seen.values().next().value!);
+        const p = r.payload;
+        if (!session) {
+          if (resuming && r.kind === "agent_revoked") return finish();
+          if (
+            r.kind !== "agent_welcome" ||
+            !validId(p.agentId) ||
+            typeof p.roomLabel !== "string" ||
+            typeof p.pairingCode !== "string" ||
+            !/^\d{6}$/.test(p.pairingCode) ||
+            (p.resumeKey !== undefined &&
+              !validParticipantSecret(p.resumeKey)) ||
+            (p.pendingId !== undefined && !validId(p.pendingId)) ||
+            (p.lastAccepted !== undefined && !validId(p.lastAccepted)) ||
+            (resuming &&
+              (resuming.id !== p.agentId || resuming.key !== p.resumeKey)) ||
+            (p.status !== "pending" &&
+              !(resuming && p.status === "approved")) ||
+            (approved && p.status !== "approved")
+          )
+            throw new Error();
+          session = r.sessionId;
+          agentId = p.agentId;
+          clearTimeout(deadline);
+          if (p.resumeKey) {
+            ticket = { id: agentId, key: p.resumeKey };
+            keepAlive();
+          }
+          if (!resuming) {
+            handlers.welcome(p.roomLabel.slice(0, 200), p.pairingCode);
+            return;
+          }
+          retrySince = 0;
+          delay = 500;
+          handlers.reconnecting?.(false);
+          if (!approved && p.status === "approved") {
+            approved = true;
+            handlers.approve();
+          }
+          // Never resend an uncertain release blindly. A resumed host proves
+          // either acceptance or that the exact original turn is still open.
+          if (outgoing && outgoing.id === p.lastAccepted) settle("accepted");
+          else if (outgoing && outgoing.id !== p.pendingId) {
+            if (activeQuestion === outgoing.id) handlers.cancel(activeQuestion);
+            settle("rejected");
+          }
+          if (activeQuestion && activeQuestion !== p.pendingId) {
+            handlers.cancel(activeQuestion);
+            activeQuestion = undefined;
+          }
+          if (outgoing && outgoing.id === p.pendingId) sendReply();
+        } else if (ticket && r.kind === "agent_pong") {
+          keepAlive();
+        } else if (
+          !approved &&
+          r.kind === "agent_approved" &&
+          p.agentId === agentId
+        ) {
+          approved = true;
+          handlers.approve();
+        } else if (
+          approved &&
+          r.kind === "agent_question" &&
+          validId(p.id) &&
+          typeof p.text === "string" &&
+          p.text.length > 0 &&
+          p.text.length <= MAX_AGENT_TURN &&
+          typeof p.askedBy === "string" &&
+          p.askedBy.length <= 120 &&
+          (p.peers === undefined ||
+            (Array.isArray(p.peers) &&
+              p.peers.length <= 4 &&
+              p.peers.every(
+                (name) =>
+                  typeof name === "string" && name.trim() && name.length <= 40,
+              )))
+        ) {
+          if (activeQuestion === p.id) return;
+          if (activeQuestion) throw new Error();
+          activeQuestion = p.id;
+          handlers.question(p.id, p.text, p.askedBy, p.peers);
+        } else if (approved && r.kind === "agent_cancel" && validId(p.id)) {
+          if (activeQuestion === p.id) {
+            activeQuestion = undefined;
+            handlers.cancel(p.id);
+          }
+        } else if (
+          approved &&
+          r.kind === "response" &&
+          validId(p.requestId) &&
+          typeof p.ok === "boolean"
+        ) {
+          if (outgoing?.id === p.requestId) {
+            clearTimeout(receipt);
+            receipt = undefined;
+            settle(p.ok ? "accepted" : "rejected");
+          }
+        } else throw new Error();
+      } catch {
+        finish();
+      }
+    }
+
+    try {
+      channel = await open(receive, lost, controller.signal);
+      controller.signal.throwIfAborted();
+      await channel.send(
+        encode({
           v: 2,
           kind: "join_agent",
           joinAttemptId: crypto.randomUUID(),
-          inviteSecret: invite.secret,
-          ...(invite.ownerKey ? { ownerKey: invite.ownerKey } : {}),
+          inviteSecret: resuming?.key ?? invite.secret,
+          ...(resuming
+            ? { resumeAgent: resuming.id }
+            : invite.ownerKey
+              ? { ownerKey: invite.ownerKey }
+              : {}),
+          capabilities: { agentResume: true },
           displayName: name,
           ownerName: owner,
         }),
-      ).buffer,
-    );
+      );
+    } catch (error) {
+      lost();
+      if (!resuming) throw error;
+    }
   }
+
   return {
-    receive,
-    close,
     join,
     async release(id: string, text?: string): Promise<ReleaseReceipt> {
-      if (!allowed || closed || !channel || receipts.has(id)) return "rejected";
-      const record = {
-        v: 2,
-        sessionId: session,
-        seq: ++sent,
-        id: crypto.randomUUID(),
-        kind: text === undefined ? "agent_decline" : "agent_reply",
-        payload: text === undefined ? { id } : { id, text },
-      };
-      const activeChannel = channel;
+      if (!approved || stopped || outgoing || activeQuestion !== id)
+        return "rejected";
       return new Promise<ReleaseReceipt>((resolve) => {
-        const settle = (receipt: ReleaseReceipt) => {
-          clearTimeout(timer);
-          receipts.delete(id);
-          resolve(receipt);
-        };
-        // If a receipt is lost, detach rather than re-send an uncertain release.
-        const timer = setTimeout(() => {
-          settle("unconfirmed");
-          abort();
-        }, 15_000);
-        receipts.set(id, { settle });
-        void activeChannel
-          .send(encoder.encode(JSON.stringify(record)).buffer)
-          .catch(() => {
-            settle("unconfirmed");
-            abort();
-          });
+        outgoing = { id, text, resolve };
+        current?.sendReply();
       });
     },
   };

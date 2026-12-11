@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { RoomAgents } from "../src/room-agents.js";
 import {
   createRoomResponder,
   MAX_ROOM_MODEL_CALLS,
@@ -64,6 +65,24 @@ const generated = (text: string) =>
       },
     ],
   });
+
+test("the approved responder can ask a listed peer, never a private or invented destination", async () => {
+  const engine = createRoomResponder(
+    "June pilot.",
+    { provider: "OpenAI", key: "test", model: "gpt-test" },
+    async () => generated('{"ask":"Launch","question":"How many seats?"}'),
+  );
+  assert.equal(
+    await engine.answer("Pilot capacity?", active(), ["Launch"]),
+    "@Launch, How many seats?",
+  );
+  assert.equal(
+    await engine.answer("Pilot capacity?", active(), ["Billing"]),
+    null,
+  );
+  assert.equal(await engine.answer("Pilot capacity?", active()), null);
+  engine.close();
+});
 
 test("explicit Q&A pairs work locally; similar questions and unsupported providers require owner review", async () => {
   let requests = 0;
@@ -320,4 +339,109 @@ test("the approved brief keeps answering known questions after its daily model b
   now += 86_400_000;
   assert.equal(await responder.answer("Which day?", active()), "Friday.");
   assert.equal(calls, MAX_ROOM_MODEL_CALLS + 1);
+});
+
+function discussion(t: TestContext, initialCount = 1) {
+  const escalations: string[] = [];
+  const room = new RoomAgents(
+    () => {},
+    undefined,
+    undefined,
+    (thread) => escalations.push(thread.id),
+  );
+  t.after(() => room.setPaused(true));
+  for (const name of ["Launch", "Billing", "Seats", "Support"]) {
+    room.register(
+      name,
+      name,
+      "Maya",
+      () => {},
+      () => {},
+    );
+    room.approve(name);
+  }
+  const question = "When does the pilot start?";
+  const id = room.post(
+    "leo",
+    "Leo",
+    question,
+    [],
+    room.snapshot().agents.slice(0, initialCount),
+    question,
+    false,
+  );
+  function pending(agent: string) {
+    const turn = room
+      .snapshot()
+      .exchanges.find((e) => e.agentId === agent && e.status === "pending");
+    assert.equal(turn?.discussionId, id);
+    return turn!.id;
+  }
+  function answer(agent: string, text: string) {
+    assert.ok(room.reply(agent, pending(agent), text, false));
+  }
+  return {
+    room,
+    id,
+    answer,
+    pending,
+    escalations,
+    thread: () => room.snapshot(true).threads![0],
+  };
+}
+
+test("a fifth autonomous question is blocked and escalated to the host once", (t) => {
+  const { room, id, answer, escalations, thread } = discussion(t);
+  answer("Launch", "@Billing, Is payment ready?");
+  answer("Billing", "@Seats, How many seats are available?");
+  answer("Seats", "@Support, Who leads onboarding?");
+  answer("Support", "@Launch, Can we add another group?");
+  assert.equal(room.snapshot().exchanges.length, 4);
+  assert.equal(room.pending, false);
+  assert.equal(thread().status, "answered");
+  assert.deepEqual(escalations, [id]);
+});
+
+test("repeating a question across agents ignores changes to case, spacing and punctuation", (t) => {
+  const { room, id, answer, escalations } = discussion(t);
+  answer("Launch", "@Billing, Is payment ready?");
+  answer("Billing", "@Seats, WHEN  does the pilot start？");
+  assert.equal(room.snapshot().exchanges.length, 2);
+  assert.equal(room.pending, false);
+  assert.deepEqual(escalations, [id]);
+});
+
+test("one attributed result preserves conflicting answers and requests a decision only for disagreements", (t) => {
+  for (const [first, second, disagreement] of [
+    ["June 8.", "June 10.", true],
+    ["24 seats.", "42 seats.", true],
+    ["Yes, confirmed.", "No, pending.", true],
+    ["June 8.", "24 seats.", false],
+  ] as const) {
+    const { id, answer, escalations, thread } = discussion(t, 2);
+    answer("Launch", first);
+    assert.equal(thread().status, "pending");
+    assert.deepEqual(escalations, []);
+    answer("Billing", second);
+    assert.equal(thread().status, "answered");
+    assert.equal(thread().speaker, "Room summary");
+    assert.ok(thread().answer?.includes("Launch · " + first));
+    assert.ok(thread().answer?.includes("Billing · " + second));
+    assert.deepEqual(escalations, disagreement ? [id] : []);
+  }
+});
+
+test("stopping a discussion closes every outstanding branch and rejects late replies", (t) => {
+  const { room, id, answer, pending, escalations, thread } = discussion(t, 2);
+  answer("Launch", "@Seats, How many places remain?");
+  const billing = pending("Billing");
+  const seats = pending("Seats");
+  assert.ok(room.stop(id));
+  assert.equal(room.pending, false);
+  assert.equal(thread().status, "closed");
+  const snapshot = room.snapshot(true);
+  assert.equal(room.reply("Seats", seats, "24 places.", false), false);
+  assert.equal(room.reply("Billing", billing, "@Support, When?", false), false);
+  assert.deepEqual(room.snapshot(true), snapshot);
+  assert.deepEqual(escalations, []);
 });

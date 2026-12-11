@@ -35,6 +35,7 @@ const consultation = z.object({
   roomLabel: z.string(),
   pairingCode: z.string().optional(),
   status: z.enum(["connecting", "pending", "approved", "disconnected"]),
+  reconnecting: z.boolean().optional(),
   error: z.string().optional(),
   questions: z.array(question),
 });
@@ -97,6 +98,8 @@ export const manageConsultationRpc = defineRpc({
   output: done,
 });
 const hostedAgent = z.object({
+  offline: z.boolean().optional(),
+  paused: z.boolean().optional(),
   id,
   name,
   ownerName: name,
@@ -106,12 +109,30 @@ const hostedAgent = z.object({
 export const hostedAgentsRpc = defineRpc({
   name: "hosted-room-agents",
   input: z.object({ token: id }),
-  output: z.object({ agents: z.array(hostedAgent) }),
+  output: z.object({
+    agents: z.array(hostedAgent),
+    paused: z.boolean().default(false),
+    threads: z
+      .array(
+        z.object({
+          id,
+          author: name,
+          message: z.string(),
+          answer: z.string().optional(),
+          speaker: name.optional(),
+          status: z.enum(["pending", "sent", "answered", "closed"]),
+        }),
+      )
+      .default([]),
+  }),
 });
 export const manageHostedAgentRpc = defineRpc({
   name: "manage-hosted-room-agent",
   input: z.discriminatedUnion("action", [
     z.object({ action: z.literal("approve"), token: id, id }),
+    z.object({ action: z.literal("pause"), token: id, id: z.literal("all") }),
+    z.object({ action: z.literal("resume"), token: id, id: z.literal("all") }),
+    z.object({ action: z.literal("stop"), token: id, id }),
     z.object({ action: z.literal("remove"), token: id, id }),
     z.object({ action: z.literal("ask"), token: id, id, text }),
   ]),

@@ -275,3 +275,69 @@
   font-size: 0.75rem;
   color: var(--text-muted);
 }
+
+.agent-actions,
+.discussion-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.agent-actions {
+  margin-inline-start: calc(34px + 0.5rem);
+}
+.agent-actions .agent-remove {
+  margin-inline-start: 0;
+}
+.agent-actions .agent-link {
+  font-size: 12px;
+}
+.agent-actions .agent-link:disabled,
+.discussion-stop:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.agent-directory-row:hover bdi {
+  text-decoration: underline;
+}
+.discussion-progress {
+  color: var(--accent);
+  font-size: 13px;
+}
+.discussion-stop {
+  border-radius: 999px;
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  color: var(--danger);
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.discussion-stop:hover {
+  border-color: var(--danger);
+}
+.discussion-details,
+.discussion-closed {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.discussion-details summary {
+  color: var(--accent);
+  font-weight: 600;
+  padding-block: 5px;
+  width: fit-content;
+}
+.discussion-turn {
+  border-inline-start: 2px solid var(--border);
+  padding: 4px 13px;
+}
+.discussion-turn strong {
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  .agent-actions button,
+  .discussion-stop,
+  .discussion-details summary {
+    min-height: 44px;
+  }
+}

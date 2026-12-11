@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { MAX_REPLAY_IDS } from "./room-store.js";
 import { agentNameKey, HostAgentQuestions } from "./host-agent-questions.js";
 import { RoomAgents } from "./room-agents.js";
+import { routeMessage } from "./room-routing.js";
 import {
   ROOM_AGENTS_CAPABILITY,
   validParticipantSecret,
@@ -83,6 +84,7 @@ interface SecureClient {
   images: boolean;
   connector: boolean;
   roomAgents: boolean;
+  routing: boolean;
   readWindow: number;
   readBytes: number;
   ready: boolean;
@@ -116,6 +118,7 @@ const defaultDependencies: SecureRoomDependencies = {
 type JoinRecord = {
   v: 2;
   kind: "join" | "join_agent";
+  resumeAgent?: string;
   ownerName?: string;
   ownerKey?: string;
   participantSecret?: string;
@@ -165,6 +168,19 @@ const pendingHandshakes = new Map<string, number>();
 const pendingSockets = new Map<string, Set<RoomSocket>>();
 let totalQueuedInputs = 0;
 let totalQueuedBytes = 0;
+let reconnectUntil = 0;
+
+export function hasActiveRoomConnections(): boolean {
+  return (
+    Date.now() < reconnectUntil ||
+    pendingHandshakes.size > 0 ||
+    liveSecureRooms.size > 0 ||
+    liveAgentConnections.size > 0 ||
+    [...hostObservers.values()].some((group) =>
+      [...group.rooms].some((room) => roomAgents(room).pending),
+    )
+  );
+}
 
 function randomId(): string {
   return crypto.randomBytes(16).toString("base64url");
@@ -207,6 +223,11 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
       value.v !== 2 ||
       (value.kind !== "join" && value.kind !== "join_agent") ||
       (value.kind === "join_agent" && typeof value.ownerName !== "string") ||
+      (value.resumeAgent !== undefined &&
+        (value.kind !== "join_agent" ||
+          value.ownerKey !== undefined ||
+          !validId(value.resumeAgent) ||
+          !validParticipantSecret(value.inviteSecret))) ||
       (value.ownerKey !== undefined &&
         (value.kind !== "join_agent" ||
           !validParticipantSecret(value.ownerKey))) ||
@@ -221,6 +242,9 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
     return {
       v: 2,
       kind: value.kind,
+      ...(typeof value.resumeAgent === "string"
+        ? { resumeAgent: value.resumeAgent }
+        : {}),
       ...(typeof value.ownerName === "string"
         ? { ownerName: value.ownerName }
         : {}),
@@ -257,11 +281,15 @@ function parseClientRecord(data: string | ArrayBuffer): ClientRecord | null {
       ![
         "message",
         "ask_agent",
+        "pause_my_agent",
+        "room_message",
         "leave_room",
         "remove_my_agent",
         "stop_discussion",
         "agent_reply",
         "agent_decline",
+        "agent_ping",
+        "agent_disconnect",
         "answer",
         "answer_prompts",
         "image_begin",
@@ -385,6 +413,9 @@ function addressableHostAgents(agentId: string) {
   return candidates.filter(
     ({ agent, room }) =>
       !blocked.has(agentNameKey(agent.name)) &&
+      !roomAgents(room).paused &&
+      !agent.paused &&
+      !agent.offline &&
       /^[\p{L}\p{M}\p{N} ._()’'\-]+$/u.test(agent.name) &&
       !roomAgents(room).isBusy(agent.id),
   );
@@ -514,8 +545,29 @@ export function roomAgents(room: SecureRoom): RoomAgents {
           () => {},
         );
       },
+      (thread) => {
+        if (getRoom(room.token) !== room) return;
+        requestRoomAttention(
+          room.agentId,
+          room.token,
+          "decision",
+          {
+            kind: "mention",
+            room: room.label,
+            from: "Room agents",
+            text: (thread.message + "\n\n" + thread.answer).slice(0, 1000),
+          },
+          () => {},
+        );
+      },
+      () =>
+        liveSecureRooms
+          .get(room.token)
+          ?.presence.list()
+          .map((p) => p.name) ?? ["Host"],
     );
     agentsByRoom.set(room, agents);
+    if (room.agentsPaused) agents.setPaused(true);
   }
   return agents;
 }
@@ -638,9 +690,13 @@ function boundedWelcomePayload(
   };
 }
 
-function collaborationFor(room: SecureRoom, member?: RoomMember) {
+function collaborationFor(
+  room: SecureRoom,
+  member?: RoomMember,
+  routing = false,
+) {
   const agents = roomAgents(room);
-  const snapshot = agents.snapshot();
+  const snapshot = agents.snapshot(routing);
   return member
     ? {
         ...snapshot,
@@ -657,7 +713,7 @@ function broadcastCollaboration(room: SecureRoom, live: SecureLiveRoom) {
         live,
         client,
         "collaboration",
-        collaborationFor(room, client.participant),
+        collaborationFor(room, client.participant, client.routing),
       );
   }
 }
@@ -755,6 +811,13 @@ async function handleClientRecord(
     client.participant?.left
   )
     return;
+  if (record.kind === "agent_ping" || record.kind === "agent_disconnect") {
+    if (!client.connector) client.close();
+    else if (record.kind === "agent_disconnect")
+      roomAgents(client.room).remove(client.memberId);
+    else await sendSecure(live, client, "agent_pong", {});
+    return;
+  }
   const isAgentReply =
     record.kind === "agent_reply" || record.kind === "agent_decline";
   if (client.connector || isAgentReply) {
@@ -802,6 +865,7 @@ async function handleClientRecord(
     // Revoke the grant synchronously before closing any sockets. A newly joining
     // connector cannot win a race against a confirmed departure.
     roomMembers(room).leave(participant);
+    agents.cancelMember(participant.id);
     for (const agent of agents.ownedBy(participant.id))
       agents.removeOwned(agent.id, participant.id);
     for (const peer of live.clients) {
@@ -820,7 +884,12 @@ async function handleClientRecord(
     client.close();
     return;
   }
-  if (record.kind === "ask_agent" || record.kind === "stop_discussion") {
+  if (
+    record.kind === "ask_agent" ||
+    record.kind === "stop_discussion" ||
+    record.kind === "room_message" ||
+    record.kind === "pause_my_agent"
+  ) {
     const payload = record.payload;
     if (
       !client.roomAgents ||
@@ -833,7 +902,51 @@ async function handleClientRecord(
     let result: { ok: boolean; value?: { id: string }; code?: string };
     try {
       const agents = roomAgents(client.room);
-      if (record.kind === "stop_discussion") {
+      if (record.kind === "room_message" || record.kind === "pause_my_agent") {
+        const member = client.participant;
+        if (!client.routing || !member) throw new Error("routing_unsupported");
+        if (record.kind === "pause_my_agent") {
+          if (
+            !validId(payload.agentId) ||
+            typeof payload.paused !== "boolean" ||
+            !agents.pauseOwned(payload.agentId, member.id, payload.paused)
+          )
+            throw new Error("agent_unavailable");
+          result = { ok: true };
+        } else {
+          const room = client.room;
+          const id = await routeMessage(
+            agents,
+            member,
+            live.presence.list(),
+            payload,
+            () => checkRateLimit(room.token),
+            (message, messageId) =>
+              clientOperation(client, (signal) =>
+                deps.sendToAgent(
+                  room.agentId,
+                  "[" + client.name + "]\n" + message,
+                  { messageId },
+                  signal,
+                ),
+              ),
+            (message) =>
+              requestRoomAttention(
+                room.agentId,
+                room.token,
+                "host-mention",
+                {
+                  kind: "mention",
+                  room: room.label,
+                  from: client.name,
+                  text: message.slice(0, 1000),
+                },
+                () => {},
+              ),
+          );
+          result = { ok: true, value: { id } };
+        }
+      } else if (record.kind === "stop_discussion") {
         result =
           validId(payload.discussionId) && agents.stop(payload.discussionId)
             ? { ok: true }
@@ -856,7 +969,10 @@ async function handleClientRecord(
     } catch (error) {
       result = {
         ok: false,
-        code: error instanceof Error ? error.message : "request_failed",
+        code:
+          error instanceof Error && /^[a-z_]{1,40}$/.test(error.message)
+            ? error.message
+            : "request_failed",
       };
     }
     await sendSecure(live, client, "response", {
@@ -934,6 +1050,7 @@ async function handleClientRecord(
           value = submissionStatus(client.room, record.payload.submissionKey);
           break;
         default:
+          if (roomAgents(client.room).paused) throw new Error("agent_paused");
           value = await submitRoomMessage(
             client.room,
             client.memberId,
@@ -973,6 +1090,7 @@ async function handleClientRecord(
   }
 
   if (record.kind === "message") {
+    if (roomAgents(client.room).paused) return;
     if (!checkRateLimit(client.room.token)) return;
     const message = payloadString(record.payload, "message")?.trim() ?? "";
     if (!message) return;
@@ -1072,9 +1190,11 @@ export async function openSecureRoomSocket(
     const live = admittedRoom;
     if (leaving) cancelClientWork(leaving);
     if (!leaving || !live?.clients.delete(leaving)) return;
+    // Let interrupted peers recover before a deferred upgrade can restart us.
+    if (!leaving.participant?.left) reconnectUntil = Date.now() + 60_000;
     leaving.closed = true;
     if (leaving.participant) leaving.participant.connections--;
-    if (leaving.connector) roomAgents(room).disconnect(leaving.memberId);
+    if (leaving.connector) roomAgents(room).detach(leaving.memberId, leaving);
     else disconnectAttachments(room, leaving.memberId);
     if (live.presence.leave(leaving)) {
       broadcastSecure(live, "presence", {
@@ -1133,6 +1253,25 @@ export async function openSecureRoomSocket(
   }
   const admit = async (data: string | ArrayBuffer): Promise<void> => {
     const join = parseJoinRecord(data);
+    if (
+      join?.resumeAgent &&
+      !roomAgents(room).canResume(join.resumeAgent, join.inviteSecret)
+    ) {
+      // Only a rejection authenticated by the pinned host ends a retry series.
+      // Never downgrade a stale ticket into a fresh registration.
+      await channel.send(
+        encodeJson({
+          v: 2,
+          sessionId: randomId(),
+          seq: 1,
+          id: randomId(),
+          kind: "agent_revoked",
+          payload: {},
+        }),
+      );
+      channel.close();
+      return;
+    }
     const name = sanitizeParticipantName(join?.displayName);
     const agentOwner = join?.ownerKey
       ? membersByRoom.get(room)?.agentOwner(join.ownerKey)
@@ -1145,10 +1284,11 @@ export async function openSecureRoomSocket(
       (join.kind === "join_agent" && !ownerName) ||
       !join.joinAttemptId ||
       join.joinAttemptId.length > 64 ||
-      (join.ownerKey
-        ? !agentOwner ||
-          !timingSafeEqual(join.inviteSecret, agentOwner.agentKey)
-        : !timingSafeEqual(join.inviteSecret, room.inviteSecret)) ||
+      (!join.resumeAgent &&
+        (join.ownerKey
+          ? !agentOwner ||
+            !timingSafeEqual(join.inviteSecret, agentOwner.agentKey)
+          : !timingSafeEqual(join.inviteSecret, room.inviteSecret))) ||
       !rememberOnce(room.seenJoinAttemptIds, join.joinAttemptId)
     ) {
       channel.close(1008, "unauthorized");
@@ -1201,10 +1341,14 @@ export async function openSecureRoomSocket(
       socket,
       channel,
       room,
-      memberId: randomId(),
+      memberId: join.resumeAgent ?? randomId(),
       participant,
       name: participant?.name ?? name,
       connector: join.kind === "join_agent",
+      routing:
+        !!participant &&
+        isObject(join.capabilities) &&
+        join.capabilities.routing === true,
       roomAgents:
         join.kind === "join" &&
         isObject(join.capabilities) &&
@@ -1300,29 +1444,54 @@ export async function openSecureRoomSocket(
         subscribe: deps.subscribeAgent,
         rateLimit: checkRateLimit,
       });
-      const { pairingCode } = roomAgents(room).register(
-        client.memberId,
-        name,
-        ownerName,
-        (kind, payload) => {
-          void sendSecure(live, activeClient, kind, payload).catch(() =>
-            activeClient.close(),
-          );
-        },
-        () => activeClient.close(),
-        agentOwner?.id,
-      );
+      const send = (kind: string, payload: unknown) => {
+        void sendSecure(live, activeClient, kind, payload).catch(() =>
+          activeClient.close(),
+        );
+      };
+      const close = () => activeClient.close();
+      const resumeKey = join.resumeAgent
+        ? join.inviteSecret
+        : isObject(join.capabilities) && join.capabilities.agentResume === true
+          ? crypto.randomBytes(32).toString("base64url")
+          : undefined;
+      const roster = roomAgents(room);
+      const resumed = join.resumeAgent
+        ? roster.resume(
+            join.resumeAgent,
+            join.inviteSecret,
+            client,
+            send,
+            close,
+          )
+        : undefined;
+      const { pairingCode, status } =
+        resumed ??
+        roster.register(
+          client.memberId,
+          name,
+          ownerName,
+          send,
+          close,
+          agentOwner?.id,
+          resumeKey ? { key: resumeKey, link: client } : undefined,
+        );
       if (agentOwner) {
         roomMembers(room).useAgentKey(agentOwner);
         const browsers = liveSecureRooms.get(room.token);
         if (browsers) broadcastCollaboration(room, browsers);
       }
-      await sendSecure(live, client, "agent_welcome", {
+      const welcome = sendSecure(live, client, "agent_welcome", {
         agentId: client.memberId,
-        status: "pending",
+        status,
         roomLabel: room.label,
         pairingCode,
+        ...(resumeKey && { resumeKey }),
+        ...(resumed?.pending && { pendingId: resumed.pending.id }),
+        ...(resumed?.lastAccepted && { lastAccepted: resumed.lastAccepted }),
       });
+      if (resumed?.pending) send("agent_question", resumed.pending);
+      await welcome;
       client.ready = true;
       releasePending();
       initialized();
@@ -1397,7 +1566,7 @@ export async function openSecureRoomSocket(
       },
       ...snapshot,
       ...(client.roomAgents
-        ? { collaboration: collaborationFor(room, participant) }
+        ? { collaboration: collaborationFor(room, participant, client.routing) }
         : {}),
     });
     await sendSecure(live, client, "welcome", welcomePayload);
@@ -1431,7 +1600,12 @@ export async function openSecureRoomSocket(
   return true;
 }
 
-export function closeSecureRoom(token: string): void {
+export function closeSecureRoom(token: string, room = getRoom(token)): void {
+  if (room && isSecureRoom(room)) {
+    const roster = agentsByRoom.get(room);
+    if (roster)
+      for (const agent of roster.registrations()) roster.remove(agent.id);
+  }
   for (const socket of pendingSockets.get(token) ?? [])
     socket.close(1000, "room closed");
   for (const live of [

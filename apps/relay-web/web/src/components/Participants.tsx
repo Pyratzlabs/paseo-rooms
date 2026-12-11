@@ -27,7 +27,7 @@ function ParticipantList({
 }: {
   participants: RoomParticipant[];
   selfId?: string;
-  onMention: (name: string) => void;
+  onMention: (person: RoomParticipant) => void;
 }) {
   return (
     <>
@@ -45,7 +45,7 @@ function ParticipantList({
                 className="participant-name mention-person"
                 title={`Mention ${participant.name}`}
                 aria-label={`Mention ${participant.name}`}
-                onClick={() => onMention(participant.name)}
+                onClick={() => onMention(participant)}
               >
                 {participant.name}
               </button>
@@ -72,7 +72,7 @@ export function Participants({
   participants: RoomParticipant[];
   children?: ReactNode;
   selfId?: string;
-  onMention: (name: string) => void;
+  onMention: (person: RoomParticipant) => void;
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
@@ -95,7 +95,7 @@ export function ParticipantsMenu({
   participants: RoomParticipant[];
   children?: ReactNode;
   selfId?: string;
-  onMention: (name: string) => void;
+  onMention: (person: RoomParticipant) => void;
 }) {
   const popover = useId();
   return (
