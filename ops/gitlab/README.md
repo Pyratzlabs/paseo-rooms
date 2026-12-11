@@ -92,8 +92,19 @@ deployment. New source commits that fail CI do not replace a healthy release.
 
 GitHub waits for both the GitLab pipeline and its actual `deploy-relay` job to
 succeed. Failed, cancelled, skipped, blocked and timed-out jobs are not success.
-The trigger POST is not retried after an ambiguous network response. A GitHub
-poll timeout does not cancel GitLab: inspect the linked pipeline before retrying.
+A failed callback names the step and HTTP status when available. It omits
+response text and raw network errors. Check the CI run and current main
+revision for GitHub verification failures. For a GitLab preflight denial,
+check the token expiry, project, and [pipeline permissions](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/#pipeline)
+before running a manual dry run.
+
+Read requests retry twice on connection errors, HTTP 408, 429 or server
+errors. Backoff starts at one second, then two seconds. A numeric
+`Retry-After` can extend either wait to ten seconds. Longer requested delays
+and retries that would reach the polling deadline stop the callback.
+The trigger POST is attempted once. If its result is uncertain, check the
+GitLab pipeline list before retrying. A polling timeout leaves the pipeline
+running. Follow the link printed when the trigger succeeded.
 
 ## Dry runs and activation
 
