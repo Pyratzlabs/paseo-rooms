@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { clearTimeout, setTimeout } from "node:timers";
+import timers from "node:timers";
 import {
   MAX_AGENT_ANSWER,
   MAX_AGENT_QUESTION,
@@ -12,7 +12,7 @@ type Connector = {
   registration: RoomAgentRegistration;
   send(kind: string, payload: unknown): void;
   close(): void;
-  approvalTimer: ReturnType<typeof setTimeout>;
+  approvalTimer: ReturnType<typeof timers.setTimeout>;
 };
 
 type Exchange = {
@@ -20,22 +20,35 @@ type Exchange = {
   second?: Connector;
   // Exactly one turn is outstanding at a time. Both connectors are reserved.
   initialQuestion: string;
+  hostQuestion: boolean;
   id: string;
   turn: 1 | 2 | 3;
   current: RoomAgentExchange;
-  timeout?: ReturnType<typeof setTimeout>;
+  timeout?: ReturnType<typeof timers.setTimeout>;
 };
 
 const randomId = () => randomBytes(16).toString("base64url");
 const APPROVAL_TIMEOUT = 5 * 60_000;
-const TURN_TIMEOUT = 10 * 60_000;
+// The owner may need to answer after a weekend. An approved agent can have
+// only one open discussion, and either end can close it earlier.
+const TURN_TIMEOUT = 7 * 24 * 60 * 60_000;
 
 export class RoomAgents {
   private connectors = new Map<string, Connector>();
   private active = new Map<string, Exchange>();
   private history: RoomAgentExchange[] = [];
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly admission?: (
+      request: RoomAgentRegistration,
+      pending: boolean,
+    ) => void,
+    private readonly released?: (
+      entry: RoomAgentExchange,
+      hostQuestion: boolean,
+    ) => void,
+  ) {}
 
   registrations(): RoomAgentRegistration[] {
     return Array.from(this.connectors.values(), (c) => ({ ...c.registration }));
@@ -65,8 +78,12 @@ export class RoomAgents {
       status: "pending",
       pairingCode: randomInt(1_000_000).toString().padStart(6, "0"),
     };
-    const approvalTimer = setTimeout(() => this.remove(id), APPROVAL_TIMEOUT);
+    const approvalTimer = timers.setTimeout(
+      () => this.remove(id),
+      APPROVAL_TIMEOUT,
+    );
     this.connectors.set(id, { registration, send, close, approvalTimer });
+    this.admission?.(registration, true);
     return registration;
   }
 
@@ -74,7 +91,8 @@ export class RoomAgents {
     const c = this.connectors.get(id);
     if (!c) return false;
     if (c.registration.status === "approved") return true;
-    clearTimeout(c.approvalTimer);
+    timers.clearTimeout(c.approvalTimer);
+    this.admission?.(c.registration, false);
     c.registration.status = "approved";
     c.send("agent_approved", { agentId: id });
     this.changed();
@@ -85,7 +103,9 @@ export class RoomAgents {
     const c = this.connectors.get(id);
     if (!c) return;
     this.connectors.delete(id);
-    clearTimeout(c.approvalTimer);
+    if (c.registration.status === "pending")
+      this.admission?.(c.registration, false);
+    timers.clearTimeout(c.approvalTimer);
     for (const exchange of this.active.values()) {
       if (exchange.first === c || exchange.second === c) this.end(exchange);
     }
@@ -100,11 +120,20 @@ export class RoomAgents {
     return true;
   }
 
+  isBusy(agentId: string): boolean {
+    return Array.from(this.active.values()).some(
+      ({ first, second }) =>
+        first.registration.id === agentId ||
+        second?.registration.id === agentId,
+    );
+  }
+
   ask(
     agentId: string,
     value: unknown,
     askedBy: string,
     partnerId?: string,
+    hostQuestion = false,
   ): string {
     if (
       typeof value !== "string" ||
@@ -121,14 +150,8 @@ export class RoomAgents {
         (second?.registration.status !== "approved" || first === second))
     )
       throw new Error("agent_unavailable");
-    for (const e of this.active.values()) {
-      if (
-        e.first === first ||
-        e.second === first ||
-        (second && (e.first === second || e.second === second))
-      )
-        throw new Error("agent_busy");
-    }
+    if (this.isBusy(agentId) || (partnerId && this.isBusy(partnerId)))
+      throw new Error("agent_busy");
     const question = value.trim(),
       id = randomId();
     const current = this.entry(
@@ -142,6 +165,7 @@ export class RoomAgents {
       first,
       second,
       initialQuestion: question,
+      hostQuestion,
       id,
       current,
       turn: 1,
@@ -173,9 +197,10 @@ export class RoomAgents {
       )
         return false;
       const text = answer.trim();
-      clearTimeout(e.timeout);
+      timers.clearTimeout(e.timeout);
       e.current.answer = text;
       e.current.status = "answered";
+      this.released?.(e.current, e.hostQuestion);
       if (e.second && e.turn === 1) {
         e.turn = 2;
         const question = "What follow-up would you ask about this answer?";
@@ -225,8 +250,9 @@ export class RoomAgents {
 
   private end(e: Exchange): void {
     this.active.delete(e.id);
-    clearTimeout(e.timeout);
+    timers.clearTimeout(e.timeout);
     e.current.status = "closed";
+    this.released?.(e.current, e.hostQuestion);
     this.connectors
       .get(e.current.agentId)
       ?.send("agent_cancel", { id: e.current.id });
@@ -255,7 +281,7 @@ export class RoomAgents {
   private dispatch(e: Exchange, c: Connector, text: string): void {
     const entry = e.current;
     this.history.push(entry);
-    e.timeout = setTimeout(() => this.stop(e.id), TURN_TIMEOUT);
+    e.timeout = timers.setTimeout(() => this.stop(e.id), TURN_TIMEOUT);
     c.send("agent_question", { id: entry.id, askedBy: entry.askedBy, text });
     this.publish();
   }

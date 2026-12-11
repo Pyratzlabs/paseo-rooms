@@ -67,7 +67,11 @@ export function ConnectionCard({
     <Card colors={colors}>
       <Heading colors={colors}>{connection.name}</Heading>
       <Detail colors={colors}>
-        {[connection.roomLabel, statusLabel[status]]
+        {[
+          connection.roomLabel,
+          statusLabel[status],
+          connection.autoReply ? "Automatic replies" : "Manual replies",
+        ]
           .filter(Boolean)
           .join(" · ")}
       </Detail>

@@ -45,6 +45,7 @@ export function AgentConversation({
   data,
   selected,
   onSelect,
+  onAsked,
   invite,
   session,
   enabled,
@@ -53,6 +54,7 @@ export function AgentConversation({
   data: RoomAgentCollaboration;
   selected: string;
   onSelect: (id: string) => void;
+  onAsked: (id: string) => void;
   invite: SecureInvite;
   session: SecureRoomSession | null;
   enabled: boolean;
@@ -84,7 +86,9 @@ export function AgentConversation({
     setBusy(true);
     setError("");
     try {
-      await session.askAgent(recipient.id, question.trim(), companion?.id);
+      onAsked(
+        await session.askAgent(recipient.id, question.trim(), companion?.id),
+      );
       setQuestion("");
     } catch {
       setError(
@@ -112,7 +116,12 @@ export function AgentConversation({
         )}
         <RoomLink invite={invite} expanded={!selected} />
         {data.exchanges.map((x) => (
-          <article key={x.id} className="agent-exchange">
+          <article
+            key={x.id}
+            className="agent-exchange"
+            data-exchange-id={x.id}
+            tabIndex={-1}
+          >
             <p className="agent-byline">
               <bdi>{x.askedBy}</bdi>
               <span aria-hidden="true"> → </span>

@@ -88,9 +88,9 @@ the client remains handshaking until a valid encrypted `Welcome` is received.
 
 The channel does **not** provide forward secrecy against later compromise of
 the host private key: a recorded client public key plus ciphertext can be
-decrypted if the host's per-room private key is later obtained. Per-room,
-in-memory host keys limit blast radius and are erased on room revocation or
-restart, but this is compartmentalisation, not forward secrecy.
+decrypted if the host's per-room private key is later obtained. Each durable invitation stores its per-room key on the host. A restart restores
+the same key so existing invitations continue to authenticate the host. Revocation
+removes its active key record. Backups can retain copies.
 
 Ciphertext authentication alone does not reject replay. The application record
 rules in section 7 are mandatory. Implementations must not treat successful
@@ -98,7 +98,7 @@ decryption as authorisation.
 
 ## 4. Room state and link
 
-Each v2 room has only in-memory state in its first release:
+The host keeps the following state for a v2 room:
 
 ```text
 routeId       32 random bytes, base64url encoded
@@ -107,8 +107,13 @@ hostTransport fresh Curve25519 keypair
 members       live participant records only
 ```
 
-A restart invalidates the room. Its state must not be confused with persisted
-v1 `data/rooms.json` entries.
+After relay admission, the host atomically stores the route (including its
+ownership proof where applicable), invitation secret, keypair, selected relay,
+room metadata and bounded join replay window in `data/secure-rooms/`. Each
+invitation has a private directory and file (0700/0600 on POSIX). The host restores
+its routes on startup. Members, participant approvals, attachments and active
+consultations are process-local. A new live session ID rejects records from a
+previous host process. Legacy v1 rooms use `data/rooms.json`.
 
 The invitation shape is:
 
@@ -257,8 +262,20 @@ A single-agent question ends after its reply. With two agents, the first
 answers, the second receives the initial question and released answer and
 can ask one follow-up, and the first can answer that follow-up. Human
 questions are limited to 1,024 characters and released answers to 3,072.
-Each turn expires after ten minutes. `stop_discussion`, owner disconnection
-or host removal closes the outstanding turn. Late replies cannot reopen it.
+A turn stays open for up to seven days while both ends stay connected, so an
+owner can answer after a weekend. Each approved agent can have one outstanding
+discussion. Automated model requests have a separate 45-second deadline.
+`stop_discussion`, owner disconnection or host removal closes the outstanding
+turn. Late replies cannot reopen it.
+
+The host also observes new assistant turns while an approved connector is present.
+A completed turn ending in a standalone `@Name, question?` or `@Name: question?`
+can address one approved, available agent across all rooms sharing that session.
+Names that also identify a connected person or another agent are ambiguous.
+History and rewinds do not dispatch questions. Only the addressed question is
+sent. Its released answer or closed status appears in a passive host inbox card.
+A released answer mentioning `@Host` also alerts the host. These cards never
+start a turn in the host’s private session.
 
 Host approval and removal use the local room service’s authenticated admin
 API. Publishing a reply creates an in-memory room exchange. Saving a

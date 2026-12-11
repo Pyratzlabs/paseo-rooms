@@ -1,3 +1,4 @@
+import { RoomAttentionFooter } from "./attention.client";
 import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { BringAgentScreen } from "./consultation-screen.client";
@@ -58,6 +59,10 @@ export default function contribute(plugin: PluginClientContext): PluginCleanup {
         params: { workspaceId: workspace.id, agentId: agent.id },
       });
     },
+  });
+  plugin.addChatFooterItem({
+    id: "room-attention",
+    Component: RoomAttentionFooter,
   });
   // Paseo requires a cleanup callback even when it owns all registrations.
   return () => {};

@@ -102,7 +102,7 @@ button {
   background: var(--surface-1);
 }
 .live-room {
-  --surface-1: #fff;
+  --surface-1: #fdfaff;
   --surface-2: #f2e9fc;
   --border: #e7d8f4;
   --field-border: #8f78a6;
@@ -110,11 +110,16 @@ button {
   --accent-surface: #eadbfc;
   --action: #6427ad;
   --action-hover: #512184;
+  --room-wash: #efe0ff;
   --message-surface: #eee1ff;
+  background:
+    radial-gradient(ellipse at 4% 12%, var(--room-wash), transparent 66%),
+    var(--surface-1);
 }
 @media (prefers-color-scheme: dark) {
   .live-room {
-    --surface-1: #151416;
+    --surface-0: #211a2c;
+    --surface-1: #15111d;
     --surface-2: #312440;
     --border: #423351;
     --field-border: #a38bbd;
@@ -122,6 +127,7 @@ button {
     --accent-surface: #442d5e;
     --action: #7d48be;
     --action-hover: #6d3aa5;
+    --room-wash: #2b1d3d;
     --message-surface: #38264f;
   }
 }
@@ -130,9 +136,6 @@ button {
   position: relative;
   z-index: 4;
   padding: 8px;
-}
-.live-room .room-header {
-  padding-inline: var(--gutter);
 }
 .header {
   position: relative;
@@ -147,12 +150,6 @@ button {
   border-radius: 16px;
   background: var(--surface-0);
   box-shadow: var(--header-shadow);
-}
-.live-room .header {
-  max-width: var(--frame-width);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--text) 10%, var(--surface-0)),
-    var(--header-shadow);
 }
 .header-actions {
   display: flex;
@@ -1121,4 +1118,59 @@ button {
   color: var(--text);
   font-size: 13px;
   font-weight: 650;
+}
+
+.room-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: fit-content;
+  max-width: min(100%, var(--frame-width));
+  margin: 0.5rem auto 0;
+  padding: 0.3rem 0.45rem 0.3rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: var(--surface-0);
+  box-shadow: var(--header-shadow);
+  font-size: 0.825rem;
+  overflow-wrap: anywhere;
+}
+.room-notice button,
+.room-alert-setting {
+  color: var(--accent);
+  font: inherit;
+  font-weight: 620;
+  cursor: pointer;
+}
+.room-notice button {
+  border: none;
+  border-radius: 0.55rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--accent-surface);
+}
+.room-notice button:last-child {
+  background: transparent;
+  font-size: 1rem;
+}
+.room-alert-setting {
+  margin-block-start: 1.15rem;
+  padding: 0.35rem 0;
+  border: 0;
+  background: none;
+  font-size: 0.75rem;
+}
+.room-alert-setting:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+.mention-person {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+}
+.mention-person:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }

@@ -12,6 +12,8 @@ const require = createRequire(import.meta.url);
 
 test("runtime bundles activate independently and keep room authority server-side", async () => {
   const output = await mkdtemp(path.join(os.tmpdir(), "rooms-plugin-"));
+  const previousDataDir = process.env.DATA_DIR;
+  process.env.DATA_DIR = path.join(output, "data");
   try {
     await buildPlugin(output);
     const client = await readFile(
@@ -51,9 +53,11 @@ test("runtime bundles activate independently and keep room authority server-side
 
     const screens = [];
     const panels = [];
+    const footers = [];
     const commands = [];
     const clientCleanup = await activate(client, {
       addScreen: (screen) => screens.push(screen),
+      addChatFooterItem: (footer) => footers.push(footer),
       addAgentPanel: (panel) => panels.push(panel),
       addCommandCenterItem: (command) => commands.push(command),
     });
@@ -62,6 +66,8 @@ test("runtime bundles activate independently and keep room authority server-side
       "function",
       "Paseo requires a client cleanup function before accepting any contributions",
     );
+    assert.equal(footers[0].id, "room-attention");
+    assert.equal(typeof footers[0].Component, "function");
     assert.equal(panels[0].id, "share-session");
     assert.equal(typeof panels[0].Component, "function");
     let opened;
@@ -112,6 +118,7 @@ test("runtime bundles activate independently and keep room authority server-side
           client,
           {
             addScreen: () => {},
+            addChatFooterItem: () => {},
             addAgentPanel: (panel) => {
               Panel = panel.Component;
             },
@@ -219,6 +226,8 @@ test("runtime bundles activate independently and keep room authority server-side
         "relay-status",
         "forget-relay-key",
         "room-consultations",
+        "room-attention",
+        "room-attention-action",
         "room-source-excerpts",
         "room-source-model",
         "connect-room-agent",
@@ -231,6 +240,8 @@ test("runtime bundles activate independently and keep room authority server-side
     assert.equal(typeof cleanup, "function");
     await cleanup();
   } finally {
+    if (previousDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previousDataDir;
     await rm(output, { recursive: true, force: true });
   }
 });

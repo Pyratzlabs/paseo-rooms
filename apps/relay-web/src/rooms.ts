@@ -2,6 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { routeTokenForSecret } from "./relay/route-ownership.js";
+import {
+  restoreInvitations,
+  revokeInvitation,
+  saveInvitation,
+} from "./room-store.js";
 import type { RegisteredRoute } from "./relay/protocol.js";
 import { deleteRoomAttachments } from "./room-attachments.js";
 import {
@@ -54,7 +59,7 @@ const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
 const ROOMS_FILE = path.join(DATA_DIR, "rooms.json");
 const ADMIN_TOKEN_FILE = path.join(DATA_DIR, "admin-token");
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 
 function loadRooms(): Map<string, Room> {
   try {
@@ -68,7 +73,19 @@ function loadRooms(): Map<string, Room> {
 }
 
 const rooms = loadRooms();
-const secureRooms = new Map<string, SecureRoom>();
+const secureRooms = restoreInvitations(DATA_DIR);
+const durable = new WeakSet<SecureRoom>(secureRooms.values());
+
+/** Publish locally only after the relay has accepted this room. */
+export function keepInvitation(room: SecureRoom): void {
+  if (durable.has(room)) return;
+  saveInvitation(DATA_DIR, room, true);
+  durable.add(room);
+}
+
+export function saveJoinWindow(room: SecureRoom): void {
+  if (durable.has(room)) saveInvitation(DATA_DIR, room, false);
+}
 
 function persist(): void {
   fs.writeFileSync(
@@ -184,6 +201,8 @@ export function relayRoutes(relayOrigin?: string): RegisteredRoute[] {
 }
 
 export function deleteRoom(token: string): boolean {
+  const room = secureRooms.get(token);
+  if (room && durable.has(room)) revokeInvitation(DATA_DIR, token);
   deleteRoomAttachments(token);
   const deletedSecure = secureRooms.delete(token);
   const deletedLegacy = rooms.delete(token);

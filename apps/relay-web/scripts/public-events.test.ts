@@ -325,6 +325,7 @@ test("saved note tool results are private in both live events and history, inclu
 
 test("room connector controls, native questions and unpublished drafts stay private in stored and live timelines", () => {
   for (const name of [
+    "list_room_agents",
     "start_room_connection",
     "open_room_controls",
     "room_connection_status",

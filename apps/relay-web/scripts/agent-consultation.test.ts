@@ -1,5 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import {
+  createRoomResponder,
+  MAX_ROOM_MODEL_CALLS,
+} from "../src/room-responder.js";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import {
   listSavedRoomNotes,
@@ -292,4 +296,28 @@ test("concurrent saves to the same session keep independent notes and respect th
       .length,
     ROOM_NOTE_COUNT,
   );
+});
+
+test("the approved brief keeps answering known questions after its daily model budget is exhausted", async (t) => {
+  let now = 100;
+  let calls = 0;
+  const responder = createRoomResponder(
+    "Q: Date?\nA: Friday.",
+    { provider: "OpenAI", key: "test", model: "fixture" },
+    async () => {
+      calls++;
+      return generated('{"answer":"Friday."}');
+    },
+    () => now,
+  );
+  t.after(() => responder.close());
+  for (let i = 0; i < MAX_ROOM_MODEL_CALLS; i++) {
+    assert.equal(await responder.answer("Which day?", active()), "Friday.");
+  }
+  assert.equal(await responder.answer("Which day?", active()), null);
+  assert.equal(await responder.answer("Date?", active()), "Friday.");
+  assert.equal(calls, MAX_ROOM_MODEL_CALLS);
+  now += 86_400_000;
+  assert.equal(await responder.answer("Which day?", active()), "Friday.");
+  assert.equal(calls, MAX_ROOM_MODEL_CALLS + 1);
 });

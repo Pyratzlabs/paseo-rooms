@@ -14,6 +14,9 @@ export interface PanelQuestion {
   status:
     "pending" | "sending" | "answered" | "declined" | "unconfirmed" | "closed";
   answer?: string;
+  working?: boolean;
+  nativeShareKey?: string;
+  sharedWithChat?: boolean;
 }
 
 export interface PanelState {
@@ -24,6 +27,10 @@ export interface PanelState {
   ownerName?: string;
   sessionCode?: string;
   questions: PanelQuestion[];
+  suggestedBrief?: string;
+  modelLabel?: string;
+  automatic?: boolean;
+  canAutomate?: boolean;
 }
 
 export interface PanelActions {
@@ -34,8 +41,13 @@ export interface PanelActions {
     relay: string;
     agentName: string;
     ownerName: string;
+    approvedBrief?: string;
+    useModel?: boolean;
   }): Promise<void>;
+  setAutomatic(enabled: boolean): void;
+  shareWithChat(shareKey: string): void;
   release(id: string, text: string, proposed: string): Promise<void>;
+  answer(id: string, text: string): Promise<void>;
   decline(id: string): Promise<void>;
   disconnect(): Promise<void>;
 }
@@ -193,9 +205,31 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
                 "Review the invitation and confirm the chat before connecting.",
               );
             reviewedInvitation = "";
-            await actions.connect({ inviteUrl, relay, ownerName, agentName });
+            const approvedBrief =
+              input.automatic === true
+                ? text(input.approvedBrief, 6000)
+                : undefined;
+            await actions.connect({
+              inviteUrl,
+              relay,
+              ownerName,
+              agentName,
+              approvedBrief,
+              useModel: !!approvedBrief && input.useModel === true,
+            });
             break;
           }
+          case "/api/automatic":
+            if (
+              actions.state().status !== "approved" ||
+              typeof input.enabled !== "boolean"
+            )
+              throw new PanelError(409, "Connect to the room first.");
+            actions.setAutomatic(input.enabled);
+            break;
+          case "/api/share-with-chat":
+            actions.shareWithChat(text(input.shareKey, 128));
+            break;
           case "/api/release": {
             const id = text(input.id, 128),
               proposal = text(input.proposed, 3072);
@@ -216,6 +250,9 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
             await actions.release(id, text(input.text, 3072).trim(), proposal);
             break;
           }
+          case "/api/answer":
+            await actions.answer(text(input.id, 128), text(input.text, 3072));
+            break;
           case "/api/decline":
             await actions.decline(text(input.id, 128));
             break;

@@ -1,3 +1,9 @@
+import {
+  actOnRoomAttention,
+  roomAttentionFor,
+  watchRoomAttention,
+} from "../src/room-attention.js";
+import { RoomAgents } from "../src/room-agents.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -107,7 +113,11 @@ test(
     const pair = await pending.promise;
     const [registered] = roomAgents(room).registrations();
     assert.equal(registered.pairingCode, pair);
-    roomAgents(room).approve(registered.id);
+    const [admission] = roomAttentionFor(room.agentId);
+    assert.ok(admission?.kind === "admission");
+    assert.equal(admission.code, pair);
+    await actOnRoomAttention(room.agentId, admission.id, { action: "approve" });
+    assert.deepEqual(roomAttentionFor(room.agentId), []);
     await approved.promise;
     const welcomed = deferred<void>();
     const published = deferred<void>();
@@ -217,8 +227,25 @@ test(
       await questions.get(text)!.promise;
       return (await getView())!.questions.at(-1)!.id;
     };
+    const ownerAlert = deferred<string>();
+    const unwatch = watchRoomAttention((target, item) => {
+      if (target === "private-fixture" && item?.kind === "question")
+        ownerAlert.resolve(item.id);
+    });
+    t.after(unwatch);
     const first = await ask("First question?");
-    await perform("reply", { questionId: first, text: "Confirmed answer." });
+    const attentionId = await ownerAlert.promise;
+    await assert.rejects(
+      actOnRoomAttention(room.agentId, attentionId, {
+        action: "answer",
+        text: "Wrong account",
+      }),
+    );
+    await actOnRoomAttention("private-fixture", attentionId, {
+      action: "answer",
+      text: "Confirmed answer.",
+    });
+    assert.deepEqual(roomAttentionFor("private-fixture"), []);
     const second = await ask("Second question?");
     dropReceipt = true;
     const inFlight = perform("reply", {
@@ -257,3 +284,93 @@ test(
     assert.equal(await getView(), undefined);
   },
 );
+
+test(
+  "a Paseo guest answers more than 48 routine questions with a single authorization",
+  { timeout: 8000 },
+  async (t) => {
+    const { origin, room } = await localRoom(t);
+    const host = roomAgents(room);
+    const admitted = deferred<string>();
+    const alerts: string[] = [];
+    const source = "auto-credits";
+    const stop = watchRoomAttention((agentId, item) => {
+      if (agentId === room.agentId && item?.kind === "admission")
+        admitted.resolve(item.id);
+      if (agentId === source && item) alerts.push(item.kind);
+    });
+    t.after(stop);
+    t.after(() => closeConsultations());
+    let published = deferred<void>();
+    const { id } = await attachConsultation(
+      {
+        name: "Credits",
+        ownerName: "Owner",
+        sourceAgentId: source,
+        autoReply: true,
+        approvedNotes: "",
+        inviteUrl: publicRoomUrl(room, "http://127.0.0.1"),
+      },
+      origin,
+      async () => ({
+        provider: null,
+        async answer() {
+          return "Approved answer.";
+        },
+        record() {
+          published.resolve();
+        },
+        async save() {},
+        close() {},
+      }),
+    );
+    await actOnRoomAttention(room.agentId, await admitted.promise, {
+      action: "approve",
+    });
+    const [guest] = host.registrations();
+    for (let i = 0; i < 52; i++) {
+      published = deferred<void>();
+      host.ask(guest.id, "Question " + i, "Host");
+      await published.promise;
+    }
+    const state = await consultationRequest(
+      "GET",
+      ["api", "consultations"],
+      null,
+      origin,
+    );
+    assert.ok("consultations" in state && state.consultations);
+    const current = state.consultations.find((c) => c.id === id);
+    assert.equal(current?.status, "approved");
+    assert.equal(current?.questions.length, 48);
+    assert.deepEqual(alerts, []);
+  },
+);
+
+test("a question can wait over a weekend before its seven-day deadline releases the agent", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const day = 24 * 60 * 60_000;
+  const roster = new RoomAgents(() => {});
+  roster.register(
+    "credits",
+    "Credits",
+    "Vic",
+    () => {},
+    () => {},
+  );
+  roster.approve("credits");
+  const question = roster.ask("credits", "When do credits renew?", "Alex");
+  t.mock.timers.tick(3 * day);
+  assert.equal(roster.snapshot().exchanges[0].status, "pending");
+  assert.throws(
+    () => roster.ask("credits", "Next question?", "Alex"),
+    /agent_busy/,
+  );
+  assert.equal(roster.reply("credits", question, "In January.", false), true);
+  const next = roster.ask("credits", "Which plan?", "Alex");
+  t.mock.timers.tick(7 * day);
+  assert.equal(roster.snapshot().exchanges.at(-1)?.status, "closed");
+  assert.equal(roster.reply("credits", next, "Late", false), false);
+  assert.doesNotThrow(() => roster.ask("credits", "Ready?", "Alex"));
+  roster.remove("credits");
+});

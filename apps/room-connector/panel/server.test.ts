@@ -28,6 +28,13 @@ function fixture() {
     async release(_id, answer) {
       published.push(answer);
     },
+    setAutomatic() {},
+    shareWithChat(shareKey) {
+      const q = state.questions.find((q) => q.nativeShareKey === shareKey);
+      if (!q) throw new Error("unavailable");
+      q.sharedWithChat = true;
+    },
+    async answer() {},
     async decline() {},
     async disconnect() {
       state.status = "disconnected";
@@ -128,7 +135,24 @@ test("owner reviews the relay and original draft before releasing the edited tex
     text: "When do credits roll over?",
     status: "pending",
     proposal: "At renewal.",
+    nativeShareKey: "local-key",
   });
+  const denied = await fetch(url.origin + "/api/share-with-chat", {
+    method: "POST",
+    headers: { origin: url.origin, "content-type": "application/json" },
+    body: JSON.stringify({ shareKey: "local-key" }),
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(state.questions[0].sharedWithChat, undefined);
+  assert.equal(
+    (await call("share-with-chat", { shareKey: "wrong" })).status,
+    409,
+  );
+  assert.equal(
+    (await call("share-with-chat", { shareKey: "local-key" })).status,
+    200,
+  );
+  assert.equal(state.questions[0].sharedWithChat, true);
   assert.equal(
     (
       await call("release", {

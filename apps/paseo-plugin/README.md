@@ -68,8 +68,10 @@ paseo plugin logs paseo-rooms
 ```
 
 Git plugin code and its manifest preparation commands are trusted, unsandboxed
-code on the daemon host. Install only revisions you trust. A plugin update
-restarts the in-memory room runtime, so existing share links are invalidated.
+code on the daemon host. Install only revisions you trust. On activation the plugin restores saved invitations from the host account’s
+`paseo-rooms/secure-rooms/` data directory, including after a plugin update.
+Guests can reopen the same complete link when the host is online. Private relays
+need a saved or configured host registration key to reconnect automatically.
 
 ## Development build
 

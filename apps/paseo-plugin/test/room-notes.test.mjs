@@ -21,7 +21,7 @@ test("the model sees only the calling agent's explicitly saved notes when it rea
   const tool = request.tools[1];
   assert.deepEqual(
     request.tools.map((t) => t.name),
-    ["existing", "read_saved_room_notes"],
+    ["existing", "read_saved_room_notes", "list_room_agents"],
   );
   assert.equal(tool.input.safeParse({ agentId: "other-agent" }).success, false);
   const calls = [];

@@ -21,6 +21,8 @@ import {
   type DisplayItem,
 } from "./timeline";
 import { Timeline } from "./components/Timeline";
+import { useRoomAlerts } from "./use-room-alerts";
+import { RoomNoticeBanner } from "./components/RoomNotice";
 import { Composer } from "./components/Composer";
 import { NameGate } from "./components/NameGate";
 import { Participants, ParticipantsMenu } from "./components/Participants";
@@ -60,6 +62,8 @@ function isParticipant(value: unknown): value is RoomParticipant {
 
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
+  const alerts = useRoomAlerts(token);
+  const { attention } = alerts;
   const [identity] = useState(() => readSecureRoomIdentity(token));
   const secureInvite = useRef(identity.invite);
   const secureSession = useRef<Awaited<
@@ -85,6 +89,7 @@ export default function App() {
   const [collaboration, setCollaboration] = useState<RoomAgentCollaboration>();
   const [showAgents, setShowAgents] = useState(false);
   const [recipient, setRecipient] = useState("");
+  const [mention, setMention] = useState<{ name: string }>();
   const [working, setWorking] = useState(false);
   const [imageSupport, setImageSupport] = useState(false);
   const [imageCache, setImageCache] = useState<RoomImageCache | null>(null);
@@ -122,47 +127,52 @@ export default function App() {
     });
   }, []);
 
-  const applyLiveFrame = useCallback((frame: SecureEvent) => {
-    if (frame.type === "collaboration") {
-      setCollaboration(frame.collaboration);
-      return;
-    }
-    if (frame.type === "presence" && Array.isArray(frame.participants)) {
-      setParticipants(frame.participants.filter(isParticipant));
-      return;
-    }
-    if (frame.type !== "stream" || !frame.event) return;
-    const event = frame.event;
-    if (event.type === "turn_started") {
-      setWorking(true);
-      continueAssistant.current = false;
-    }
-    if (
-      ["turn_completed", "turn_canceled", "turn_failed"].includes(event.type)
-    ) {
-      setWorking(false);
-      continueAssistant.current = false;
-    }
-    if (event.type === "permission_requested" && event.request)
-      setQuestions((current) =>
-        current.some((question) => question.id === event.request!.id)
-          ? current
-          : [...current, event.request!],
-      );
-    if (event.type === "permission_resolved" && event.requestId)
-      setQuestions((current) =>
-        current.filter((question) => question.id !== event.requestId),
-      );
-    const projected = projectStream(event, streamPosition.current++);
-    if (projected) {
-      setItems((current) =>
-        appendLiveItem(current, projected, continueAssistant.current),
-      );
-      continueAssistant.current = projected.kind === "assistant";
-    } else if (event.type !== "turn_started") {
-      continueAssistant.current = false;
-    }
-  }, []);
+  const applyLiveFrame = useCallback(
+    (frame: SecureEvent) => {
+      if (frame.type === "collaboration") {
+        attention.agents(frame.collaboration, false);
+        setCollaboration(frame.collaboration);
+        return;
+      }
+      if (frame.type === "presence" && Array.isArray(frame.participants)) {
+        attention.participants(frame.participants.filter(isParticipant));
+        setParticipants(frame.participants.filter(isParticipant));
+        return;
+      }
+      if (frame.type !== "stream" || !frame.event) return;
+      const event = frame.event;
+      if (event.type === "turn_started") {
+        setWorking(true);
+        continueAssistant.current = false;
+      }
+      if (
+        ["turn_completed", "turn_canceled", "turn_failed"].includes(event.type)
+      ) {
+        setWorking(false);
+        continueAssistant.current = false;
+      }
+      if (event.type === "permission_requested" && event.request)
+        setQuestions((current) =>
+          current.some((question) => question.id === event.request!.id)
+            ? current
+            : [...current, event.request!],
+        );
+      if (event.type === "permission_resolved" && event.requestId)
+        setQuestions((current) =>
+          current.filter((question) => question.id !== event.requestId),
+        );
+      const projected = projectStream(event, streamPosition.current++);
+      attention.stream(event, projected, frame.timestamp);
+      if (projected) {
+        const extend = continueAssistant.current;
+        setItems((current) => appendLiveItem(current, projected, extend));
+        continueAssistant.current = projected.kind === "assistant";
+      } else if (event.type !== "turn_started") {
+        continueAssistant.current = false;
+      }
+    },
+    [attention],
+  );
 
   useLayoutEffect(() => {
     if (!name || (items.length === 0 && questions.length === 0 && !working))
@@ -191,6 +201,7 @@ export default function App() {
       return;
     }
     if (!customRelayConfirmed) return;
+    attention.name = name ?? "";
     let disposed = false;
     let socket: WebSocket | null = null;
     let activeAttempt: AbortController | null = null;
@@ -235,6 +246,14 @@ export default function App() {
               retryDelay = 1000;
               setState("live");
               setRoom(welcome.room);
+              attention.participants(
+                welcome.participants.filter(isParticipant),
+              );
+              attention.history(welcome.history);
+              streamPosition.current = welcome.history.length;
+              if (welcome.collaboration)
+                attention.agents(welcome.collaboration, true);
+              welcome.room.questions?.forEach((q) => attention.question(q));
               setCollaboration(welcome.collaboration);
               setQuestions(welcome.room.questions ?? []);
               setParticipants(welcome.participants.filter(isParticipant));
@@ -314,6 +333,7 @@ export default function App() {
     };
   }, [
     applyLiveFrame,
+    attention,
     customRelayConfirmed,
     identity.missingInvite,
     name,
@@ -442,6 +462,47 @@ export default function App() {
         <NameGate onContinue={setName} />
       </div>
     );
+  function mentionPerson(person: string) {
+    document
+      .querySelector<HTMLElement>(".participants-popover:popover-open")
+      ?.hidePopover();
+    setShowAgents(false);
+    setMention({ name: person });
+  }
+  const alert = alerts.notices.at(-1);
+  const target = !alert
+    ? ""
+    : alert.destination === "message"
+      ? `[data-message-index="${items.findIndex((i) => i.id === alert.itemId)}"]`
+      : alert.destination === "question"
+        ? `[data-question-id="${CSS.escape(alert.itemId)}"]`
+        : `[data-exchange-id="${CSS.escape(alert.itemId)}"]`;
+  function showNotice() {
+    if (!alert) return;
+    setShowAgents(alert.destination === "exchange");
+    if (alert.agentId) setRecipient(alert.agentId);
+    alerts.dismiss(alert.key);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(target);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    });
+  }
+  const alertSettings = alerts.permission !== undefined && (
+    <button
+      className="room-alert-setting"
+      type="button"
+      disabled={alerts.permission === "denied"}
+      aria-pressed={alerts.enabled}
+      onClick={() => void alerts.toggleDesktop()}
+    >
+      {alerts.permission === "denied"
+        ? "Desktop alerts blocked"
+        : alerts.enabled
+          ? "Desktop alerts on"
+          : "Enable desktop alerts"}
+    </button>
+  );
   const directory = collaboration ? (
     <AgentDirectory
       agents={collaboration.agents}
@@ -461,13 +522,25 @@ export default function App() {
     state === "live"
       ? "Live"
       : state === "reconnecting"
-        ? "Reconnecting…"
+        ? "Waiting for host…"
         : "Connecting…";
   return (
     <div className="app live-room">
       <RoomHeader
         title={room?.label || "Shared session"}
         description={room?.description}
+        notice={
+          alert && (
+            <RoomNoticeBanner
+              notice={alert}
+              selector={target}
+              inView={agentView === (alert.destination === "exchange")}
+              count={alerts.notices.length}
+              dismiss={alerts.dismiss}
+              view={showNotice}
+            />
+          )
+        }
       >
         <span
           className={`connection-status ${state}`}
@@ -477,18 +550,23 @@ export default function App() {
           <i className="dot" aria-hidden="true" />
           <span className="connection-status-text">{liveText}</span>
         </span>
-        <ParticipantsMenu participants={participants}>
+        <ParticipantsMenu participants={participants} onMention={mentionPerson}>
           {directory}
+          {alertSettings}
         </ParticipantsMenu>
       </RoomHeader>
       <div className="room-body">
-        <Participants participants={participants}>{directory}</Participants>
+        <Participants participants={participants} onMention={mentionPerson}>
+          {directory}
+          {alertSettings}
+        </Participants>
         {agentView && collaboration && secureInvite.current && (
           <AgentConversation
             data={collaboration}
             invite={secureInvite.current}
             selected={recipient}
             onSelect={setRecipient}
+            onAsked={(id) => attention.requested(id)}
             session={secureSession.current}
             enabled={state === "live"}
             back={() => setShowAgents(false)}
@@ -530,6 +608,7 @@ export default function App() {
           </main>
           <Composer
             onSend={send}
+            mention={mention}
             error={error}
             images={Boolean(secureInvite.current) && imageSupport}
             connected={state === "live"}

@@ -14,6 +14,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import {
   createRoom,
   createLegacyRoom,
+  keepInvitation,
   deleteRoom,
   getAdminToken,
   getRoom,
@@ -561,8 +562,8 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
             relayOrigin: relayOrigin ?? undefined,
             protectedRoute: !!policy?.routeOwnership,
           });
-      if (relayClient) {
-        try {
+      try {
+        if (relayClient) {
           if (isSecureRoom(room)) {
             const routes = [
               {
@@ -579,19 +580,20 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           } else {
             relayClient!.register([room.token]);
           }
-        } catch (error) {
-          // A client setup failure (including a changed registration key) must
-          // not leave a local link whose relay route was never registered.
-          deleteRoom(room.token);
-          relayClient.unregisterRoutes([
-            { token: room.token, protocol: room.protocol },
-          ]);
-          if (relayOrigin && activeRelayRegistrationCount(relayOrigin) === 0) {
-            relayClient.close();
-            relayClients.delete(relayOrigin);
-          }
-          throw error;
         }
+        if (isSecureRoom(room)) keepInvitation(room);
+      } catch (error) {
+        // A client setup failure (including a changed registration key) must
+        // not leave a local link whose relay route was never registered.
+        deleteRoom(room.token);
+        relayClient?.unregisterRoutes([
+          { token: room.token, protocol: room.protocol },
+        ]);
+        if (relayOrigin && activeRelayRegistrationCount(relayOrigin) === 0) {
+          relayClient?.close();
+          relayClients.delete(relayOrigin);
+        }
+        throw error;
       }
       return json(201, {
         token: room.token,
@@ -976,42 +978,82 @@ export interface StartLocalRoomServerOptions {
 let localServer: Promise<LocalRoomServer> | null = null;
 
 function startRelayDialOut(options: StartLocalRoomServerOptions): void {
-  // Room creation performs discovery and admission on demand. Only persisted
-  // legacy rooms need an eager connection; v2 rooms are intentionally ephemeral.
-  const relayOrigin = defaultRelayOrigin();
-  if (!relayOrigin || relayTokens().length === 0) return;
-  const mode = process.env.RELAY_MODE ?? "auto";
-  if (mode !== "auto" && mode !== "legacy-key") return;
+  const defaultOrigin = defaultRelayOrigin();
   const generation = relayLifecycleGeneration;
-  void discoverRelayPolicy(relayOrigin, mode as RelayMode)
-    .then((policy) => {
+  const origins = new Map<string, RelayMode>();
+  if (defaultOrigin && relayTokens().length)
+    origins.set(
+      defaultOrigin,
+      process.env.RELAY_MODE === "legacy-key" ? "legacy-key" : "auto",
+    );
+  for (const room of listRooms()) {
+    if (!isSecureRoom(room) || !room.relayOrigin) continue;
+    if (room.ownershipSecret) origins.set(room.relayOrigin, "auto");
+    else if (!origins.has(room.relayOrigin))
+      origins.set(room.relayOrigin, "legacy-key");
+  }
+  async function restore(
+    origin: string,
+    mode: RelayMode,
+    delay: number,
+  ): Promise<void> {
+    if (
+      generation !== relayLifecycleGeneration ||
+      !activeRelayRegistrationCount(origin) ||
+      relayClients.has(origin)
+    )
+      return;
+    try {
+      const policy = await discoverRelayPolicy(origin, mode);
       if (
         generation !== relayLifecycleGeneration ||
-        !policy.roomProtocols.includes(1)
+        !activeRelayRegistrationCount(origin) ||
+        relayClients.has(origin)
       )
+        return;
+      if (!policy.roomProtocols.includes(1) && !relayRoutes(origin).length)
         return;
       const key =
         policy.registration === "key"
           ? options.resolveRelayKey
-            ? options.resolveRelayKey(relayOrigin)
-            : process.env.RELAY_KEY
+            ? options.resolveRelayKey(origin)
+            : origin === defaultOrigin
+              ? process.env.RELAY_KEY
+              : undefined
           : undefined;
       if (policy.registration === "key" && !key)
-        throw new Error("A host registration key is required");
-      relayClientFor(relayOrigin, key ?? "", policy);
-    })
-    .catch(() =>
-      console.error(
-        "Unable to restore legacy relay registration; check relay access configuration",
-      ),
-    );
+        throw new Error("Missing host registration key");
+      relayClientFor(origin, key ?? "", policy);
+    } catch {
+      if (
+        generation !== relayLifecycleGeneration ||
+        !activeRelayRegistrationCount(origin)
+      )
+        return;
+      if (delay === 1000)
+        console.error(
+          relayRoutes(origin).length
+            ? "Unable to restore relay registration; retrying when the relay is available"
+            : "Unable to restore legacy relay registration; check relay access configuration",
+        );
+      const timer = setTimeout(() => {
+        restoreTimers.delete(timer);
+        void restore(origin, mode, Math.min(30_000, delay * 2));
+      }, delay);
+      restoreTimers.add(timer);
+    }
+  }
+  for (const [origin, mode] of origins) void restore(origin, mode, 1000);
 }
+const restoreTimers = new Set<ReturnType<typeof setTimeout>>();
 let relayLifecycleGeneration = 0;
 
 async function closeLocalRoomServer(): Promise<void> {
   if (!localServer) return;
   localServer = null;
   relayLifecycleGeneration++;
+  for (const timer of restoreTimers) clearTimeout(timer);
+  restoreTimers.clear();
   closeConsultations();
   for (const { client } of relayClients.values()) client.close();
   relayClients.clear();

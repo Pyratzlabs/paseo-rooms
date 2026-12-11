@@ -99,8 +99,9 @@ Pages workflow.
 
 ## State
 
-- Encrypted v2 rooms and their images are held in host-process memory. Process
-  restarts invalidate those links; the timeline itself remains in Paseo.
+- Encrypted invitations survive host restarts in the host account’s private
+  `data/secure-rooms/` directory. They stay valid until revoked. The timeline
+  lives in Paseo. Connected participants and room images live in memory.
 - `data/admin-token` is the local credential used to create rooms. It is never
   part of a participant's invitation.
 - `data/rooms.json` belongs to the legacy HTTP-room workflow, not v2 room storage.
@@ -136,8 +137,9 @@ paseo --version
 Paseo validates and compiles the prepared checkout before activation. The
 plugin runs the matching local room runtime in its own process, with no
 checkout-path setting, detached process, or systemd unit required. The
-first visit to **Share session** starts the loopback listener; plugin reload,
-disable, update, and daemon shutdown stop it. A Git-hosted release channel and
+first visit to **Share session** starts the loopback listener. When invitations
+exist, the plugin also starts it on activation and restores their relay routes.
+Plugin reload, disable, update, and daemon shutdown close the old listener. A Git-hosted release channel and
 package-management flow are planned, but are not the supported installation
 path yet.
 

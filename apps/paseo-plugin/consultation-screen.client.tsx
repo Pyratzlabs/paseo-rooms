@@ -65,7 +65,8 @@ function ConnectForm({
     retry: false,
     gcTime: 0,
   });
-  const [useModel, setUseModel] = useState(false);
+  const [autoReply, setAutoReply] = useState(true);
+  const provider = model.data?.provider;
   const connect = useRpc(connectAgentRpc);
   const mutation = useMutation({
     mutationFn: connect,
@@ -130,9 +131,7 @@ function ConnectForm({
         placeholder="Write the facts this room agent may use and share."
       />
       <Detail colors={colors}>
-        For an automatic answer to a known question, add a “Q:” line followed by
-        an “A:” line. Other questions come to you for review unless you enable a
-        model.
+        Add a Q: line followed by an A: line for an exact, preapproved answer.
       </Detail>
       <ExcerptPicker
         colors={colors}
@@ -143,31 +142,41 @@ function ConnectForm({
         limit={6000}
         label="Add to approved notes"
       />
-      {model.data?.provider && (
-        <>
-          <Action
-            colors={colors}
-            label={
-              useModel
-                ? `Disable answers from ${model.data.provider}`
-                : `Enable answers from ${model.data.provider}`
-            }
-            onPress={() => setUseModel(!useModel)}
-          />
-          <Detail colors={colors}>
-            {useModel
-              ? `${model.data.provider} may process approved notes and addressed questions, incur API charges and publish answers to this room.`
-              : "Model-generated answers are off for this room."}
-          </Detail>
-        </>
-      )}
+      <Heading colors={colors}>Replies in this room</Heading>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <Action
+          colors={colors}
+          label="Answer automatically"
+          primary={autoReply}
+          onPress={() => setAutoReply(true)}
+        />
+        <Action
+          colors={colors}
+          label="Ask me each time"
+          primary={!autoReply}
+          onPress={() => setAutoReply(false)}
+        />
+      </View>
+      <Detail colors={colors}>
+        {autoReply
+          ? provider
+            ? `${provider} can use the notes above to answer addressed questions in this room. Model calls use your configured API account. Questions needing your input appear in your Paseo chat.`
+            : "Your agent shares matching Q&A answers automatically. Other questions appear in your Paseo chat."
+          : "Addressed questions appear in your own Paseo chat, where you can reply directly."}
+      </Detail>
       <Action
         colors={colors}
         primary
         disabled={
           !relay || !ownerName.trim() || !name.trim() || mutation.isPending
         }
-        label={mutation.isPending ? "Requesting…" : "Request to bring agent"}
+        label={
+          mutation.isPending
+            ? "Requesting…"
+            : autoReply
+              ? "Bring agent with automatic replies"
+              : "Bring agent with manual replies"
+        }
         onPress={() =>
           mutation.mutate({
             inviteUrl: invite.trim(),
@@ -175,7 +184,8 @@ function ConnectForm({
             ownerName: ownerName.trim(),
             name: name.trim(),
             approvedNotes: notes,
-            useModel: useModel && Boolean(model.data?.provider),
+            autoReply,
+            useModel: autoReply && Boolean(provider),
           })
         }
       />

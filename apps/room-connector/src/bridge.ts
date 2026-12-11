@@ -11,6 +11,12 @@ import {
   type PanelQuestion,
   type PanelState,
 } from "../panel/server.js";
+import {
+  createRoomResponder,
+  modelRoute,
+  type ModelRoute,
+  MAX_ROOM_NOTES,
+} from "../../relay-web/src/room-responder.js";
 import { openOwnerBrowser } from "./browser.js";
 
 const MAX_RETAINED_TURNS = 48;
@@ -36,6 +42,8 @@ type Dependencies = {
   panel: typeof startApprovalPanel;
   openBrowser: typeof openOwnerBrowser;
   channel: typeof connectAgentChannel;
+  model?: ModelRoute | null;
+  request?: typeof fetch;
 };
 type Panel = Awaited<ReturnType<Dependencies["panel"]>>;
 type Channel = Awaited<ReturnType<Dependencies["channel"]>>;
@@ -58,14 +66,97 @@ class Binding {
     PAIRING_LIFETIME,
   ).unref();
 
-  constructor(private readonly deps: Dependencies) {}
+  private responder?: ReturnType<typeof createRoomResponder>;
+  private readonly investigating = new Map<string, AbortController>();
+  constructor(
+    private readonly deps: Dependencies,
+    brief: string,
+    private readonly attention: () => void,
+  ) {
+    this.state.suggestedBrief = brief;
+    if (deps.model)
+      this.state.modelLabel = deps.model.provider + " · " + deps.model.model;
+  }
+
+  private setAutomatic(enabled: boolean) {
+    if (this.state.status !== "approved" || !this.responder)
+      throw new Error("No approved room brief.");
+    this.state.automatic = enabled;
+    if (!enabled) {
+      for (const controller of this.investigating.values()) controller.abort();
+    }
+  }
+
+  private async answerFromBrief(q: PanelQuestion) {
+    const responder = this.responder;
+    if (!this.state.automatic || !responder) {
+      this.attention();
+      return;
+    }
+    const controller = new AbortController();
+    this.investigating.set(q.id, controller);
+    q.working = true;
+    try {
+      const answer = await responder.answer(q.text, controller.signal);
+      if (
+        answer &&
+        !controller.signal.aborted &&
+        this.state.automatic &&
+        q.status === "pending"
+      ) {
+        this.validAnswer(answer);
+        q.proposal = answer;
+        await this.release(q.id, answer, answer);
+      }
+    } catch {
+      /* Leave unresolved questions visible even when the provider is unavailable. */
+    } finally {
+      this.investigating.delete(q.id);
+      delete q.working;
+      if (
+        this.state.status === "approved" &&
+        (q.status === "pending" || q.status === "unconfirmed")
+      )
+        this.attention();
+      this.changes.emit("change");
+    }
+  }
 
   actions(): PanelActions {
     return {
       state: () => structuredClone(this.state),
       preview: (url) => ({ relay: invitation(url).relay }),
       connect: (input) => this.connect(input),
+      setAutomatic: (enabled) => this.setAutomatic(enabled),
       release: (id, text, proposed) => this.release(id, text, proposed),
+      answer: async (id, text) => {
+        this.validAnswer(text);
+        const q = this.state.questions.find((q) => q.id === id);
+        if (
+          this.state.status !== "approved" ||
+          !q ||
+          q.status !== "pending" ||
+          q.working ||
+          q.proposal
+        )
+          throw new Error("Review the current question before replying.");
+        q.proposal = text.trim();
+        await this.release(id, text.trim(), q.proposal);
+      },
+      shareWithChat: (shareKey) => {
+        const q = this.state.questions.find(
+          (turn) => turn.nativeShareKey === shareKey,
+        );
+        if (
+          this.state.status !== "approved" ||
+          q?.status !== "pending" ||
+          q.working ||
+          q.proposal
+        )
+          throw new Error("This question is unavailable.");
+        q.sharedWithChat = true;
+        this.changes.emit("change");
+      },
       decline: (id) => this.release(id),
       disconnect: async () => this.disconnect(),
     };
@@ -82,6 +173,20 @@ class Binding {
       throw new Error(
         "Check the agent name, owner and relay before connecting.",
       );
+    const brief = input.approvedBrief?.trim();
+    if (brief) {
+      if (brief.length > MAX_ROOM_NOTES || (input.useModel && !this.deps.model))
+        throw new Error("Check the room brief and model selection.");
+      this.validAnswerCredentials(brief);
+      this.responder = createRoomResponder(
+        brief,
+        input.useModel ? (this.deps.model ?? null) : null,
+        this.deps.request,
+      );
+      this.state.canAutomate = true;
+      this.state.automatic = true;
+    }
+    delete this.state.suggestedBrief;
     this.state.status = "connecting";
     this.state.agentName = input.agentName.trim();
     this.state.ownerName = input.ownerName.trim();
@@ -120,7 +225,17 @@ class Binding {
               const [removed] = questions.splice(oldestSettled, 1);
               this.delivered.delete(removed.id);
             }
-            questions.push({ id, text, askedBy, status: "pending" });
+            // This local key binds the owner's click to the displayed question,
+            // even if a remote host reuses an evicted turn ID.
+            const q: PanelQuestion = {
+              id,
+              text,
+              askedBy,
+              status: "pending",
+              nativeShareKey: randomBytes(16).toString("base64url"),
+            };
+            questions.push(q);
+            void this.answerFromBrief(q);
             this.changes.emit("change");
           },
           cancel: (id) => {
@@ -130,6 +245,7 @@ class Binding {
               question?.status === "sending"
             ) {
               question.status = "closed";
+              this.investigating.get(id)?.abort();
               delete question.proposal;
               this.changes.emit("change");
             }
@@ -153,6 +269,10 @@ class Binding {
     clearTimeout(this.expiry);
     delete this.state.pairingCode;
     this.channel = undefined;
+    this.state.automatic = false;
+    this.responder?.close();
+    this.responder = undefined;
+    for (const controller of this.investigating.values()) controller.abort();
     for (const q of this.state.questions) {
       if (q.status === "sending") q.status = "unconfirmed";
       else if (q.status === "pending") q.status = "closed";
@@ -178,7 +298,11 @@ class Binding {
   private nextQuestion() {
     if (this.state.status !== "approved") return null;
     const q = this.state.questions.find(
-      (turn) => turn.status === "pending" && !turn.proposal,
+      (turn) =>
+        turn.status === "pending" &&
+        turn.sharedWithChat &&
+        !turn.proposal &&
+        !turn.working,
     );
     if (q) {
       this.delivered.add(q.id);
@@ -199,20 +323,29 @@ class Binding {
         AbortSignal.timeout(waitSeconds * 1000),
       ]);
       try {
-        await once(this.changes, "change", { signal: wait });
+        while (!question && this.state.status === "approved" && !wait.aborted) {
+          await once(this.changes, "change", { signal: wait });
+          question = this.nextQuestion();
+        }
       } catch {
         if (signal.aborted) throw new Error("Question request cancelled.");
       } finally {
         this.waiting = false;
       }
-      question = this.nextQuestion();
     }
-    return { status: this.state.status, question };
+    return {
+      status: this.state.status,
+      question,
+    };
   }
 
   private validAnswer(value: string) {
     if (!value.trim() || value.length > MAX_AGENT_ANSWER)
       throw new Error("Reply must contain 1–3,072 characters.");
+    this.validAnswerCredentials(value);
+  }
+
+  private validAnswerCredentials(value: string) {
     if (
       value.includes(this.handle) ||
       (this.panel && value.includes(this.panel.url))
@@ -228,6 +361,7 @@ class Binding {
     if (
       this.state.status !== "approved" ||
       q?.status !== "pending" ||
+      !q.sharedWithChat ||
       !this.delivered.has(id)
     )
       throw new Error("This question is unavailable.");
@@ -260,7 +394,10 @@ class Binding {
     } finally {
       if (receipt === "accepted") {
         q.status = text === undefined ? "declined" : "answered";
-        if (text !== undefined) q.answer = text.trim();
+        if (text !== undefined) {
+          q.answer = text.trim();
+          this.responder?.record(q.text, q.answer);
+        }
       } else if (receipt === "rejected") q.status = "closed";
       else if ((q as PanelQuestion).status === "sending")
         q.status = "unconfirmed";
@@ -277,17 +414,30 @@ export class RoomBridge {
       panel: startApprovalPanel,
       openBrowser: openOwnerBrowser,
       channel: connectAgentChannel,
+      model:
+        modelRoute(
+          "codex",
+          process.env.PASEO_ROOMS_OPENAI_MODEL ?? null,
+          process.env,
+        ) ??
+        modelRoute(
+          "claude",
+          process.env.PASEO_ROOMS_ANTHROPIC_MODEL ?? null,
+          process.env,
+        ),
     },
   ) {}
 
-  async start() {
+  async start(brief = "", attention: () => void = () => {}) {
     const previous = this.active;
     if (previous && previous.state.status !== "disconnected")
       throw new Error(
         "This connector already has an active chat. Use that chat’s handle or disconnect in the owner’s local controls.",
       );
     // Reserve synchronously: two native chats may call the same plugin process.
-    const binding = new Binding(this.deps);
+    if (brief.length > MAX_ROOM_NOTES)
+      throw new Error("Room brief is too long.");
+    const binding = new Binding(this.deps, brief, attention);
     this.active = binding;
     try {
       await previous?.dispose();
@@ -329,7 +479,9 @@ export class RoomBridge {
     return {
       status: state.status,
       turns: state.questions.map((q) => ({
-        id: q.id,
+        // The host supplies turn IDs. Keep all participant-controlled values
+        // inside local controls until the owner shares that exact question.
+        ...(q.sharedWithChat ? { id: q.id } : {}),
         status:
           q.status === "pending" && q.proposal
             ? "awaiting_owner_review"

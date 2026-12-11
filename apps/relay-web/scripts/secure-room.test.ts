@@ -1,3 +1,4 @@
+import { actOnRoomAttention, roomAttentionFor } from "../src/room-attention.js";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
@@ -194,30 +195,34 @@ function fakeDependencies(): {
   sentMessages: string[];
   publish(event: TestTimelineEvent): void;
 } {
-  let subscriber: Parameters<SecureRoomDeps["subscribeAgent"]>[1] | null = null;
+  const subscribers = new Set<
+    Parameters<SecureRoomDeps["subscribeAgent"]>[1]
+  >();
   const sentMessages: string[] = [];
   return {
     sentMessages,
     publish(event) {
-      switch (event.type) {
-        case "subscription_restored":
-          subscriber?.({ agentId: "agent", subscriptionId: "restored", event });
-          break;
-        case "replacement":
-          subscriber?.({ agentId: "agent", event });
-          break;
-        case "rewind":
-          subscriber?.({ agentId: "agent", event });
-          break;
-        case "error":
-          subscriber?.({ agentId: "agent", event });
-          break;
-        default:
-          subscriber?.({
-            agentId: "agent",
-            event,
-            timestamp: "2026-08-31T00:00:01.000Z",
-          });
+      for (const subscriber of [...subscribers]) {
+        switch (event.type) {
+          case "subscription_restored":
+            subscriber({ agentId: "agent", subscriptionId: "restored", event });
+            break;
+          case "replacement":
+            subscriber({ agentId: "agent", event });
+            break;
+          case "rewind":
+            subscriber({ agentId: "agent", event });
+            break;
+          case "error":
+            subscriber({ agentId: "agent", event });
+            break;
+          default:
+            subscriber({
+              agentId: "agent",
+              event,
+              timestamp: "2026-08-31T00:00:01.000Z",
+            });
+        }
       }
     },
     deps: {
@@ -237,9 +242,9 @@ function fakeDependencies(): {
         sentMessages.push(text);
       },
       subscribeAgent: async (_agentId, handler) => {
-        subscriber = handler;
+        subscribers.add(handler);
         return () => {
-          subscriber = null;
+          subscribers.delete(handler);
         };
       },
     },
@@ -919,6 +924,39 @@ async function imageTestGuest(
   }
   return { server, browser, channel, received, welcome, request };
 }
+
+test("accepted host mentions target its chat exactly once across retries", async () => {
+  const agentId = "host-attention";
+  const room = createRoom(agentId, "Launch room");
+  try {
+    const fake = fakeDependencies();
+    const guest = await imageTestGuest(room, fake.deps, "Alice");
+    const payload = {
+      message: "@Host please confirm the date",
+      submissionKey: "mention-submission",
+    };
+    await guest.request("message", payload);
+    const [mention] = roomAttentionFor(agentId);
+    assert.ok(mention && mention.kind === "mention");
+    assert.equal(mention.text, payload.message);
+    await assert.rejects(
+      actOnRoomAttention("other-agent", mention.id, { action: "dismiss" }),
+    );
+    await guest.request("message", payload);
+    assert.deepEqual(roomAttentionFor(agentId), [mention]);
+    assert.deepEqual(fake.sentMessages, ["[Alice]\n" + payload.message]);
+    await actOnRoomAttention(agentId, mention.id, { action: "dismiss" });
+    await guest.request("message", {
+      message: "support@host.example",
+      submissionKey: "mention-elsewhere",
+    });
+    assert.deepEqual(roomAttentionFor(agentId), []);
+    guest.channel.close();
+  } finally {
+    closeSecureRoom(room.token);
+    deleteRoom(room.token);
+  }
+});
 
 test(
   "two encrypted guests share byte-exact image-only SDK messages, lazy reads and zero-viewer reconnect",
@@ -1991,6 +2029,167 @@ test(
     } finally {
       closeSecureRoom(room.token);
       deleteRoom(room.token);
+    }
+  },
+);
+
+test(
+  "an explicit live host question reaches one admitted agent across all shared links, without a browser or private-session injection",
+  { timeout: 5000 },
+  async () => {
+    const room = createRoom("shared-host", "Billing review");
+    const other = createRoom("shared-host", "Support review");
+    const fake = fakeDependencies();
+    const billing = roomAgents(room),
+      support = roomAgents(other);
+    const provider = "mock";
+    const start = (turnId: string) =>
+      fake.publish({ type: "turn_started", provider, turnId });
+    const piece = (turnId: string, text: string, messageId = "answer") =>
+      fake.publish({
+        type: "timeline",
+        provider,
+        turnId,
+        item: { type: "assistant_message", text, messageId },
+      });
+    const finish = (turnId: string) =>
+      fake.publish({ type: "turn_completed", provider, turnId });
+    const ask = (turnId: string, text: string) => {
+      start(turnId);
+      piece(turnId, text);
+      finish(turnId);
+    };
+    try {
+      const target = await connectAgent(room, fake.deps, "Credit policy");
+      ask("before-approval", "@Credit policy, Am I eligible?");
+      billing.approve(target.agentId);
+      await target.records.next();
+      const bystander = await connectAgent(other, fake.deps, "Ledger");
+      support.approve(bystander.agentId);
+      await bystander.records.next();
+      fake.deps.fetchFullHistory = async () => [
+        {
+          item: {
+            type: "assistant_message",
+            text: "@Credit policy, replay this old question?",
+          },
+          timestamp: "2026-01-01T00:00:00Z",
+        },
+      ];
+      const web = await imageTestGuest(room, fake.deps, "Pat", undefined, true);
+      assert.deepEqual(billing.snapshot().exchanges, []);
+      web.channel.close();
+
+      // A canceled, truncated, quoted or overlong sentence cannot transfer content.
+      piece("mid-turn", "@Credit policy, Did I miss the start?");
+      finish("mid-turn");
+      ask("quote", "The customer wrote: @Credit policy, what is the price?");
+      ask("multi", "@Credit policy, @Ledger, what is the price?");
+      ask("large", "@Credit policy, " + "x".repeat(1100) + "?");
+      start("cancel");
+      piece("cancel", "@Credit policy, Cancel me?");
+      fake.publish({
+        type: "turn_canceled",
+        provider,
+        turnId: "cancel",
+        reason: "stop",
+      });
+      finish("cancel");
+      start("tool");
+      fake.publish({
+        type: "timeline",
+        provider,
+        item: { type: "user_message", text: "@Credit policy, user text?" },
+      });
+      finish("tool");
+      start("gap");
+      piece("gap", "@Credit policy, Missed a piece?");
+      fake.publish({ type: "subscription_restored" });
+      finish("gap");
+
+      const namesake = await connectAgent(other, fake.deps, "CREDIT POLICY");
+      support.approve(namesake.agentId);
+      await namesake.records.next();
+      ask("ambiguous", "@Credit policy, Who would receive this?");
+      support.remove(namesake.agentId);
+      ask("ambiguous", "@Credit policy, Who would receive this?");
+      const samePerson = await imageTestGuest(
+        other,
+        fake.deps,
+        "Credit policy",
+      );
+      ask("person", "@Credit policy, Is that a person or an agent?");
+      samePerson.channel.close();
+      assert.deepEqual(billing.snapshot().exchanges, []);
+      assert.deepEqual(support.snapshot().exchanges, []);
+
+      start("credits");
+      piece("credits", "Work in progress.", "commentary");
+      piece("credits", "@Credit po");
+      piece("credits", "licy, When do credits expire?");
+      assert.equal(billing.snapshot().exchanges.length, 0);
+      finish("credits");
+      const received = await target.records.next();
+      assert.equal(received.kind, "agent_question");
+      assert.deepEqual(received.payload, {
+        id: billing.snapshot().exchanges[0].id,
+        askedBy: "Host agent",
+        text: "When do credits expire?",
+      });
+      start("busy");
+      piece("busy", "@Credit policy, A simultaneous question?");
+      finish("busy");
+      assert.equal(billing.snapshot().exchanges.length, 1);
+      await target.send("agent_reply", {
+        id: received.payload.id,
+        text: "@Ledger, Should we loop?",
+      });
+      assert.equal((await target.records.next()).payload.ok, true);
+      assert.equal(
+        billing.snapshot().exchanges[0].answer,
+        "@Ledger, Should we loop?",
+      );
+      assert.equal(roomAttentionFor("shared-host")[0]?.kind, "result");
+      assert.deepEqual(support.snapshot().exchanges, []);
+      assert.deepEqual(fake.sentMessages, []);
+      ask("credits", "@Credit policy, When do credits expire?");
+      assert.equal(billing.snapshot().exchanges.length, 1);
+      ask("later", "@Credit policy: Can a plan roll over?");
+      const later = await target.records.next();
+      await target.send("agent_decline", { id: later.payload.id });
+      await target.records.next();
+      const results = roomAttentionFor("shared-host");
+      assert.equal(results.length, 1);
+      assert.equal(results[0].kind, "result");
+      assert.match("text" in results[0] ? results[0].text : "", /closed/);
+      const addressed = support.ask(bystander.agentId, "Who signs off?", "Pat");
+      await bystander.records.next();
+      await bystander.send("agent_reply", {
+        id: addressed,
+        text: "@Host, can you confirm?",
+      });
+      await bystander.records.next();
+      const mention = roomAttentionFor("shared-host").find(
+        (item) => item.kind === "mention",
+      );
+      assert.ok(mention && mention.kind === "mention");
+      assert.equal(mention.text, "@Host, can you confirm?");
+      const rejoined = await imageTestGuest(
+        room,
+        fake.deps,
+        "Pat",
+        undefined,
+        true,
+      );
+      assert.deepEqual(
+        rejoined.welcome.payload.collaboration,
+        billing.snapshot(),
+      );
+    } finally {
+      closeSecureRoom(room.token);
+      closeSecureRoom(other.token);
+      deleteRoom(room.token);
+      deleteRoom(other.token);
     }
   },
 );

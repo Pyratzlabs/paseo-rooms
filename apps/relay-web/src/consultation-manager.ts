@@ -1,3 +1,4 @@
+import { clearRoomAttention, requestRoomAttention } from "./room-attention.js";
 import { randomUUID } from "node:crypto";
 import { MAX_AGENT_ANSWER } from "../shared/room-agents.js";
 import { isObject, validId } from "../shared/room-attachments.js";
@@ -26,6 +27,7 @@ interface LocalConsultation {
   name: string;
   ownerName: string;
   roomLabel: string;
+  autoReply: boolean;
   pairingCode?: string;
   status: "connecting" | "pending" | "approved" | "disconnected";
   error?: string;
@@ -51,6 +53,7 @@ function name(value: unknown): value is string {
   return bounded(value, 40) && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 function cancel(entry: Entry, id: string) {
+  clearRoomAttention(entry.view.id, id);
   entry.inference.get(id)?.abort();
   const question = entry.view.questions.find((q) => q.id === id);
   if (question?.state === "pending" || question?.state === "sending")
@@ -60,6 +63,7 @@ function disconnected(entry: Entry, error?: string) {
   const view = entry.view;
   if (view.status === "disconnected") return;
   view.status = "disconnected";
+  clearRoomAttention(view.id);
   view.error = error;
   delete view.pairingCode;
   for (const q of view.questions) {
@@ -80,6 +84,7 @@ async function release(entry: Entry, q: Question, text?: string) {
   if (text !== undefined && !bounded(text, MAX_AGENT_ANSWER))
     fail("invalid_reply");
   q.state = "sending";
+  clearRoomAttention(entry.view.id, q.id);
   const receipt = await entry.channel.release(q.id, text);
   if (receipt === "unconfirmed") {
     // A prior authenticated cancellation is definitive even if the receipt was lost.
@@ -103,30 +108,36 @@ async function receiveQuestion(
     entry.view.questions.some((q) => q.id === id)
   )
     return;
-  // Bound both the number of local model requests and the total for this pairing,
-  // independent of policy enforced by the remote room host.
-  if (
-    entry.view.questions.length >= 48 ||
-    entry.view.questions.filter(
-      (q) => q.state === "pending" || q.state === "sending",
-    ).length >= 4
-  ) {
-    disconnected(entry, "Room question limit reached. Reconnect to continue.");
+  const questions = entry.view.questions;
+  const outstanding = (q: Question) =>
+    q.state === "pending" || q.state === "sending";
+  if (questions.filter(outstanding).length >= 4) {
+    disconnected(
+      entry,
+      "Too many unanswered questions. Reconnect to continue.",
+    );
     return;
   }
+  if (questions.length >= 48)
+    questions.splice(
+      questions.findIndex((q) => !outstanding(q)),
+      1,
+    );
   const q: Question = { id, text, askedBy, state: "pending" };
   entry.view.questions.push(q);
   const controller = new AbortController();
   entry.inference.set(id, controller);
   try {
-    const reply = await entry.engine?.answer(
-      text,
-      AbortSignal.any([
-        controller.signal,
-        entry.abort.signal,
-        AbortSignal.timeout(45_000),
-      ]),
-    );
+    const reply =
+      entry.view.autoReply &&
+      (await entry.engine?.answer(
+        text,
+        AbortSignal.any([
+          controller.signal,
+          entry.abort.signal,
+          AbortSignal.timeout(45_000),
+        ]),
+      ));
     if (
       reply &&
       !controller.signal.aborted &&
@@ -137,6 +148,29 @@ async function receiveQuestion(
   } catch {
     /* Leave the question open for its owner to review locally. */
   } finally {
+    if (
+      !controller.signal.aborted &&
+      entry.view.status === "approved" &&
+      q.state === "pending"
+    ) {
+      requestRoomAttention(
+        entry.view.sourceAgentId,
+        entry.view.id,
+        q.id,
+        {
+          kind: "question",
+          room: entry.view.roomLabel,
+          from: q.askedBy,
+          text: q.text,
+        },
+        (response) =>
+          release(
+            entry,
+            q,
+            response.action === "answer" ? response.text.trim() : undefined,
+          ),
+      );
+    }
     entry.inference.delete(id);
   }
 }
@@ -159,6 +193,7 @@ export async function attachConsultation(
     typeof approvedNotes !== "string" ||
     approvedNotes.length > 6000 ||
     typeof inviteUrl !== "string" ||
+    (body.autoReply !== undefined && typeof body.autoReply !== "boolean") ||
     (body.useModel !== undefined && typeof body.useModel !== "boolean")
   )
     fail("invalid_consultation");
@@ -168,6 +203,7 @@ export async function attachConsultation(
   const entry: Entry = {
     view: {
       id,
+      autoReply: body.autoReply !== false,
       name: alias.trim(),
       ownerName: ownerName.trim(),
       sourceAgentId,

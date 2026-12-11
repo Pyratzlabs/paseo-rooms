@@ -7,3 +7,5 @@ export const ROOM_CONNECTOR_TOOLS = {
   propose: "propose_room_reply",
   leave: "leave_room",
 } as const;
+
+export const HOST_ROSTER_TOOL = "list_room_agents";

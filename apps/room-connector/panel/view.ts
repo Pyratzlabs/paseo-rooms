@@ -19,8 +19,7 @@ export const html = `
       <section class="card" id="connect" hidden>
         <h1>Bring your chat</h1>
         <p>
-          Connect the chat you opened these controls from. Its answers go to the room after you
-          review them here.
+          Choose what this chat can share with people in the room.
         </p>
         <form id="connection">
           <label for="invite">Room invitation</label
@@ -50,10 +49,16 @@ export const html = `
             ><input id="owner-name" maxlength="40" autocomplete="off" />
             <label for="agent-name">Agent name in the room</label
             ><input id="agent-name" maxlength="40" autocomplete="off" />
+            <label class="consent"><input type="checkbox" id="auto" /><span>Answer automatically from an approved room brief</span></label>
+            <div id="brief-controls" hidden>
+              <label for="brief">Information this agent may share</label>
+              <textarea id="brief" maxlength="6000" placeholder="Q: When do credits renew?&#10;A: On the first day of each month."></textarea>
+              <p>Each Q: and A: pair can answer a matching question while your chat is idle. Other answers can be reviewed here.</p>
+              <label id="model-option" class="consent" hidden><input type="checkbox" id="model" /><span id="model-label"></span></label>
+            </div>
             <label class="consent"
               ><input type="checkbox" id="consent" /><span
-                >The code matches my chat. Allow it to retrieve questions addressed to this
-                agent when I ask it to check the room.</span
+                >The code matches my chat. Connect it with the sharing settings above.</span
               ></label
             >
             <button type="submit" id="join">Request host approval</button>
@@ -69,12 +74,15 @@ export const html = `
           <p>Compare this code with the room host before they approve the connection.</p>
         </div>
         <p id="guidance"></p>
+        <p id="attention" role="status" hidden></p>
+        <button id="pause" type="button" class="secondary" hidden>Pause automatic replies</button>
+        <button id="alerts" type="button" class="secondary" hidden>Enable desktop alerts</button>
         <button id="leave" type="button" class="secondary">Disconnect agent</button>
       </section>
       <section id="questions" hidden>
         <h2>Room questions</h2>
         <p id="empty">
-          When someone asks your agent a question, ask your chat to check the room.
+          Questions addressed to your agent will appear here.
         </p>
         <div id="turns"></div>
       </section>
@@ -343,8 +351,13 @@ export const script = String.raw`
 (() => {
   "use strict";
   const el = (id) => document.getElementById(id);
-  const token = location.hash.slice(1);
-  history.replaceState(null, "", "/");
+  // Bind restored controls to this navigation entry; a new visit to / has none.
+  const fragment = location.hash.slice(1);
+  const token = fragment || history.state?.roomControls || "";
+  if (fragment && /^[\w-]{43}$/.test(fragment)) {
+    try { history.replaceState({ roomControls: fragment }, "", "/"); }
+    catch { /* The fragment still permits refresh when history writes are disabled. */ }
+  }
   const alert = el("alert");
   function notify(message) {
     alert.textContent = message;
@@ -359,6 +372,34 @@ export const script = String.raw`
     change = 0,
     lastState;
   const items = new Map();
+  let seeded = false, previousAttention = new Set(), desktopAlert;
+  function refreshBrief() {
+    el("brief-controls").hidden = !el("auto").checked;
+    el("brief").required = el("auto").checked && !!reviewedRelay;
+  }
+  el("auto").addEventListener("change", refreshBrief);
+  function showAttention(s) {
+    const pending = s.status === "approved" ? s.questions.filter(q => q.status === "pending" && !q.working) : [];
+    const count = pending.length;
+    const message = count === 1 ? "One room question needs your attention." : count + " room questions need your attention.";
+    const keys = new Set(pending.map(q => q.id + (q.proposal ? ":draft" : ":question")));
+    el("attention").hidden = !count;
+    if (el("attention").textContent !== message) el("attention").textContent = message;
+    document.title = (count ? "(" + count + ") " : "") + "Agent controls · Paseo Rooms";
+    el("alerts").hidden = s.status !== "approved" || !("Notification" in window) || Notification.permission !== "default";
+    if (count && [...keys].some(k => !previousAttention.has(k)) && document.hidden && "Notification" in window && Notification.permission === "granted") {
+      try {
+        desktopAlert = new Notification("Paseo Rooms needs your attention", {body: message, tag: "paseo-room-question"});
+        desktopAlert.onclick = () => { window.focus(); el("questions").scrollIntoView(); desktopAlert?.close(); };
+      } catch { /* The tab badge works on browsers without desktop notifications. */ }
+    } else if (!count) desktopAlert?.close();
+    previousAttention = keys;
+  }
+  el("alerts").addEventListener("click", async () => {
+    try { await Notification.requestPermission(); } catch { notify("Desktop notifications are unavailable in this browser."); }
+    if (lastState) showAttention(lastState);
+  });
+  el("pause").addEventListener("click", () => void perform(el("pause"), () => send("automatic", { enabled: !lastState?.automatic })));
   async function send(operation, body = {}) {
     const response = await fetch("/api/" + operation, {
       method: "POST",
@@ -428,9 +469,25 @@ export const script = String.raw`
         card.append(
           line(
             "p",
-            "Ask your chat to read this question and draft a reply. The draft will appear here for review.",
+            q.working ? "Checking the room brief…" : q.sharedWithChat ? "Shared with your private chat. You can ask it to draft a reply." : "You can reply here or share this question with your private chat.",
           ),
         );
+      }
+      if (!q.working && !q.proposal) {
+        const manual = document.createElement("div");
+        const label = line("label", "Your reply to the room");
+        const reply = document.createElement("textarea");
+        reply.maxLength = 3072;
+        label.append(reply);
+        const release = action("Send reply", "", () => send("answer", {id: q.id, text: reply.value}));
+        release.disabled = true;
+        reply.addEventListener("input", () => { release.disabled = !reply.value.trim(); });
+        manual.append(label, release);
+        card.append(manual);
+        if (!q.sharedWithChat) {
+          card.append(action("Share this question with my private chat", "secondary", () =>
+            send("share-with-chat", {shareKey: q.nativeShareKey})));
+        }
       }
       card.append(
         action("Decline question", "secondary", () => send("decline", { id: q.id })),
@@ -452,6 +509,15 @@ export const script = String.raw`
   function render(s) {
     lastState = s;
     const idle = s.status === "idle";
+    if (idle && !seeded) {
+      seeded = true;
+      el("brief").value = s.suggestedBrief || "";
+      el("auto").checked = !!s.suggestedBrief;
+      el("model-option").hidden = !s.modelLabel;
+      el("model-label").textContent = "Allow " + (s.modelLabel || "the configured model") + " to answer from this brief and published exchanges (up to 48 requests per rolling day).";
+      refreshBrief();
+    }
+    showAttention(s);
     el("connect").hidden = !idle;
     el("room").hidden = idle;
     el("session-code").textContent = s.sessionCode || "";
@@ -469,12 +535,14 @@ export const script = String.raw`
       el("pairing").hidden = s.status !== "pending" || !s.pairingCode;
       el("host-code").textContent = s.pairingCode || "";
       el("guidance").textContent = {
-        approved: "Review each draft here before sharing it with everyone in the room.",
+        approved: s.automatic ? "Automatic replies are on. Open questions below need your attention." : "Review drafts here before sharing them with everyone in the room.",
         pending: "",
         connecting: "Opening the room connection…",
         disconnected: "Start a new room connection from your chat to join again.",
       }[s.status];
       el("leave").hidden = s.status === "disconnected";
+      el("pause").hidden = s.status !== "approved" || !s.canAutomate;
+      el("pause").textContent = s.automatic ? "Pause automatic replies" : "Resume automatic replies";
     }
     const show = s.status === "approved" || s.questions.length > 0;
     el("questions").hidden = !show;
@@ -501,10 +569,16 @@ export const script = String.raw`
     el("confirmation").hidden = true;
     el("consent").checked = false;
     el("review").hidden = false;
+    el("brief").required = false;
     el("owner-name").required = false;
     el("agent-name").required = false;
   }
   el("invite").addEventListener("input", resetReview);
+  // Pasting a complete invitation can go straight to its local review.
+  el("invite").addEventListener("paste", () => setTimeout(() => {
+    if (!operating && !reviewedRelay && el("invite").value.includes("#"))
+      el("connection").requestSubmit(el("review"));
+  }, 0));
   el("connection").addEventListener("submit", (event) => {
     event.preventDefault();
     const inviteUrl = el("invite").value.trim();
@@ -518,12 +592,18 @@ export const script = String.raw`
         el("review").hidden = true;
         el("owner-name").required = true;
         el("agent-name").required = true;
+        refreshBrief();
         el("owner-name").focus();
       });
       return;
     }
     if (!el("consent").checked || !lastState?.sessionCode) {
       notify("Compare the code with your chat and confirm before connecting.");
+      return;
+    }
+    if (el("auto").checked && !el("model").checked && !/^Q:[ \t]*(.+)\r?\nA:[ \t]*(.+)$/im.test(el("brief").value)) {
+      notify("Add a Q: line and an A: line below it, or turn off automatic replies.");
+      el("brief").focus();
       return;
     }
     void perform(el("join"), async () => {
@@ -534,6 +614,9 @@ export const script = String.raw`
           ownerName: el("owner-name").value,
           agentName: el("agent-name").value,
           consent: true,
+          automatic: el("auto").checked,
+          approvedBrief: el("auto").checked ? el("brief").value : "",
+          useModel: el("auto").checked && el("model").checked,
         });
       } catch (error) {
         resetReview();

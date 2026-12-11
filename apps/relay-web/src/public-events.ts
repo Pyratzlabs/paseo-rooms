@@ -1,5 +1,8 @@
 import { ROOM_NOTES_TOOL } from "../shared/private-room-note.js";
-import { ROOM_CONNECTOR_TOOLS } from "../shared/room-connector-tools.js";
+import {
+  HOST_ROSTER_TOOL,
+  ROOM_CONNECTOR_TOOLS,
+} from "../shared/room-connector-tools.js";
 import { projectRoomQuestion } from "./questions.js";
 
 const questionTools = new Set([
@@ -15,6 +18,7 @@ const codexAsyncAnswerPrefix = "Answers to your questions:\n\n";
 
 const privateMcpNames = [
   ROOM_NOTES_TOOL,
+  HOST_ROSTER_TOOL,
   ...Object.values(ROOM_CONNECTOR_TOOLS),
 ];
 const toolStatuses = new Set(["running", "completed", "failed", "canceled"]);

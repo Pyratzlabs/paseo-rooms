@@ -47,6 +47,14 @@ function storageKey(entry: InviteEntry): string {
   return `paseo-rooms:invite:${entry.routeId}:${entry.id}`;
 }
 
+export function roomAlertStorageKey(
+  routeId: string | null,
+  kind: "questions" | "last-event",
+): string | null {
+  const entry = routeId && !hasFragment() ? currentEntry(routeId) : null;
+  return entry ? `paseo-rooms:${kind}:${entry.routeId}:${entry.id}` : null;
+}
+
 function sameInvite(left: SecureInvite | null, right: SecureInvite): boolean {
   return (
     left !== null &&

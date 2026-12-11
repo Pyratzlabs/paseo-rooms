@@ -41,7 +41,7 @@ export interface SecureInvite {
 
 export interface SecureWelcome {
   room: RoomInfo;
-  history: Array<{ item: TimelineItem }>;
+  history: Array<{ item: TimelineItem; timestamp?: string }>;
   participants: RoomParticipant[];
   working: boolean;
   images: boolean;
@@ -71,7 +71,7 @@ interface Handlers {
 }
 
 export interface SecureRoomSession {
-  askAgent(agentId: string, text: string, partnerId?: string): Promise<void>;
+  askAgent(agentId: string, text: string, partnerId?: string): Promise<string>;
   stopDiscussion(discussionId: string): Promise<void>;
   sendMessage(message: string): Promise<void>;
   sendImageMessage(
@@ -722,11 +722,14 @@ export async function connectSecureRoom(
   return {
     async askAgent(agentId, text, partnerId) {
       if (!agentSupport) throw new Error("room_agents_unsupported");
-      await request("ask_agent", {
+      const receipt = await request("ask_agent", {
         agentId,
         text,
         ...(partnerId ? { partnerId } : {}),
       });
+      if (!isObject(receipt) || !validId(receipt.id))
+        throw new Error("invalid_agent_receipt");
+      return receipt.id;
     },
     async stopDiscussion(discussionId) {
       if (!agentSupport) throw new Error("room_agents_unsupported");

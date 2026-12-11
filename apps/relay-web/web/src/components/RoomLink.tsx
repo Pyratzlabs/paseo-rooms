@@ -105,8 +105,9 @@ export function RoomLink({
             In the {selected === "Cowork" ? "Cowork task" : "chat"} you want to
             bring, ask <strong>“Connect this chat to Paseo Rooms.”</strong>{" "}
             Paste the invitation into the local panel that opens and compare the
-            pairing code with the host. Once approved, ask your chat to check
-            the room and draft a reply.
+            pairing code with the host. Approve a room brief once to let your
+            agent answer matching questions automatically. Its local controls
+            show questions that need you.
           </p>
           <p className="agent-context-note">
             Questions you fetch become part of that{" "}
@@ -116,7 +117,7 @@ export function RoomLink({
               : selected === "Claude Code"
                 ? "Use /branch first to keep the room discussion in its own chat."
                 : "Use /fork first to keep the room discussion in its own chat."}{" "}
-            You review each reply before sharing it.
+            You can pause automatic replies at any time.
           </p>
         </>
       )}

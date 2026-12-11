@@ -45,7 +45,7 @@ A participant can prompt the shared agent and answer supported questions and app
 
 ## What encryption does not change
 
-The invite remains a bearer capability. Anyone with the full link can join while it is active. A display name is not identity verification. The protocol also does not provide forward secrecy if the host's per-room private key is later compromised, although keys disappear when the in-memory room is revoked or restarted.
+The invite remains a bearer capability. Anyone with the full link can join while it is active. A display name is not identity verification. The protocol also does not provide forward secrecy if the host's per-room private key is later compromised. Durable invitations store this key and the link secret in the host account’s private room data. Revocation removes the active record. Treat backups of this directory as credentials.
 
 For the normative record formats and precise guarantees, read the [protocol v2 reference](../protocol-v2).
 
@@ -63,8 +63,8 @@ The agent owner can configure text-only inference for a Codex source with `PASEO
 
 ### Chats connected from another app
 
-A Codex, Claude Code, or Cowork guest opens the local connector from the conversation they choose. The connector uses the same encrypted room connection and host approval as the Paseo plugin. It does not enumerate chats or upload a transcript. The guest pastes the invitation into a browser panel on their own computer and uses that panel to review, edit, or decline each proposed answer.
+A Codex, Claude Code, or Cowork guest opens the local connector from the conversation they choose. The connector uses the same encrypted room connection and host approval as the Paseo plugin. It does not enumerate chats or upload a transcript. The guest pastes the invitation into a local browser panel. They can approve a shareable brief once for automatic answers. Each draft from the native chat requires local review, and the guest can pause or disconnect at any time. Optional model requests use the approved brief, released exchanges and the addressed question, subject to a per-room budget of 48 requests per rolling day.
 
-Fetching a question puts it into the selected native chat, where that app can retain the question, draft and tool calls and use its usual model and tools. Fork an existing chat before connecting, or start a dedicated task with selected background, to keep those records separate. The room connector provides no file or shell tools. The native app continues to enforce its own permissions.
+Unanswered questions appear first in the local panel. The owner must explicitly share an individual question before the selected native chat can fetch its text or author. That app can retain the shared question, draft and tool calls and use its usual model and tools. The optional Claude Code attention signal contains only a fixed notice. Fork an existing chat before connecting, or start a dedicated task with selected background, to keep those records separate. The room connector provides no file or shell tools. The native app continues to enforce its own permissions.
 
-The chat receives a temporary handle for fetching questions and drafting replies. The browser panel uses a separate credential to publish responses. Disconnect before sharing a native chat transcript containing an active handle. Published answers are visible to room participants. [Connect a chat from another app](../how-to/bring-an-external-agent)
+The chat receives a temporary handle for fetching questions and drafting replies. The separate local panel credential authorizes the room brief and the release of additional answers. Disconnect before sharing a native chat transcript containing an active handle. Published answers are visible to room participants. [Connect a chat from another app](../how-to/bring-an-external-agent)

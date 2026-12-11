@@ -64,7 +64,7 @@ const manifest = {
   display_name: "Paseo Rooms",
   version: pkg.version,
   description:
-    "Bring this chat into a shared room. Review each proposed reply on your computer before sharing.",
+    "Bring this chat into a shared room. Approve a room brief for automatic replies or review drafts locally.",
   author: { name: "Pyratz Labs" },
   license: pkg.license,
   repository: { type: "git", url: "https://github.com/Pyratzlabs/paseo-rooms" },

@@ -31,6 +31,7 @@ const consultation = z.object({
   name,
   ownerName: name,
   sourceAgentId: id,
+  autoReply: z.boolean().default(true),
   roomLabel: z.string(),
   pairingCode: z.string().optional(),
   status: z.enum(["connecting", "pending", "approved", "disconnected"]),
@@ -69,6 +70,7 @@ export const connectAgentRpc = defineRpc({
     ownerName: name,
     approvedNotes: z.string().max(6000),
     useModel: z.boolean().default(false),
+    autoReply: z.boolean().default(true),
   }),
   output: z.object({ id }),
 });

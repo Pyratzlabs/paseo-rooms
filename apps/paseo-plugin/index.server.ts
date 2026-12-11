@@ -1,7 +1,8 @@
+import { registerRoomAttention } from "./attention.server";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { registerRoomNotes } from "./room-notes.server";
 import { registerConsultations } from "./consultation.server";
-import { closeManagedRoomServer } from "./runtime.server";
+import { closeManagedRoomServer, resumeSavedRooms } from "./runtime.server";
 import {
   relayStatus,
   forgetRelayKey,
@@ -18,6 +19,7 @@ import {
 } from "./share.shared";
 
 export default function contribute(plugin: PluginServerContext) {
+  resumeSavedRooms();
   plugin.handle(relayStatusRpc, relayStatus);
   plugin.handle(forgetRelayKeyRpc, forgetRelayKey);
   plugin.handle(shareSessionRpc, shareSession);
@@ -25,5 +27,9 @@ export default function contribute(plugin: PluginServerContext) {
   plugin.handle(revokeShareSessionRpc, revokeShareSession);
   registerConsultations(plugin);
   registerRoomNotes(plugin);
-  return closeManagedRoomServer;
+  const stopAttention = registerRoomAttention(plugin);
+  return async () => {
+    stopAttention();
+    await closeManagedRoomServer();
+  };
 }

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
+import { once, EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -20,7 +22,7 @@ const invite = () => {
   }).toString();
   return url.href;
 };
-function fixture() {
+function fixture(request?: typeof fetch) {
   let actions!: PanelActions,
     host!: AgentChannelHandlers,
     aborted = false,
@@ -30,6 +32,10 @@ function fixture() {
   const browserUrls: string[] = [];
   const released: Array<{ id: string; text?: string }> = [];
   const bridge = new RoomBridge({
+    model: request
+      ? { provider: "OpenAI", key: "test-key", model: "test-model" }
+      : null,
+    request,
     async panel(nextActions) {
       actions = nextActions;
       return {
@@ -67,6 +73,11 @@ function fixture() {
     bridge,
     browserUrls,
     released,
+    share(id: string) {
+      const shown = actions.state().questions.find((q) => q.id === id);
+      assert.ok(shown?.nativeShareKey);
+      actions.shareWithChat(shown.nativeShareKey);
+    },
     get actions() {
       return actions;
     },
@@ -82,7 +93,7 @@ function fixture() {
     setOutcome(value: typeof outcome) {
       outcome = value;
     },
-    async connect() {
+    async connect(approvedBrief?: string, useModel = false) {
       const inviteUrl = invite(),
         { relay } = actions.preview(inviteUrl);
       await actions.connect({
@@ -90,6 +101,8 @@ function fixture() {
         relay,
         agentName: "Billing",
         ownerName: "Client",
+        approvedBrief,
+        useModel,
       });
       host.approve();
     },
@@ -146,8 +159,31 @@ test("a native chat receives addressed questions and only the owner can release 
     );
   }
   await f.connect();
-  const pending = call("get_room_question", { connection, waitSeconds: 3 });
+  f.host.question(
+    "do-not-disclose-id",
+    "Another person's private question?",
+    "Private guest",
+  );
   f.host.question("q1", "How are credits applied?", "Host");
+  assert.equal(
+    (await call("get_room_question", { connection })).untrustedRoomQuestion,
+    null,
+  );
+  const privateState = await call("room_connection_status", { connection });
+  assert.doesNotMatch(
+    JSON.stringify(privateState),
+    /do-not-disclose|private question|Private guest|q1|credits applied|Host/,
+  );
+  await assert.rejects(
+    call("propose_room_reply", {
+      connection,
+      questionId: "q1",
+      text: "guessed",
+    }),
+    /unavailable/,
+  );
+  const pending = call("get_room_question", { connection, waitSeconds: 3 });
+  f.share("q1");
   const question = await pending;
   assert.deepEqual(question.untrustedRoomQuestion, {
     id: "q1",
@@ -165,7 +201,7 @@ test("a native chat receives addressed questions and only the owner can release 
   );
   assert.deepEqual(f.released, []);
   assert.equal(
-    f.actions.state().questions[0].proposal,
+    f.actions.state().questions.at(-1)?.proposal,
     "Credits renew monthly.",
   );
   await assert.rejects(
@@ -181,7 +217,7 @@ test("a native chat receives addressed questions and only the owner can release 
     { id: "q1", text: "Credits renew at the start of the month." },
   ]);
   assert.equal(
-    (await call("room_connection_status", { connection })).turns[0].status,
+    (await call("room_connection_status", { connection })).turns.at(-1).status,
     "answered",
   );
   await assert.rejects(
@@ -211,6 +247,7 @@ test("cancel, disconnect and ambiguous delivery cannot send a draft again", asyn
     async () => f.bridge.propose(connection, "a", "unseen"),
     /unavailable/,
   );
+  f.share("a");
   await f.bridge.question(connection, 0, new AbortController().signal);
   await assert.rejects(
     async () => f.bridge.propose(connection, "a", connection),
@@ -225,6 +262,7 @@ test("cancel, disconnect and ambiguous delivery cannot send a draft again", asyn
   ac.abort();
   await assert.rejects(poll, /cancelled/);
   f.host.question("b", "Second?", "Guest");
+  f.share("b");
   await f.bridge.question(connection, 0, new AbortController().signal);
   f.bridge.propose(connection, "b", "sensitive draft");
   let settle!: (v: "unconfirmed") => void;
@@ -308,6 +346,7 @@ test("long connections retain drafts and unacknowledged sends while recycling se
   const signal = new AbortController().signal;
   async function draft(id: string) {
     f.host.question(id, "Question " + id, "Guest");
+    f.share(id);
     assert.equal(
       (await f.bridge.question(connection, 0, signal)).question?.id,
       id,
@@ -324,9 +363,13 @@ test("long connections retain drafts and unacknowledged sends while recycling se
   );
   const inFlight = f.actions.release("sending", "reviewed", "draft-sending");
   f.setOutcome(Promise.resolve("accepted"));
+  let originalShareKey = "";
   for (let i = 0; i < 75; i++) {
     const id = "turn-" + i;
     await draft(id);
+    if (i === 0)
+      originalShareKey =
+        f.actions.state().questions.at(-1)?.nativeShareKey ?? "";
     await f.actions.release(id, "Approved", "draft-" + id);
   }
   const state = f.actions.state();
@@ -343,6 +386,7 @@ test("long connections retain drafts and unacknowledged sends while recycling se
   assert.equal(state.questions.at(-1)?.id, "turn-74");
   // A reused host turn id must be retrieved again before this chat can propose.
   f.host.question("turn-0", "Fresh question", "Guest");
+  assert.throws(() => f.actions.shareWithChat(originalShareKey), /unavailable/);
   assert.throws(
     () => f.bridge.propose(connection, "turn-0", "Stale draft"),
     /unavailable/,
@@ -354,4 +398,157 @@ test("long connections retain drafts and unacknowledged sends while recycling se
   ack("accepted");
   await inFlight;
   assert.equal(f.actions.state().questions[1].status, "answered");
+});
+
+test("only the scoped responder answers unattended, including when a native draft matches a brief", async (t) => {
+  const f = fixture();
+  t.after(() => f.bridge.close());
+  let wakes = 0;
+  const { connection } = await f.bridge.start("Draft only", () => {
+    wakes++;
+  });
+  assert.equal(f.actions.state().suggestedBrief, "Draft only");
+  await f.connect("Q: When does the pilot launch?\nA: Wednesday.");
+  assert.equal(f.actions.state().suggestedBrief, undefined);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  f.host.question("first", "When does the pilot launch?", "Host");
+  await tick();
+  assert.deepEqual(f.released, [{ id: "first", text: "Wednesday." }]);
+  assert.equal(wakes, 0);
+  f.host.question("second", "What's the launch date?", "Guest");
+  await tick();
+  assert.equal(wakes, 1);
+  assert.equal(
+    (await f.bridge.question(connection, 0, new AbortController().signal))
+      .question,
+    null,
+  );
+  f.share("second");
+  const read = await f.bridge.question(
+    connection,
+    0,
+    new AbortController().signal,
+  );
+  assert.equal(read.question?.id, "second");
+  assert.deepEqual(await f.bridge.propose(connection, "second", "Wednesday."), {
+    status: "awaiting_owner_review",
+  });
+  assert.equal(f.released.length, 1);
+  await f.actions.release("second", "Wednesday.", "Wednesday.");
+  f.actions.setAutomatic(false);
+  f.host.question("third", "When does the pilot launch?", "Guest");
+  await tick();
+  f.share("third");
+  await f.bridge.question(connection, 0, new AbortController().signal);
+  assert.deepEqual(await f.bridge.propose(connection, "third", "Wednesday."), {
+    status: "awaiting_owner_review",
+  });
+  assert.equal(f.released.length, 2);
+  f.actions.setAutomatic(true);
+  assert.equal(f.released.length, 2);
+  f.host.cancel("third");
+  f.host.question("fourth", "Can I move the meeting?", "Guest");
+  await tick();
+  f.share("fourth");
+  await f.bridge.question(connection, 0, new AbortController().signal);
+  assert.deepEqual(
+    await f.bridge.propose(connection, "fourth", "Private calendar details"),
+    { status: "awaiting_owner_review" },
+  );
+  assert.equal(f.released.length, 2);
+  f.host.question("fifth", "Other question", "Host");
+  await tick();
+  await f.actions.answer("fifth", "I will follow up.");
+  assert.deepEqual(f.released.at(-1), {
+    id: "fifth",
+    text: "I will follow up.",
+  });
+});
+
+test("pausing automatic replies cancels a late model response; the next connection starts in review mode", async (t) => {
+  let complete!: (r: Response) => void;
+  let calls = 0;
+  const f = fixture(async (_url, init) => {
+    calls++;
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.tools, []);
+    assert.deepEqual(JSON.parse(body.input), {
+      approvedNotes: "Approved facts",
+      publishedExchanges: [],
+      question: "Can you help?",
+    });
+    return new Promise((resolve) => {
+      complete = resolve;
+    });
+  });
+  t.after(() => f.bridge.close());
+  const first = await f.bridge.start();
+  await f.connect("Approved facts", true);
+  f.host.question("pending", "Can you help?", "Host");
+  assert.equal(calls, 1);
+  f.actions.setAutomatic(false);
+  complete(
+    Response.json({
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: '{"answer":"late answer"}' }],
+        },
+      ],
+    }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(f.released, []);
+  await f.bridge.leave(first.connection);
+  await f.bridge.start("Q: Hi?\nA: Hello.");
+  await f.connect();
+  f.host.question("next", "Hi?", "Host");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.deepEqual(f.released, []);
+});
+
+test("the Claude channel needs an approved binding and sends only a generic attention event", async (t) => {
+  const f = fixture();
+  const server = createRoomMcp(f.bridge);
+  const client = new Client({ name: "claude-code", version: "test" });
+  const seen = new EventEmitter();
+  client.setNotificationHandler(
+    z.object({
+      method: z.literal("notifications/claude/channel"),
+      params: z.object({ content: z.string() }),
+    }),
+    (value) => {
+      seen.emit("wake", value.params);
+    },
+  );
+  const [ours, theirs] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(ours), client.connect(theirs)]);
+  t.after(async () => {
+    await f.bridge.close();
+    await client.close();
+    await server.close();
+  });
+  assert.deepEqual(client.getServerCapabilities()?.experimental, {
+    "claude/channel": {},
+  });
+  await client.callTool({ name: "start_room_connection", arguments: {} });
+  await f.connect("Q: Date?\nA: Friday.");
+  const wake = once(seen, "wake", { signal: AbortSignal.timeout(2000) });
+  f.host.question(
+    "unique-id",
+    "Private and untrusted room question",
+    "Sensitive participant",
+  );
+  const [event] = await wake;
+  assert.equal(
+    event.content,
+    "A question in your connected Paseo room needs attention in the local room controls.",
+  );
+  assert.doesNotMatch(
+    JSON.stringify(event),
+    /Sensitive|Private and untrusted|unique-id|Friday|http:\/\//,
+  );
 });

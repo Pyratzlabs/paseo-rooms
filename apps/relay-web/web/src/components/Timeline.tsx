@@ -28,11 +28,16 @@ export function Timeline({
 }) {
   return (
     <>
-      {items.map((item) => {
+      {items.map((item, index) => {
         if (item.kind === "user") {
           const author = item.author ?? "Host";
           return (
-            <article className="message user-message" key={item.id}>
+            <article
+              className="message user-message"
+              key={item.id}
+              data-message-index={index}
+              tabIndex={-1}
+            >
               <div className="message-author">
                 <ParticipantAvatar seed={author} />
                 <bdi>{author}</bdi>
@@ -47,7 +52,12 @@ export function Timeline({
         }
         if (item.kind === "assistant")
           return (
-            <article className="message assistant-message" key={item.id}>
+            <article
+              className="message assistant-message"
+              key={item.id}
+              data-message-index={index}
+              tabIndex={-1}
+            >
               <span className="author">Agent</span>
               <Markdown text={item.text} />
               {allowCopy && item.text && <CopyRoomText text={item.text} />}
@@ -95,6 +105,7 @@ export function Timeline({
           className="question"
           key={question.id}
           data-question-id={question.id}
+          tabIndex={-1}
         >
           <hgroup className="question-heading">
             <h2>{question.title || "The agent has a question"}</h2>

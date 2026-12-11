@@ -22,8 +22,10 @@ export function ParticipantAvatar({ seed }: { seed: string }) {
 
 function ParticipantList({
   participants,
+  onMention,
 }: {
   participants: RoomParticipant[];
+  onMention: (name: string) => void;
 }) {
   return (
     <>
@@ -36,9 +38,15 @@ function ParticipantList({
           <li key={participant.id}>
             <ParticipantAvatar seed={participant.id} />
             <span className="participant-label">
-              <span className="participant-name" title={participant.name}>
+              <button
+                type="button"
+                className="participant-name mention-person"
+                title={`Mention ${participant.name}`}
+                aria-label={`Mention ${participant.name}`}
+                onClick={() => onMention(participant.name)}
+              >
                 {participant.name}
-              </span>
+              </button>
               {participant.role === "host" && participant.name !== "Host" && (
                 <span className="participant-role">Host</span>
               )}
@@ -53,13 +61,15 @@ function ParticipantList({
 export function Participants({
   participants,
   children,
+  onMention,
 }: {
   participants: RoomParticipant[];
   children?: ReactNode;
+  onMention: (name: string) => void;
 }) {
   return (
     <aside className="participants" aria-label="People in this room">
-      <ParticipantList participants={participants} />
+      <ParticipantList participants={participants} onMention={onMention} />
       {children}
     </aside>
   );
@@ -68,9 +78,11 @@ export function Participants({
 export function ParticipantsMenu({
   participants,
   children,
+  onMention,
 }: {
   participants: RoomParticipant[];
   children?: ReactNode;
+  onMention: (name: string) => void;
 }) {
   const popover = useId();
   return (
@@ -90,7 +102,7 @@ export function ParticipantsMenu({
         popover="auto"
         aria-label="People in this room"
       >
-        <ParticipantList participants={participants} />
+        <ParticipantList participants={participants} onMention={onMention} />
         {children}
       </aside>
     </>
