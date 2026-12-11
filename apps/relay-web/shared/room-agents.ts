@@ -4,6 +4,8 @@ export const ROOM_AGENTS_CAPABILITY = "roomAgents";
 export const MAX_AGENT_QUESTION = 1024;
 export const MAX_AGENT_ANSWER = 3072;
 export const MAX_AGENT_TURN = 5000;
+export const isSourceMessageId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 256;
 
 export interface RoomAgent {
   paused?: boolean;
@@ -20,6 +22,8 @@ export interface RoomAgentRegistration extends RoomAgent {
 
 export interface RoomAgentExchange {
   id: string;
+  timestamp?: string;
+  sourceMessageId?: string;
   agentId: string;
   agentName: string;
   ownerName: string;
@@ -124,6 +128,12 @@ export function isRoomAgentCollaboration(
       (e) =>
         isObject(e) &&
         validId(e.id) &&
+        (e.timestamp === undefined ||
+          (typeof e.timestamp === "string" &&
+            e.timestamp.length <= 32 &&
+            Number.isFinite(Date.parse(e.timestamp)))) &&
+        (e.sourceMessageId === undefined ||
+          isSourceMessageId(e.sourceMessageId)) &&
         validId(e.agentId) &&
         shortName(e.agentName) &&
         shortName(e.ownerName) &&

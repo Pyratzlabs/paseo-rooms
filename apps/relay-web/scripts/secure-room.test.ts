@@ -11,6 +11,8 @@ import {
 } from "../src/secure-room.js";
 import type { RoomSocket } from "../src/relay-client.js";
 import { RoomMembers } from "../src/room-members.js";
+import { RoomAgents } from "../src/room-agents.js";
+import { routeMessage } from "../src/room-routing.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -879,13 +881,14 @@ async function imageTestGuest(
   answerQuestion: AnswerQuestion = async () => true,
   roomAgents = false,
   membership?: { secret?: string; departed?: boolean; routing?: boolean },
+  checkRateLimit: () => boolean = () => true,
 ) {
   const [server, browser] = socketPair(),
     received = receivedRecords();
   const opened = openSecureRoomSocket(
     `/v2/rooms/${room.token}/ws`,
     server,
-    () => true,
+    checkRateLimit,
     answerQuestion,
     deps,
   );
@@ -953,6 +956,145 @@ async function imageTestGuest(
   }
   return { server, browser, channel, received, welcome, request };
 }
+
+test("people posts have rolling member, room and host alert limits independent of agent requests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+  const agents = new RoomAgents(() => {});
+  const members = new RoomMembers();
+  const join = (secret?: string) => members.join("Alex", secret, () => false)!;
+  const alex = join();
+  let agentChecks = 0;
+  let alerts = 0;
+  const first = crypto.randomUUID();
+  const send = (
+    member = alex,
+    options: Record<string, unknown> = {},
+    room = agents,
+  ) =>
+    routeMessage(
+      room,
+      member,
+      [{ id: "host", name: "Host", role: "host" }],
+      {
+        mode: "people",
+        message: "Ready",
+        submissionKey: crypto.randomUUID(),
+        participantIds: [],
+        agentIds: [],
+        ...options,
+      },
+      () => ++agentChecks <= 1,
+      async () => {},
+      () => alerts++,
+    );
+  const receipt = await send(alex, { submissionKey: first });
+  t.mock.timers.tick(1_000);
+  const ping = { mode: "direct", participantIds: ["host"] };
+  for (let i = 0; i < 10; i++) await send(alex, ping);
+  await assert.rejects(send(alex, ping), /rate_limited/);
+  await assert.rejects(
+    send(alex, { ...ping, agentIds: ["host-agent"] }),
+    /rate_limited/,
+  );
+  assert.equal(alerts, 10);
+  for (let i = 0; i < 9; i++) await send();
+  assert.equal(await send(alex, { submissionKey: first }), receipt);
+  await assert.rejects(send(join(alex.secret)), /rate_limited/);
+  for (const other of [join(), join()]) {
+    for (let i = 0; i < 20; i++) await send(other);
+  }
+  const newcomer = join();
+  await assert.rejects(send(newcomer), /rate_limited/);
+  await send(alex, ping, new RoomAgents(() => {}));
+  assert.equal(alerts, 11);
+  assert.equal(agentChecks, 0);
+  await send(alex, { mode: "auto", message: "Who is next?" });
+  await assert.rejects(
+    send(alex, { mode: "direct", agentIds: ["host-agent"] }),
+    /rate_limited/,
+  );
+  t.mock.timers.tick(58_999);
+  await assert.rejects(send(newcomer), /rate_limited/);
+  t.mock.timers.tick(1);
+  await send(alex);
+  await assert.rejects(send(newcomer), /rate_limited/);
+  t.mock.timers.tick(1_000);
+  await send(newcomer, ping);
+  assert.equal(alerts, 12);
+  assert.equal(agentChecks, 2);
+});
+
+test(
+  "encrypted FYIs and busy recipients leave the agent allowance available",
+  { timeout: 8000 },
+  async () => {
+    const room = createRoom("app", "Busy team");
+    const fake = fakeDependencies();
+    const admin = roomAgents(room);
+    let checks = 0;
+    try {
+      const guest = await imageTestGuest(
+        room,
+        fake.deps,
+        "Alex",
+        undefined,
+        true,
+        { routing: true },
+        () => ++checks <= 10,
+      );
+      const send = (message: string, agentIds: string[] = []) =>
+        guest.request("room_message", {
+          message,
+          mode: agentIds.length ? "direct" : "auto",
+          agentIds,
+          participantIds: [],
+          submissionKey: crypto.randomUUID(),
+        });
+      const launch = crypto.randomUUID(),
+        billing = crypto.randomUUID();
+      for (const [id, name] of [
+        [launch, "Launch"],
+        [billing, "Billing"],
+      ]) {
+        admin.register(
+          id,
+          name,
+          "Maya",
+          () => {},
+          () => {},
+        );
+        admin.approve(id);
+      }
+      for (let i = 0; i < 10; i++) assert.ok((await send("FYI update")).ok);
+      assert.ok((await send("When is launch?")).ok);
+      assert.ok(admin.isBusy(launch));
+      assert.equal((await send("Date?", [billing, launch])).code, "agent_busy");
+      assert.equal(
+        (
+          await guest.request("ask_agent", {
+            text: "Date?",
+            agentId: billing,
+            partnerId: launch,
+          })
+        ).code,
+        "agent_busy",
+      );
+      assert.equal(checks, 1);
+      assert.equal(admin.isBusy(billing), false);
+      assert.equal(admin.snapshot(true).threads?.length, 11);
+      for (let i = 0; i < 9; i++) assert.ok((await send("Next?")).ok);
+      assert.equal((await send("Date?", [billing])).code, "rate_limited");
+      assert.equal(admin.isBusy(billing), false);
+      assert.equal((await send("Next?")).code, "rate_limited");
+      assert.ok((await send("Thanks!")).ok);
+      assert.equal(fake.sentMessages.length, 9);
+      assert.equal(checks, 12);
+    } finally {
+      closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    }
+  },
+);
 
 test(
   "routing is opt-in, idempotent and keeps people chat out of the host session",
@@ -2443,6 +2585,11 @@ test(
         askedBy: "Host agent",
         text: "When do credits expire?",
       });
+      const posted = billing.snapshot().exchanges[0];
+      assert.equal(posted.sourceMessageId, "answer");
+      assert.ok(
+        posted.timestamp && Number.isFinite(Date.parse(posted.timestamp)),
+      );
       start("busy");
       piece("busy", "@Credit policy, A simultaneous question?");
       finish("busy");
@@ -2456,6 +2603,7 @@ test(
         billing.snapshot().exchanges[0].answer,
         "@Ledger, Should we loop?",
       );
+      assert.equal(billing.snapshot().exchanges[0].timestamp, posted.timestamp);
       assert.equal(roomAttentionFor("shared-host")[0]?.kind, "result");
       assert.deepEqual(support.snapshot().exchanges, []);
       assert.deepEqual(fake.sentMessages, []);

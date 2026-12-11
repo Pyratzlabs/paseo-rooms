@@ -4,6 +4,7 @@ import { RoomDiscussion } from "./room-discussion.js";
 import {
   MAX_AGENT_ANSWER,
   MAX_AGENT_QUESTION,
+  isSourceMessageId,
   type RoomAgentExchange,
   type OwnedRoomAgent,
   type RoomAgentRegistration,
@@ -157,6 +158,7 @@ export class RoomAgents {
     recipients: RoomAgent[],
     question: string,
     directed: boolean,
+    admit?: () => boolean,
   ) {
     if (
       message.length > MAX_AGENT_ANSWER ||
@@ -178,6 +180,7 @@ export class RoomAgents {
         throw new Error("agent_unavailable");
       if (this.isBusy(target.id)) throw new Error("agent_busy");
     }
+    if (admit && !admit()) throw new Error("rate_limited");
     const discussion = new RoomDiscussion(
       authorId,
       author,
@@ -192,14 +195,9 @@ export class RoomAgents {
       discussion.task(target.id, author, question),
     );
     for (const task of tasks) {
-      this.ask(
-        task.agentId,
-        task.question,
-        task.askedBy,
-        undefined,
-        false,
+      this.ask(task.agentId, task.question, task.askedBy, undefined, {
         discussion,
-      );
+      });
     }
     this.publish();
     return discussion.thread.id;
@@ -222,14 +220,9 @@ export class RoomAgents {
       this.people(),
     );
     if (next) {
-      this.ask(
-        next.agentId,
-        next.question,
-        next.askedBy,
-        undefined,
-        false,
+      this.ask(next.agentId, next.question, next.askedBy, undefined, {
         discussion,
-      );
+      });
       return;
     }
     if (
@@ -374,8 +367,17 @@ export class RoomAgents {
     value: unknown,
     askedBy: string,
     partnerId?: string,
-    hostQuestion = false,
-    discussion?: RoomDiscussion,
+    {
+      hostQuestion = false,
+      sourceMessageId,
+      discussion,
+      admit,
+    }: {
+      hostQuestion?: boolean;
+      sourceMessageId?: string;
+      discussion?: RoomDiscussion;
+      admit?: () => boolean;
+    } = {},
   ): string {
     if (
       typeof value !== "string" ||
@@ -397,6 +399,7 @@ export class RoomAgents {
       throw new Error("agent_unavailable");
     if (this.isBusy(agentId) || (partnerId && this.isBusy(partnerId)))
       throw new Error("agent_busy");
+    if (admit && !admit()) throw new Error("rate_limited");
     const question = value.trim(),
       id = randomId();
     const current = this.entry(
@@ -406,6 +409,8 @@ export class RoomAgents {
       id,
       discussion?.thread.id ?? (second ? id : undefined),
     );
+    if (hostQuestion && isSourceMessageId(sourceMessageId))
+      current.sourceMessageId = sourceMessageId;
     const exchange: Exchange = {
       discussion,
       first,
@@ -534,7 +539,9 @@ export class RoomAgents {
       askedBy,
       question,
       status: "pending",
-      ...(discussionId && { discussionId }),
+      ...(discussionId
+        ? { discussionId }
+        : { timestamp: new Date().toISOString() }),
     };
   }
 

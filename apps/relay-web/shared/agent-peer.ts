@@ -1,5 +1,6 @@
 import { isObject, validId } from "./room-attachments.js";
 import { MAX_AGENT_TURN, validParticipantSecret } from "./room-agents.js";
+import { ROOM_REVOKED } from "./room-protocol.js";
 
 type ReleaseReceipt = "accepted" | "rejected" | "unconfirmed";
 type AgentInvitation = { secret: string; ownerKey?: string };
@@ -225,6 +226,9 @@ export function createAgentPeer(
             activeQuestion = undefined;
           }
           if (outgoing && outgoing.id === p.pendingId) sendReply();
+        } else if (r.kind === ROOM_REVOKED) {
+          ticket = undefined;
+          finish();
         } else if (ticket && r.kind === "agent_pong") {
           keepAlive();
         } else if (

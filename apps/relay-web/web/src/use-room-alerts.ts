@@ -3,8 +3,54 @@ import { RoomAttention, type RoomNotice } from "./room-attention";
 import { validId } from "../../shared/room-attachments";
 
 import { roomAlertStorageKey } from "./secure-invite";
+import type { RoomAgentCollaboration } from "../../shared/room-agents";
 
 const preference = "paseo-rooms:desktop-alerts";
+
+// Keep timers stable through unrelated chat messages. Fast automatic replies
+// need no human attention, and closing a turn must retire its reminder.
+export function useOwnerReminders(
+  state: RoomAgentCollaboration | undefined,
+  briefQuestionId: string | undefined,
+  attention: RoomAttention,
+  dismiss: (key: string) => void,
+) {
+  const timers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const active = timers.current;
+    return () => {
+      active.forEach((timer) => window.clearTimeout(timer));
+      active.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const pending = new Set(
+      state?.exchanges
+        .filter(
+          (x) =>
+            x.status === "pending" &&
+            x.id !== briefQuestionId &&
+            state.ownedAgents?.some(
+              (a) => a.id === x.agentId && a.status === "approved",
+            ),
+        )
+        .map((x) => x.id),
+    );
+    for (const [id, timer] of timers.current) {
+      if (pending.has(id)) continue;
+      window.clearTimeout(timer);
+      timers.current.delete(id);
+      dismiss("owner:" + id);
+    }
+    for (const id of pending) {
+      if (!timers.current.has(id))
+        timers.current.set(
+          id,
+          window.setTimeout(() => attention.remindOwner(id), 15_000),
+        );
+    }
+  }, [state, briefQuestionId, attention, dismiss]);
+}
 function desktopEnabled() {
   try {
     return (
@@ -24,6 +70,27 @@ export function useRoomAlerts(roomId: string | null) {
     "Notification" in window ? Notification.permission : undefined,
   );
   const desktop = useRef<Notification | null>(null);
+  // Permission can change outside the room, or in a different tab.
+  useEffect(() => {
+    function sync() {
+      if (!("Notification" in window)) return;
+      const active = desktopEnabled();
+      setPermission(Notification.permission);
+      setEnabled(active);
+      if (!active) desktop.current?.close();
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === preference || event.key === null) sync();
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
   const [attention] = useState(() => {
     let pending: string[] = [];
     try {
@@ -98,11 +165,13 @@ export function useRoomAlerts(roomId: string | null) {
     };
   }, [notices.length]);
   useEffect(() => () => desktop.current?.close(), []);
-  const dismiss = useCallback(
-    (key: string) =>
-      setNotices((current) => current.filter((n) => n.key !== key)),
-    [],
-  );
+  const dismiss = useCallback((key: string) => {
+    setNotices((current) =>
+      current.some((n) => n.key === key)
+        ? current.filter((n) => n.key !== key)
+        : current,
+    );
+  }, []);
   async function toggleDesktop() {
     try {
       if (!("Notification" in window)) return;
@@ -114,6 +183,7 @@ export function useRoomAlerts(roomId: string | null) {
       const next = !enabled && result === "granted";
       localStorage.setItem(preference, next ? "on" : "off");
       setEnabled(next);
+      if (!next) desktop.current?.close();
     } catch {
       setEnabled(false);
     }

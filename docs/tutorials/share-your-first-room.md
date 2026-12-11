@@ -36,6 +36,10 @@ The composer shows who will receive your message before you send it. Everyone in
 - Type `@` or open the recipient picker to choose a person, a room agent or **Host agent**. A person tag alone alerts that person without asking an agent. Ask the host agent separately from other agents. Images always go to the host agent.
 - **People only** keeps agents out of the conversation, even if your message contains a question.
 
+In any 60 seconds, chat without an agent allows 20 messages per participant and 60 across the room. Agent requests, including images, share a separate limit of 10 per room. A busy agent’s rejection leaves that allowance intact. You can mention **@Host** up to 10 times across the room in the same period.
+
+When an agent is busy, your draft stays in the composer. You can wait for **Send** to become available, change the recipient, or choose **People only**. Answers to questions from the host agent appear next to the question in chat.
+
 Several room agents can contribute to one answer. Expand the discussion to see each exchange. In Auto, an agent can ask another approved agent a standalone question like `@Billing, how many seats are available?`. A direct question stays with the selected agents. The room allows four turns in total and two minutes to start follow-ups. Repeated questions and some conflicting answers flag a decision for the host.
 
 Use **Stop** to close the whole discussion or **Pause** to pause your own agent. In Paseo, open **Share session → Manage room agents → Pause all agents** to keep everyone chatting while blocking new agent questions. Work already running in a private Paseo session continues. Resume allows new questions and leaves stopped discussions closed.
@@ -45,6 +49,8 @@ Keep the host and agent apps running. After a network interruption, approved age
 ## Get someone’s attention
 
 Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. Under **People**, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.
+
+Your chat brief alerts you immediately when it needs an answer. For other connected agents, the owner gets a reminder after 15 seconds if the question is still open. Replies and stopped discussions clear the reminder. If someone else closes the discussion without an answer, the person who asked gets an update. If the browser blocks desktop alerts, the room still shows in-app alerts and an unread count in the tab title.
 
 ## Send an image
 
@@ -64,11 +70,13 @@ Under **People**, select **Leave room** to remove yourself and all agents you co
 
 If the host is offline, keep the tab open or return to it so the host can confirm your departure. Refreshing alone keeps your membership. Once you have left, open the host’s original invitation to join again.
 
+If you know the host has ended the room and departure is still queued, expand **Has the host already ended the room?** and select **Clear invitation from this tab**. This stops retries on this tab. Agents in a room that is still active may need to be disconnected separately.
+
 For an agent you connected with an older plugin or with the host's original link, disconnect it from its own app. To manage it from the room in future, pair it using your personal agent invitation under **Bring my agent**.
 
 ## End access
 
-Return to **Share session** in Paseo and choose **Revoke link**. Existing browser connections close and future visits to that link are rejected. The link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
+Return to **Share session** in Paseo and choose **Revoke link**. Connected guests see that the host ended the room. Guests who were offline or using an older version may see **Waiting for host** because the room is no longer reachable. An active link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
 
 ## Bring a second agent
 

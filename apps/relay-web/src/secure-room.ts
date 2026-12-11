@@ -36,7 +36,10 @@ import { secureTransport, deliverOuterRecord } from "./room-transport.js";
 import { parseV2OuterRecord } from "./relay/protocol.js";
 import { type RoomSocket } from "./relay-client.js";
 import type { RoomQuestionResponse } from "./questions.js";
-import { ANSWER_RECEIPTS_CAPABILITY } from "../shared/room-protocol.js";
+import {
+  ANSWER_RECEIPTS_CAPABILITY,
+  ROOM_REVOKED,
+} from "../shared/room-protocol.js";
 import {
   IMAGE_CAPABILITY,
   isObject,
@@ -453,19 +456,16 @@ function syncHostObserver(room: SecureRoom, agents: RoomAgents) {
       const { room: target, agent } = match;
       return {
         id: agent.id,
-        ask: (question) => {
+        ask: (question, sourceMessageId) => {
           if (
             getRoom(target.token) !== target ||
             !connectorSources.get(target)?.rateLimit(target.token)
           )
             return;
-          roomAgents(target).ask(
-            agent.id,
-            question,
-            "Host agent",
-            undefined,
-            true,
-          );
+          roomAgents(target).ask(agent.id, question, "Host agent", undefined, {
+            hostQuestion: true,
+            sourceMessageId,
+          });
         },
       };
     },
@@ -957,12 +957,12 @@ async function handleClientRecord(
           (payload.partnerId !== undefined && !validId(payload.partnerId))
         )
           throw new Error("invalid_question");
-        if (!checkRateLimit(client.room.token)) throw new Error("rate_limited");
         const id = agents.ask(
           payload.agentId,
           payload.text,
           client.name,
           payload.partnerId,
+          { admit: () => checkRateLimit(client.room.token) },
         );
         result = { ok: true, value: { id } };
       }
@@ -1191,7 +1191,8 @@ export async function openSecureRoomSocket(
     if (leaving) cancelClientWork(leaving);
     if (!leaving || !live?.clients.delete(leaving)) return;
     // Let interrupted peers recover before a deferred upgrade can restart us.
-    if (!leaving.participant?.left) reconnectUntil = Date.now() + 60_000;
+    if (getRoom(room.token) === room && !leaving.participant?.left)
+      reconnectUntil = Date.now() + 60_000;
     leaving.closed = true;
     if (leaving.participant) leaving.participant.connections--;
     if (leaving.connector) roomAgents(room).detach(leaving.memberId, leaving);
@@ -1370,6 +1371,7 @@ export async function openSecureRoomSocket(
       initializing: [],
       initializingBytes: 0,
       close() {
+        if (this.closed) return;
         this.closed = true;
         cancelClientWork(this);
         channel.close(1000, "closed");
@@ -1594,29 +1596,77 @@ export async function openSecureRoomSocket(
       return;
     }
     admissionStarted = true;
-    void admit(data).catch(() => channel.close(1011, "join failed"));
+    void admit(data).catch(() => {
+      if (!client?.closed) channel.close(1011, "join failed");
+    });
   };
   for (const data of pending.splice(0)) onPlaintext(data);
   return true;
 }
 
-export function closeSecureRoom(token: string, room = getRoom(token)): void {
-  if (room && isSecureRoom(room)) {
-    const roster = agentsByRoom.get(room);
-    if (roster)
-      for (const agent of roster.registrations()) roster.remove(agent.id);
-  }
-  for (const socket of pendingSockets.get(token) ?? [])
-    socket.close(1000, "room closed");
+// Access has already been revoked by deleteRoom. Cancel inputs and skip all
+// unsent updates. Only this empty terminal record may follow an in-flight write.
+async function notifyRevocation(live: SecureLiveRoom, client: SecureClient) {
+  client.closed = true;
+  cancelClientWork(client);
+  await client.output;
+  await client.channel.send(
+    encodeJson({
+      v: 2,
+      sessionId: live.sessionId,
+      seq: ++client.hostSeq,
+      id: randomId(),
+      kind: ROOM_REVOKED,
+      payload: {},
+    }),
+  );
+}
+
+export async function closeSecureRoom(
+  token: string,
+  room = getRoom(token),
+  reason: "shutdown" | "revoked" = "shutdown",
+): Promise<void> {
+  const notifying = new Map<RoomSocket, SecureClient>();
+  const writes: Promise<void>[] = [];
   for (const live of [
     liveSecureRooms.get(token),
     liveAgentConnections.get(token),
   ]) {
     if (!live) continue;
     retireLiveSecureRoom(token, live);
-    for (const client of live.clients) client.close();
+    for (const client of live.clients) {
+      if (reason === "revoked" && client.ready && !client.closed) {
+        notifying.set(client.socket, client);
+        writes.push(notifyRevocation(live, client));
+      } else client.close();
+    }
   }
+  if (room && isSecureRoom(room)) {
+    const roster = agentsByRoom.get(room);
+    if (roster)
+      for (const agent of roster.registrations()) roster.remove(agent.id);
+  }
+  for (const socket of pendingSockets.get(token) ?? [])
+    if (!notifying.has(socket)) socket.close(1000, "room closed");
   clearRoomAttention(token);
+  if (!writes.length) return;
+
+  // A stalled relay must never hold up revocation. A failed delivery is
+  // indistinguishable from temporary loss at the guest, so do not send a
+  // terminal WebSocket close code that an untrusted relay could forge.
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(writes),
+      new Promise<void>((resolve) => {
+        deadline = setTimeout(resolve, 1_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+    for (const client of notifying.values()) client.channel.close();
+  }
 }
 
 function getSecureRoomFromPath(token: string): SecureRoom | undefined {

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -44,6 +45,7 @@ export function useRecipientPicker({
   const [chosen, setChosen] = useState<Recipient[]>([]);
   const list = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const pendingCaret = useRef<number | null>(null);
   const listId = useId();
   const hintId = useId();
   const rows = routing?.recipients ?? noRecipients;
@@ -108,11 +110,18 @@ export function useRecipientPicker({
         (r) => r.name.toLowerCase() !== choice.name.toLowerCase(),
       ),
     ]);
+    pendingCaret.current = prefix.length;
     setMessage(prefix + after.trimStart());
-    requestAnimationFrame(() =>
-      input.setSelectionRange(prefix.length, prefix.length),
-    );
   }
+
+  // Place the caret as soon as React commits the mention. A frame callback
+  // can run after the next keystroke and move it back into the new text.
+  useLayoutEffect(() => {
+    const position = pendingCaret.current;
+    if (position === null) return;
+    pendingCaret.current = null;
+    textarea.current?.setSelectionRange(position, position);
+  });
 
   const lastMention = useRef(mention);
   useEffect(() => {
@@ -215,7 +224,9 @@ export function useRecipientPicker({
                 ? " · Paused"
                 : option.offline
                   ? " · Offline"
-                  : "");
+                  : option.busy
+                    ? " · Busy"
+                    : "");
           return (
             <button
               id={listId + "-" + i}

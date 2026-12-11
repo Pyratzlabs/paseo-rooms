@@ -85,6 +85,111 @@ async function localRoom(
   return { origin, room, invite, server };
 }
 
+test(
+  "only an encrypted host revoke ends live browser and agent sessions, even with a leave in flight",
+  { timeout: 8_000 },
+  async (t) => {
+    let draining = false;
+    const writing = deferred<void>();
+    const flush = deferred<void>();
+    const { invite, origin, room, server } = await localRoom(
+      t,
+      async (ws, data) => {
+        if (draining) {
+          writing.resolve();
+          await flush.promise;
+        }
+        ws.send(data);
+      },
+    );
+    const guest = async (name: string) => {
+      const welcome = deferred<void>();
+      const closed = deferred<void>();
+      const events: string[] = [];
+      const browser = await connectSecureRoom(
+        {
+          routeId: invite.routeId,
+          inviteSecret: invite.secret,
+          hostPublicKey: invite.key,
+          relayOrigin: origin,
+        },
+        name,
+        {
+          onWelcome: () => welcome.resolve(),
+          onEvent(event) {
+            if (event.type === "room_revoked") events.push(event.type);
+          },
+          onClose() {
+            events.push("close");
+            closed.resolve();
+          },
+          onError: (e) => closed.reject(e),
+        },
+      );
+      t.after(() => browser.close());
+      await welcome.promise;
+      return { browser, events, closed: closed.promise };
+    };
+
+    const interrupted = await guest("Sam");
+    // The relay can pick any WebSocket close code and reason.
+    for (const ws of server.clients) ws.close(4004, "room revoked");
+    await interrupted.closed;
+    assert.deepEqual(interrupted.events, ["close"]);
+    const shutdown = await guest("Sam");
+    await closeSecureRoom(room.token);
+    await shutdown.closed;
+    assert.deepEqual(shutdown.events, ["close"]);
+
+    const maya = await guest("Maya");
+    const leo = await guest("Leo");
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const paired = deferred<void>();
+    const disconnected = deferred<void>();
+    await connectAgentChannel(
+      invite,
+      "Ledger",
+      "Maya",
+      {
+        welcome: () => paired.resolve(),
+        approve() {},
+        question() {},
+        cancel() {},
+        reconnecting: () =>
+          disconnected.reject(new Error("revoked agent retried")),
+        disconnect: () => disconnected.resolve(),
+      },
+      controller.signal,
+    );
+    await paired.promise;
+    const agents = roomAgents(room);
+    // Queue an update, then revoke before it is sent. Its cancellation must
+    // not tear down the transport ahead of the terminal record.
+    agents.approve(agents.registrations()[0].id);
+    draining = true;
+    const leaving = assert.rejects(
+      maya.browser.leaveRoom(),
+      /connection_closed/,
+    );
+    assert.ok(deleteRoom(room.token));
+    const revoked = closeSecureRoom(room.token, room, "revoked");
+    await writing.promise;
+    assert.deepEqual(agents.registrations(), []);
+    assert.deepEqual(maya.events, []);
+    flush.resolve();
+    await Promise.all([
+      revoked,
+      leaving,
+      maya.closed,
+      leo.closed,
+      disconnected.promise,
+    ]);
+    for (const guest of [maya, leo])
+      assert.deepEqual(guest.events, ["room_revoked", "close"]);
+  },
+);
+
 test("brief and native peers keep a quiet encrypted session alive and honor abort", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const controller = new AbortController();

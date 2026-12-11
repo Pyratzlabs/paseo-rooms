@@ -5,7 +5,10 @@ import type { StreamHandler, subscribeAgent } from "./paseo.js";
 export const agentNameKey = (name: string) =>
   name.normalize("NFC").toLowerCase();
 
-type Destination = { id: string; ask: (question: string) => void };
+type Destination = {
+  id: string;
+  ask: (question: string, sourceMessageId?: string) => void;
+};
 type Turn = {
   id?: string;
   started: string;
@@ -140,6 +143,7 @@ export class HostAgentQuestions {
     if (this.seen.size > 256)
       this.seen.delete(this.seen.values().next().value!);
     const recipient = this.resolve(agentNameKey(match[1].trim()));
-    if (recipient && turn.eligible.has(recipient.id)) recipient.ask(match[2]);
+    if (recipient && turn.eligible.has(recipient.id))
+      recipient.ask(match[2], turn.messageId);
   }
 }

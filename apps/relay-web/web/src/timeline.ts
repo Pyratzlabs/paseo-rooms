@@ -1,6 +1,10 @@
 import type { StreamEvent, TimelineItem } from "./api.js";
 import { isRoomImage, type RoomImage } from "../../shared/room-attachments.js";
-import type { RoomThread } from "../../shared/room-agents.js";
+import {
+  isSourceMessageId,
+  type RoomAgentExchange,
+  type RoomThread,
+} from "../../shared/room-agents.js";
 
 export type DisplayItem = { timestamp?: string } & (
   | {
@@ -8,6 +12,7 @@ export type DisplayItem = { timestamp?: string } & (
       kind: "user" | "assistant";
       text: string;
       author?: string;
+      messageId?: string;
       images?: RoomImage[];
     }
   | {
@@ -19,23 +24,101 @@ export type DisplayItem = { timestamp?: string } & (
     }
 );
 
-/** Insert room-only replies without perturbing Paseo's stream order, item IDs
- * or alert indices. A discussion keeps its place as answers arrive. */
-export function withThreads(items: DisplayItem[], threads: RoomThread[] = []) {
-  const rows: Array<
-    { item: DisplayItem; index: number } | { thread: RoomThread }
-  > = [];
-  const sorted = [...threads].sort(
-    (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
+type TimelineRow =
+  | { item: DisplayItem; index: number }
+  | { thread: RoomThread }
+  | { exchange: RoomAgentExchange; showQuestion: boolean };
+
+function matchesAddress(item: DisplayItem, exchange: RoomAgentExchange) {
+  if (item.kind !== "assistant" || exchange.askedBy !== "Host agent")
+    return false;
+  const match = item.text
+    .trim()
+    .match(/^@([^@,:\r\n]{1,40})[,:][ \t]+([^@\r\n]+[?？])$/u);
+  return (
+    !!match &&
+    match[1].trim().normalize("NFC").toLowerCase() ===
+      exchange.agentName.normalize("NFC").toLowerCase() &&
+    match[2] === exchange.question
   );
-  let next = 0;
-  for (const [index, item] of items.entries()) {
-    const time = Date.parse(item.timestamp ?? "");
-    while (next < sorted.length && Date.parse(sorted[next].timestamp) < time)
-      rows.push({ thread: sorted[next++] });
-    rows.push({ item, index });
+}
+
+/** Preserve Paseo's order and alert indices. Anchor released answers to their
+ * source turn, or order independent questions by their original dispatch time. */
+export function withThreads(
+  items: DisplayItem[],
+  threads: RoomThread[] = [],
+  exchanges: RoomAgentExchange[] = [],
+) {
+  const rows: TimelineRow[] = [];
+  const sources = new Map<string, number[]>();
+  const linked = new Map<number, RoomAgentExchange>();
+  const sorted: Array<
+    | { time: number; thread: RoomThread }
+    | { time: number; exchange: RoomAgentExchange }
+  > = threads.map((thread) => ({ time: Date.parse(thread.timestamp), thread }));
+  if (exchanges.some((x) => x.sourceMessageId)) {
+    for (const [index, item] of items.entries()) {
+      if (item.kind !== "assistant" || !item.messageId) continue;
+      const indices = sources.get(item.messageId) ?? [];
+      indices.push(index);
+      sources.set(item.messageId, indices);
+    }
   }
-  while (next < sorted.length) rows.push({ thread: sorted[next++] });
+  for (const exchange of exchanges) {
+    // Routed turns already appear inside their discussion. Legacy paired
+    // consultations retain the dedicated Room agents history.
+    if (exchange.discussionId) continue;
+    // Providers can reuse message IDs. Confirm the whole addressed question
+    // and consume each source at most once.
+    const time = exchange.timestamp ? Date.parse(exchange.timestamp) : Infinity;
+    const matches = exchange.sourceMessageId
+      ? sources
+          .get(exchange.sourceMessageId)
+          ?.filter(
+            (index) =>
+              !linked.has(index) && matchesAddress(items[index], exchange),
+          )
+      : undefined;
+    // The same prompt may have been repeated before an agent joined. Prefer
+    // the latest matching turn before dispatch, retaining order for undated rows.
+    const source =
+      matches
+        ?.filter((index) => Date.parse(items[index].timestamp ?? "") <= time)
+        .at(-1) ?? matches?.[0];
+    if (source !== undefined) linked.set(source, exchange);
+    else sorted.push({ time, exchange });
+  }
+  sorted.sort((a, b) => a.time - b.time);
+  let next = 0;
+  function insertBefore(time: number) {
+    while (
+      next < sorted.length &&
+      (time === Infinity || sorted[next].time < time)
+    ) {
+      const event = sorted[next++];
+      if ("thread" in event) {
+        rows.push({ thread: event.thread });
+        continue;
+      }
+      // Without a source ID only suppress an exact, adjacent assistant prompt.
+      const previous = rows.at(-1);
+      const repeated =
+        !event.exchange.sourceMessageId &&
+        previous &&
+        "item" in previous &&
+        matchesAddress(previous.item, event.exchange);
+      rows.push({ exchange: event.exchange, showQuestion: !repeated });
+    }
+  }
+  for (const [index, item] of items.entries()) {
+    insertBefore(Date.parse(item.timestamp ?? ""));
+    rows.push({ item, index });
+    const linkedExchange = linked.get(index);
+    if (linkedExchange)
+      rows.push({ exchange: linkedExchange, showQuestion: false });
+  }
+  insertBefore(Infinity);
   return rows;
 }
 
@@ -61,7 +144,8 @@ export function appendLiveItem(
   if (
     continueAssistant &&
     item.kind === "assistant" &&
-    previous?.kind === "assistant"
+    previous?.kind === "assistant" &&
+    (!item.messageId || item.messageId === previous.messageId)
   ) {
     return [
       ...items.slice(0, -1),
@@ -86,6 +170,8 @@ export function projectTimeline(
   startIndex = 0,
 ): DisplayItem[] {
   const output: DisplayItem[] = [];
+  // A live projection has just one item and needs no history index.
+  const userRows = items.length > 1 ? new Map<string, number>() : undefined;
   let index = startIndex;
   for (const entry of items) {
     const item = entry.item;
@@ -114,7 +200,14 @@ export function projectTimeline(
         break;
       }
       case "assistant_message":
-        output.push({ id: key, kind: "assistant", text: text(item.text) });
+        output.push({
+          id: key,
+          kind: "assistant",
+          text: text(item.text),
+          ...(isSourceMessageId(item.messageId) && {
+            messageId: item.messageId,
+          }),
+        });
         break;
       case "reasoning":
         output.push({
@@ -158,12 +251,20 @@ export function projectTimeline(
       default:
         output.push({ id: key, kind: "activity", label: "Agent activity" });
     }
-    if (entry.timestamp) output[output.length - 1].timestamp = entry.timestamp;
+    const row = output[output.length - 1];
+    if (entry.timestamp) row.timestamp = entry.timestamp;
+    if (userRows && row.kind === "user" && row.id.startsWith("user:")) {
+      const previous = userRows.get(row.id);
+      if (previous === undefined) userRows.set(row.id, output.length - 1);
+      else {
+        // A later echo can add image metadata or omit the original timestamp.
+        // Merge in place without moving the message or renumbering later IDs.
+        output[previous] = { ...output[previous], ...row };
+        output.pop();
+      }
+    }
   }
-  return output.reduce<DisplayItem[]>(
-    (all, item) => appendLiveItem(all, item, false),
-    [],
-  );
+  return output;
 }
 
 /** Returns a small append-only projection suitable for a live socket frame. */

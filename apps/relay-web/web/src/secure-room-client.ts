@@ -24,7 +24,10 @@ import {
   type UploadedImage,
   type SubmissionReceipt,
 } from "../../shared/room-attachments.js";
-import { ANSWER_RECEIPTS_CAPABILITY } from "../../shared/room-protocol.js";
+import {
+  ANSWER_RECEIPTS_CAPABILITY,
+  ROOM_REVOKED,
+} from "../../shared/room-protocol.js";
 import type { MessageRoute } from "./recipients.js";
 
 import {
@@ -66,6 +69,7 @@ export interface SecureWelcome {
 }
 
 export type SecureEvent =
+  | { type: typeof ROOM_REVOKED }
   | { type: "participant_left" }
   | { type: "collaboration"; collaboration: RoomAgentCollaboration }
   | { type: "presence"; participants: RoomParticipant[] }
@@ -396,6 +400,14 @@ export async function connectSecureRoom(
           return;
         }
         if (!sessionId) throw new Error("secure event before welcome");
+        if (record.kind === ROOM_REVOKED) {
+          if (!isRecord(record.payload))
+            throw new Error("invalid room revocation");
+          rejectRequests();
+          handlers.onEvent({ type: ROOM_REVOKED });
+          channel.close();
+          return;
+        }
         if (record.kind === "collaboration") {
           if (!agentSupport) return;
           if (!isRoomAgentCollaboration(record.payload))

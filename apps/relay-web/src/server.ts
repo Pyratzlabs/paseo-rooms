@@ -663,14 +663,16 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       )
         return json(200, { ok: true });
       if (req.method === "POST" && parts.length === 6 && parts[5] === "ask") {
-        if (!checkRateLimit(room.token))
-          return json(429, { error: "rate_limited" });
         try {
           const body = JSON.parse(req.body.toString() || "{}");
           return json(200, {
-            id: agents.ask(parts[4], body.text, "Host", body.partnerId),
+            id: agents.ask(parts[4], body.text, "Host", body.partnerId, {
+              admit: () => checkRateLimit(room.token),
+            }),
           });
         } catch (error) {
+          if (error instanceof Error && error.message === "rate_limited")
+            return json(429, { error: "rate_limited" });
           return json(400, {
             error:
               error instanceof Error && /^[a-z_]+$/.test(error.message)
@@ -694,7 +696,9 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!room) return json(404, { error: "unknown room" });
       deleteRoom(parts[2]);
       closeLiveRoom(parts[2]);
-      closeSecureRoom(parts[2], room);
+      // Flush the authenticated terminal record before unregistering the last
+      // route can tear down the relay connection.
+      await closeSecureRoom(parts[2], room, "revoked");
       const relayOrigin = isSecureRoom(room)
         ? room.relayOrigin
         : defaultRelayOrigin();

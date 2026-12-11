@@ -56,7 +56,12 @@ function ConnectForm({
 }) {
   const [invite, setInvite] = useState("");
   const [ownerName, setOwnerName] = useState("");
-  const [name, setName] = useState(workspace.title.slice(0, 40));
+  // Session and workspace titles can contain a private prompt. Only suggest
+  // a public name based on the name this guest has chosen to share.
+  const [name, setName] = useState("");
+  const suggestedName = ownerName.trim()
+    ? ownerName.trim().slice(0, 32) + "’s agent"
+    : "Paseo agent";
   const [notes, setNotes] = useState("");
   const modelFor = useRpc(consultationModelRpc);
   const model = useQuery({
@@ -76,9 +81,9 @@ function ConnectForm({
   const relay = invitationRelay(invite, defaultRelay);
   return (
     <Card colors={colors}>
-      <Heading colors={colors}>{workspace.title}</Heading>
+      <Heading colors={colors}>{source.title}</Heading>
       <Detail colors={colors}>
-        {workspace.project} · {source.title} · {source.provider}
+        {workspace.project} · {workspace.title} · {source.provider}
       </Detail>
       <Action
         colors={colors}
@@ -117,6 +122,7 @@ function ConnectForm({
       <Field
         colors={colors}
         label="Agent name in the room"
+        placeholder={suggestedName}
         maxLength={40}
         value={name}
         onChangeText={setName}
@@ -168,7 +174,7 @@ function ConnectForm({
         colors={colors}
         primary
         disabled={
-          !relay || !ownerName.trim() || !name.trim() || mutation.isPending
+          !relay || !ownerName.trim() || mutation.isPending
         }
         label={
           mutation.isPending
@@ -182,7 +188,7 @@ function ConnectForm({
             inviteUrl: invite.trim(),
             sourceAgentId: source.id,
             ownerName: ownerName.trim(),
-            name: name.trim(),
+            name: name.trim() || suggestedName,
             approvedNotes: notes,
             autoReply,
             useModel: autoReply && Boolean(provider),

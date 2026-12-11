@@ -7,6 +7,15 @@ import test from "node:test";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const output = path.join(root, ".pages-site");
 
+test("building Pages preserves the relay's root-relative room shell", () => {
+  const shell = readFileSync(
+    path.join(root, "apps/relay-web/public/room.html"),
+    "utf8",
+  );
+  assert.match(shell, /src="\/assets\/room-/);
+  assert.doesNotMatch(shell, /(?:src|href)="\/paseo-rooms\/assets\//);
+});
+
 test("Pages deep-link fallback loads the same app with project-relative assets", () => {
   const html = readFileSync(path.join(output, "index.html"), "utf8");
   assert.equal(readFileSync(path.join(output, "404.html"), "utf8"), html);

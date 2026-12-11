@@ -33,9 +33,9 @@ export function ChatBriefForm({
       }}
     >
       <p>
-        Ask your {app} chat for a Q&amp;A. Review and paste it here. While this
-        tab is open, your brief answers matching questions automatically and
-        flags other questions for you.
+        Ask {app} for a Q&amp;A and paste only answers you’re happy to share.
+        Keep this tab open to answer matches automatically. Other questions will
+        come to you.
       </p>
       <button
         className="agent-secondary"
@@ -79,13 +79,22 @@ export function ChatBriefForm({
           required
         />
       </label>
-      <button
-        className="agent-primary"
-        type="submit"
-        disabled={!invite.ownerKey || !name.trim() || !count}
-      >
-        Connect chat brief
-      </button>
+      <div className="brief-actions">
+        <small role="status">
+          {count
+            ? count === 1
+              ? "1 answer ready"
+              : count + " answers ready"
+            : "Start each question with Q: and the next line with A:."}
+        </small>
+        <button
+          className="agent-primary"
+          type="submit"
+          disabled={!invite.ownerKey || !name.trim() || !count}
+        >
+          Connect chat brief
+        </button>
+      </div>
       {!invite.ownerKey && (
         <small>
           The room host needs to update the plugin to connect a chat brief.

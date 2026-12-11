@@ -12,6 +12,45 @@ import type { RoomParticipant } from "./presence.js";
 type Receipt = { fingerprint: string; id: Promise<string> };
 const receipts = new WeakMap<RoomAgents, Map<string, Receipt>>();
 
+// Keep only successful sends in the last minute. Key by the host's room
+// instance so reconnects share a budget and closed rooms can be collected.
+const chatWindows = new WeakMap<
+  RoomAgents,
+  { posts: { memberId: string; at: number }[]; hostMentions: number[] }
+>();
+const WINDOW_MS = 60_000;
+const MEMBER_LIMIT = 20;
+const ROOM_LIMIT = 60;
+const HOST_MENTION_LIMIT = 10;
+
+function admitMessage(
+  agents: RoomAgents,
+  memberId: string,
+  mentionsHost: boolean,
+  agentLimit?: () => boolean,
+) {
+  const now = Date.now();
+  const recent = chatWindows.get(agents);
+  const posts = recent?.posts.filter((p) => now - p.at < WINDOW_MS) ?? [];
+  const hostMentions =
+    recent?.hostMentions.filter((at) => now - at < WINDOW_MS) ?? [];
+  // A mixed request must pass the host alert limit before charging an agent.
+  if (mentionsHost && hostMentions.length >= HOST_MENTION_LIMIT) return false;
+  if (agentLimit) {
+    if (!agentLimit()) return false;
+  } else {
+    if (
+      posts.length >= ROOM_LIMIT ||
+      posts.filter((post) => post.memberId === memberId).length >= MEMBER_LIMIT
+    )
+      return false;
+    posts.push({ memberId, at: now });
+  }
+  if (mentionsHost) hostMentions.push(now);
+  chatWindows.set(agents, { posts, hostMentions });
+  return true;
+}
+
 function targetIds(input: unknown, special: string, max: number) {
   if (
     !Array.isArray(input) ||
@@ -111,9 +150,18 @@ export async function routeMessage(
       !agents.paused &&
       !isQuietMessage(message) &&
       recipients.length === 0);
-  if (!rateLimit()) throw new Error("rate_limited");
+  const mentionsHost = participantIds.includes("host");
+  // Charge the resolved destination, including automatic and paused routes.
+  const admit = () =>
+    admitMessage(
+      agents,
+      member.id,
+      mentionsHost,
+      toHost || recipients.length ? rateLimit : undefined,
+    );
   let result: Promise<string>;
   if (toHost) {
+    if (!admit()) throw new Error("rate_limited");
     const id = randomUUID();
     result = native(message, id).then(() => id);
   } else {
@@ -133,11 +181,12 @@ export async function routeMessage(
         recipients,
         question,
         mode === "direct",
+        admit,
       ),
     );
   }
   if (seen.size >= 512) seen.delete(seen.keys().next().value!);
   seen.set(key, { fingerprint, id: result });
-  if (participantIds.includes("host")) mentionHost(message);
+  if (mentionsHost) mentionHost(message);
   return result;
 }

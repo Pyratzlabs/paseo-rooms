@@ -20,19 +20,32 @@
   border: 0;
   padding: 0;
   min-width: 0;
+  max-width: 100%;
 }
 .agent-directory-row > span:last-child {
   min-width: 0;
   overflow-wrap: anywhere;
+  line-height: 1.4;
 }
-.agent-directory-row bdi {
+.agent-directory-row > span > bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 0.875rem;
   font-weight: 650;
 }
 .agent-directory-row small {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+.agent-directory-row small bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .agent-link {
   color: var(--accent);
@@ -57,6 +70,7 @@
 }
 .consultation-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -71,50 +85,58 @@
   min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
+  padding: 4px;
+  scrollbar-width: thin;
 }
 .consultation-history p {
   line-height: 1.5;
 }
 .agent-help {
+  background: var(--surface-0);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0.8rem 1rem;
+  border-radius: 18px;
+  padding: clamp(1rem, 2vw, 1.5rem);
   margin-bottom: 1rem;
   font-size: 0.875rem;
+}
+.agent-help p {
+  max-inline-size: 72ch;
 }
 .agent-help summary {
   color: var(--accent);
   font-weight: 600;
   cursor: pointer;
 }
-.agent-help input {
-  display: block;
-  width: 100%;
-  margin-top: 0.5rem;
-}
 .agent-apps {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-block: 0.9rem;
+  gap: 0.5rem;
+  margin-block: 1rem 1.25rem;
 }
 .agent-apps button {
   color: var(--text-muted);
   font: inherit;
   font-weight: 600;
-  padding: 0.35rem 0.75rem;
+  padding: 0.45rem 0.85rem;
   background: var(--surface-0);
   border: 1px solid var(--border);
   border-radius: 999px;
   cursor: pointer;
+}
+.agent-apps button:hover,
+.agent-secondary:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 .agent-apps button[aria-pressed="true"] {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-surface);
 }
-.connector-install summary {
-  font-weight: 600;
+.connector-install {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
 }
 .connector-install pre {
   padding: 0.65rem;
@@ -157,7 +179,36 @@
   border: 1px solid var(--border);
   border-radius: 18px;
   display: grid;
-  gap: 0.7rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.agent-help .agent-ask {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.agent-help > .agent-ask:not(form),
+.agent-ask > .agent-ask {
+  margin-top: 1rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--border);
+  gap: 0.65rem;
+}
+.agent-ask p {
+  margin: 0;
+  color: var(--text-muted);
+}
+.agent-ask > label:not(.agent-field-label) {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+.brief-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
 }
 .agent-destinations {
   display: flex;
@@ -172,22 +223,30 @@
   min-width: 0;
 }
 .agent-ask select,
+.agent-ask textarea,
 .agent-help input {
-  background: var(--surface-0);
+  background: var(--surface-1);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
   font: inherit;
-  padding: 0.45rem;
+  font-weight: 400;
+  padding: 0.65rem 0.8rem;
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
 }
+.agent-help > input,
+.connector-install > input {
+  margin-top: 0.75rem;
+}
 .agent-ask textarea {
-  background: var(--surface-0);
-  color: var(--text);
-  border: 0;
-  font: inherit;
+  display: block;
   resize: vertical;
-  max-height: 8rem;
+  max-height: max(8rem, 40dvh);
+}
+.agent-ask textarea::placeholder {
+  color: var(--text-extra-muted);
 }
 .agent-primary,
 .agent-secondary {
@@ -199,9 +258,12 @@
   border: 0;
 }
 .agent-primary {
-  background: var(--brand);
+  background: var(--action);
   color: white;
   justify-self: end;
+}
+.agent-primary:enabled:hover {
+  background: var(--action-hover);
 }
 .agent-primary:disabled {
   opacity: 0.55;
@@ -222,13 +284,48 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+.chat-exchange {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+.message:has(> .message-copy) {
+  position: relative;
+  min-width: 7rem;
+}
+.user-message:has(.message-copy) .message-author {
+  margin-inline-end: 2.25rem;
+  max-width: calc(100% - 2.25rem);
+}
+.message:has(> .author, > .message-author) > .message-copy .agent-link {
+  position: absolute;
+  inset: 5px 7px auto auto;
+}
+.assistant-message:has(> .message-copy) > .author {
+  padding-inline-end: 2.5rem;
+  min-height: 22px;
+  line-height: 22px;
+}
+.assistant-message:has(> .author) > .message-copy .agent-link {
+  inset: -4px 0 auto auto;
+}
 .message-copy .agent-link {
-  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   color: var(--text-muted);
-  padding: 0.15rem 0;
+  padding: 0;
+}
+.message-copy .agent-link:hover,
+.message-copy .agent-link:focus-visible {
+  background: var(--accent-surface);
+  color: var(--accent);
 }
 @media (hover: hover) {
-  .message-copy:not(:focus-within) {
+  .message-copy:not(:focus-within):not(:has(textarea)) {
     opacity: 0;
   }
   .message:hover .message-copy {
@@ -242,6 +339,7 @@
 .directory-entry {
   display: grid;
   justify-items: start;
+  min-width: 0;
 }
 .directory-entry .agent-remove {
   margin-inline-start: calc(34px + 0.5rem);
@@ -335,9 +433,32 @@
   color: var(--accent);
 }
 @media (pointer: coarse) {
+  .agent-ask textarea,
+  .agent-help input,
+  .agent-ask select {
+    font-size: 1rem;
+  }
+  .agent-help button,
+  .agent-help summary,
+  .consultation-top button,
   .agent-actions button,
   .discussion-stop,
   .discussion-details summary {
     min-height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .brief-actions .agent-primary {
+    width: 100%;
+  }
+}
+@media (max-height: 480px) {
+  .consultation-thread {
+    gap: 0.25rem;
+    padding-block: 0.25rem;
+  }
+  .consultation-thread > .agent-ask {
+    max-height: 40dvh;
+    overflow: auto;
   }
 }
