@@ -118,6 +118,12 @@ test("room setup starts with three apps and keeps alternate instructions collaps
   assert.match(inline, /send replies automatically/);
   assert.match(inline, /read-only copy[^]*recent shared chat/);
   assert.match(inline, /consent: true/);
+  assert.match(inline, /canReturnContext: response\.canReturnContext === true/);
+  assert.match(inline, /canReturnContext && \{ returnContext: true \}/);
+  assert.match(
+    inline,
+    /canReturnContext && \([\s\S]*?When the host ends the room[\s\S]*?agent\.provider === "claude" &&\s*"Joining lets Rooms add a temporary hook to your Claude Code user settings when saving\.[^"]*prompts across your chats[^"]*then removes itself/,
+  );
   assert.match(inline, /Send to room/);
   assert.match(link, /Ask Codex[\s\S]*?Send to room/);
 });
@@ -206,8 +212,8 @@ test("the React room keeps live, error, question, and composer behavior", () => 
   assert.match(app, /api\.answer\(token, question\.id, actionId\)/);
   assert.match(app, /api\.message\(token, message, name\)/);
   assert.match(app, /roomSocket\(token\)/);
-  assert.match(timeline, /permission_requested/);
-  assert.match(timeline, /The agent needs the host to respond in Paseo/);
+  assert.match(app, /event.type === "permission_requested"/);
+  assert.doesNotMatch(timeline, /The agent needs the host to respond in Paseo/);
 });
 
 test("secure rooms submit only through their encrypted session", () => {
@@ -232,7 +238,7 @@ test("the room loads and saves encrypted invite identity around the welcome", ()
   assert.match(app, /readSecureRoomIdentity\(token\)/);
   assert.match(
     app,
-    /persistSecureRoomIdentity\(invite, name, resumeSecret\.current\)/,
+    /persistSecureRoomIdentity\(\s*invite,\s*attention\.name,\s*resumeSecret\.current,?\s*\)/,
   );
   assert.match(
     secureClient,
@@ -293,6 +299,9 @@ async function roomComponents() {
         export { InlineAgents } from "./inline-agent";
         export { Participants } from "./components/Participants";
         export { RoomNavigation } from "./components/RoomNavigation";
+        export { LeaveWithContext } from "./components/GuestContext";
+        export { AgentDirectory } from "./components/AgentDirectory";
+        export { contextTargets, createContextSaver, saveBeforeLeave } from "./agent-context";
         export { roomRecipients, routePreview, mentionAt } from "./recipients";
         export { discussionIntent } from "../../shared/discussion-intent";
         export { connectorDownload } from "./connector-download";
@@ -303,7 +312,7 @@ async function roomComponents() {
     platform: "node",
     write: false,
     format: "cjs",
-    loader: { ".svg": "dataurl" },
+    loader: { ".svg": "dataurl", ".css": "empty" },
     external: ["react", "react/*", "react-dom/*", "mermaid", "dompurify"],
   });
   const module = { exports: {} };
@@ -321,12 +330,162 @@ const {
   InlineAgents,
   Participants,
   RoomNavigation,
+  AgentDirectory,
+  LeaveWithContext,
+  contextTargets,
+  createContextSaver,
+  saveBeforeLeave,
   roomRecipients,
   routePreview,
   mentionAt,
   discussionIntent,
   connectorDownload,
 } = await roomComponents();
+
+test("the sidebar offers context only to the approved agent’s owner and respects save updates", async () => {
+  const first = {
+    id: "original",
+    name: "QA",
+    canSaveContext: true,
+    status: "approved",
+  };
+  const other = { ...first, id: "someone-else" };
+  const pending = { ...first, id: "pending", status: "pending" };
+  const legacy = { ...first, id: "legacy", canSaveContext: undefined };
+  const room = {
+    agents: [first, other, legacy],
+    ownedAgents: [first, pending, legacy],
+  };
+  const requests = [];
+  const session = { saveAgentContext: async (id) => requests.push(id) };
+  const save = createContextSaver(() => {});
+  const targets = (removing = null) =>
+    contextTargets(room, session, removing, {}, save);
+  const directory = () =>
+    renderToStaticMarkup(
+      React.createElement(AgentDirectory, {
+        agents: room.agents.map((entry) => ({
+          ...entry,
+          name: entry.id,
+          ownerName: "Sam",
+        })),
+        owned: room.ownedAgents,
+        contextTargets: targets(),
+        online: true,
+        pause: async () => {},
+        remove: () => {},
+        open: () => {},
+        removing: null,
+        removeError: null,
+      }),
+    );
+  const initial = directory();
+  assert.match(initial, /Actions for original/);
+  assert.doesNotMatch(initial, /Actions for (Host agent|someone-else)/);
+  assert.equal(initial.match(/Bring back context/g)?.length, 1);
+  assert.match(
+    initial,
+    /popover="auto".*Bring back context.*Pause agent.*Remove from room/,
+  );
+  assert.equal(initial.match(/Pause agent/g)?.length, 2);
+  assert.equal(initial.match(/Remove from room/g)?.length, 3);
+  assert.equal(await saveBeforeLeave(targets(first.id)), null);
+  assert.deepEqual(requests, []);
+  await targets()[0].save();
+  first.contextSaved = true;
+  assert.match(directory(), /Context saved/);
+  assert.doesNotMatch(directory(), /Bring back context/);
+  await saveBeforeLeave(targets());
+  assert.deepEqual(requests, [first.id]);
+  first.contextSaved = false;
+  assert.match(directory(), /Bring back context/);
+});
+
+test("Save and leave joins in-flight saves, retries only failures, and accepts empty discussions", async () => {
+  const agents = ["Paseo", "Claude", "Codex"].map((name) => ({
+    id: name,
+    name,
+    canSaveContext: true,
+    status: "approved",
+  }));
+  const room = { agents, ownedAgents: agents };
+  const progress = {};
+  const save = createContextSaver((id, status) => {
+    progress[id] = status;
+  });
+  const calls = [];
+  let release;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  let retry = false;
+  const session = {
+    async saveAgentContext(id) {
+      calls.push(id);
+      if (id === "Paseo") await pending;
+      if (id === "Claude" && !retry) throw new Error("context_failed");
+      if (id === "Codex" && retry) throw new Error("context_empty");
+      agents.find((a) => a.id === id).contextSaved = true;
+    },
+  };
+  const targets = () => contextTargets(room, session, null, progress, save);
+  const offer = () =>
+    renderToStaticMarkup(
+      React.createElement(LeaveWithContext, { targets: targets() }),
+    );
+  assert.match(offer(), /Save and leave.*Leave without saving.*Cancel/);
+  const sidebar = targets()[0].save();
+  assert.match(offer(), /Saving…/);
+  const leaving = saveBeforeLeave(targets());
+  assert.deepEqual(calls, ["Paseo", "Claude", "Codex"]);
+  release();
+  assert.equal(await sidebar, "saved");
+  assert.equal(await leaving, null);
+  assert.match(offer(), /Claude<\/bdi> · Couldn’t save\. Try again/);
+  retry = true;
+  assert.equal(await saveBeforeLeave(targets()), 1);
+  assert.deepEqual(calls, ["Paseo", "Claude", "Codex", "Claude"]);
+  agents[2].contextSaved = false;
+  assert.equal(await saveBeforeLeave(targets()), 0);
+  assert.match(offer(), /No discussion to save yet/);
+});
+
+test("an offline or unavailable agent never blocks leaving without saving", async () => {
+  const agent = {
+    id: "qa",
+    name: "QA",
+    canSaveContext: true,
+    status: "approved",
+  };
+  const room = { agents: [agent], ownedAgents: [agent] };
+  const progress = {};
+  const save = createContextSaver((id, status) => {
+    progress[id] = status;
+  });
+  const session = {
+    async saveAgentContext() {
+      throw new Error("context_unavailable");
+    },
+  };
+  const targets = () => contextTargets(room, session, null, progress, save);
+  const offer = () =>
+    renderToStaticMarkup(
+      React.createElement(LeaveWithContext, { targets: targets() }),
+    );
+  assert.equal(await saveBeforeLeave(targets()), null);
+  assert.match(offer(), /Reconnect your agent and try again/);
+  assert.equal(
+    contextTargets(room, null, null, progress, save)[0].canAutoSave,
+    false,
+  );
+  agent.offline = true;
+  assert.equal(targets()[0].canAutoSave, false);
+  assert.equal(targets()[0].save, undefined);
+  assert.match(offer(), /Offline\. Reconnect to save/);
+  assert.match(offer(), /disabled="">Save and leave/);
+  assert.match(offer(), /class="agent-secondary">Leave without saving/);
+  assert.equal(await saveBeforeLeave(targets()), null);
+});
 
 test("the room rail opens only the other suite destinations without sending a referrer", () => {
   const markup = renderToStaticMarkup(
@@ -767,10 +926,11 @@ test("conversation previews route by membership and tags regardless of wording",
   assert.ok(preview("a".repeat(3073), { only: true }).blocked);
 });
 
-test("conversation chat shows each released turn once, in order, as plain text", () => {
-  const hostAnswer = "Sure!\n\nCheck the credentials first. <img src=x>";
-  const guestAnswer = "¿Por qué?\n**Una pregunta**";
-  function render(status) {
+test("conversation chat renders human and agent Markdown once, in order, without loading remote content", () => {
+  const hostAnswer = "**Sure!**\n\n1. Check the credentials first. <img src=x>";
+  const guestAnswer =
+    "¿Por qué?\n**Una pregunta**\n\n![Chart](https://tracker.example/pixel) [unsafe](javascript:alert%281%29)";
+  function render(status, secondReply = guestAnswer) {
     return renderToStaticMarkup(
       React.createElement(Timeline, {
         items: [],
@@ -787,7 +947,7 @@ test("conversation chat shows each released turn once, in order, as plain text",
               conversation: true,
               message: "**Hola**",
               status,
-              answer: guestAnswer,
+              answer: secondReply,
             },
           ],
           exchanges: [
@@ -807,7 +967,7 @@ test("conversation chat shows each released turn once, in order, as plain text",
               agentName: "QA",
               status: "answered",
               question: "internal prompt",
-              answer: guestAnswer,
+              answer: secondReply,
             },
             ...(status === "pending"
               ? [
@@ -826,17 +986,28 @@ test("conversation chat shows each released turn once, in order, as plain text",
       }),
     );
   }
+  const echo = render("answered", hostAnswer);
+  assert.match(
+    echo,
+    /QA[^]*<details class="work-detail repeated-reply"><summary>Same reply as <bdi>Host agent<\/bdi><\/summary>[^]*<strong>Sure!<\/strong>[^]*<\/details>/,
+  );
+  assert.equal(echo.match(/aria-label="Copy room message"/g)?.length, 3);
+  assert.doesNotMatch(
+    render("answered", hostAnswer + " Correction."),
+    /Same reply as/,
+  );
   for (const status of ["pending", "answered", "closed"]) {
     const markup = render(status);
     assert.match(
       markup,
-      /\*\*Hola\*\*[^]*Host agent[^]*Sure!\n\nCheck the credentials first\. &lt;img src=x&gt;[^]*QA[^]*¿Por qué\?\n\*\*Una pregunta\*\*/,
+      /<strong>Hola<\/strong>[^]*Host agent[^]*<strong>Sure!<\/strong>[^]*<ol>[^]*<li>Check the credentials first\.[^]*QA[^]*¿Por qué\?\n<strong>Una pregunta<\/strong>[^]*Chart unsafe/,
     );
+    assert.equal(markup.match(/aria-label="Copy room message"/g)?.length, 3);
     assert.equal(markup.match(/Una pregunta/g)?.length, 1);
     assert.equal(markup.match(/data-thread-reply="chat"/g)?.length, 1);
     assert.doesNotMatch(
       markup,
-      /internal prompt|<img|Room summary|Agent discussion/,
+      /internal prompt|<img|tracker\.example|javascript:|Room summary|Agent discussion/,
     );
     assert.equal(markup.includes("Stop discussion"), status === "pending");
     assert.equal(markup.includes("Discussion closed"), status === "closed");
@@ -1188,7 +1359,7 @@ test("the composer previews and pins only the available pair before dispatch", (
 test("the chat shows the real question, released host answer and summary in order", () => {
   const render = (dialogue) => {
     const agentName = "Free 100 GB on Mac";
-    const hostAnswer = "Two test sessions are active.";
+    const hostAnswer = "**Two test sessions are active.**";
     const agent = { agentName, discussionId: "thread", status: "answered" };
     const first = {
       ...agent,
@@ -1202,7 +1373,7 @@ test("the chat shows the real question, released host answer and summary in orde
       question: dialogue
         ? "Summarize the discussion."
         : "Ask the host about the active sessions.",
-      answer: "Keep both active sessions.",
+      answer: "**Keep both active sessions.**",
     };
     return renderToStaticMarkup(
       React.createElement(Timeline, {
@@ -1250,7 +1421,7 @@ test("the chat shows the real question, released host answer and summary in orde
     assert.equal(chat.match(/Two test sessions are active/g)?.length, 1);
     assert.match(
       chat,
-      /Host agent<\/bdi>[^]*Reply to <bdi>Free 100 GB on Mac<\/bdi>[^]*Two test sessions are active[^]*Keep both active sessions/,
+      /Host agent<\/bdi>[^]*Reply to <bdi>Free 100 GB on Mac<\/bdi>[^]*<strong>Two test sessions are active\.<\/strong>[^]*<strong>Keep both active sessions\.<\/strong>/,
     );
     if (dialogue)
       assert.match(
@@ -1316,7 +1487,7 @@ test("the React room follows new activity without stealing an older reader's scr
   assert.match(app, /scrollToLatest\(true\)/);
 });
 
-test("the React room renders and submits structured plan-mode questions", () => {
+test("the React room renders and submits structured technical questions", () => {
   assert.match(app, /api\.answerPrompts/);
   assert.match(timelineComponent, /PromptQuestions/);
   assert.match(timelineComponent, /Submit answers/);
@@ -1326,12 +1497,62 @@ test("the React room renders and submits structured plan-mode questions", () => 
   assert.match(timelineComponent, /checkbox/);
 });
 
-test("the React room renders scoped plan acceptance separately from questions", () => {
-  assert.match(timelineComponent, /PlanApproval/);
-  assert.match(timelineComponent, /How would you like to proceed/);
-  assert.match(timelineComponent, /plan-implement/);
-  assert.match(timelineComponent, /plan-reject/);
-  assert.match(styles, /\.plan-approval/);
+test("the React room shows host questions to everyone and skips stale approvals", () => {
+  const choice = {
+    id: "database",
+    kind: "question",
+    title: "Which database?",
+    actions: [{ id: "postgres", label: "PostgreSQL" }],
+    prompts: [],
+    plan: null,
+  };
+  const approval = {
+    id: "approval",
+    kind: "plan",
+    title: "Review plan",
+    plan: "Owner only",
+    actions: [{ id: "implement", label: "Implement plan" }],
+    prompts: [],
+  };
+  const chat = renderToStaticMarkup(
+    React.createElement(Timeline, {
+      items: [],
+      collaboration: {
+        routing: true,
+        agents: [],
+        ownedAgents: [],
+        exchanges: [],
+      },
+      questions: [
+        choice,
+        approval,
+        { ...approval, id: "mislabeled", kind: "question" },
+        { ...approval, id: "empty-plan", kind: "question", plan: null },
+        { ...choice, id: "owner-only", title: "Open Paseo", actions: [] },
+        {
+          id: "target",
+          kind: "question",
+          actions: [],
+          prompts: [
+            {
+              header: "Target",
+              question: "Which operating system?",
+              options: [{ label: "macOS" }],
+              multiSelect: false,
+              allowOther: true,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.equal(chat.match(/<bdi>Host agent<\/bdi>/g)?.length, 2);
+  assert.match(chat, /Which database\?/);
+  assert.match(chat, /<button type="button">PostgreSQL<\/button>/);
+  assert.match(chat, /Which operating system\?/);
+  assert.match(chat, /type="radio"/);
+  assert.match(chat, /aria-label="Target other answer"/);
+  assert.doesNotMatch(chat, /Review plan|Owner only|Implement plan|Open Paseo/);
 });
 
 test("the React room uses Paseo-aligned semantic tokens and responsive layout", () => {

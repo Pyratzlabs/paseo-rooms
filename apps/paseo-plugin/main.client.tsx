@@ -30,6 +30,8 @@ import {
   revokeShareSessionRpc,
   ROOM_DESCRIPTION_LIMIT,
   ROOM_TITLE_LIMIT,
+  ROOM_NAME_LIMIT,
+  hostNameError,
   shareSessionRpc,
 } from "./share.shared";
 
@@ -67,6 +69,7 @@ const ThemeSchema = z.object({
 
 const InvitationDraft = z.object({
   agentId: z.string(),
+  hostName: z.string().max(ROOM_NAME_LIMIT).default(""),
   title: z.string().max(ROOM_TITLE_LIMIT),
   description: z.string().max(ROOM_DESCRIPTION_LIMIT),
   requestedVersion: z.string().max(32).default(""),
@@ -140,6 +143,7 @@ export function SharePanel({
   // draft, never relay keys, generated URLs or room access credentials.
   const emptyDraft = {
     agentId,
+    hostName: "",
     title: "",
     description: "",
     requestedVersion: "",
@@ -376,12 +380,16 @@ export function SharePanel({
   );
 
   const fallbackTitle = agent?.title?.trim();
+  const hostName = invitationDraft.hostName.trim();
+  const nameError = hostNameError(hostName);
   const handleShare = () => {
+    if (nameError) return;
     if (!normalizedRelayOrigin || !policy || (needsKey && !relayKey)) return;
     const title = invitationDraft.title.trim();
     const description = invitationDraft.description.trim();
     shareMutation.mutate({
       agentId,
+      ...(hostName ? { hostName } : {}),
       ...(title ? { label: title } : {}),
       ...(description ? { description } : {}),
       ...relaySelection,
@@ -393,6 +401,7 @@ export function SharePanel({
   };
 
   const shareDisabled =
+    Boolean(nameError) ||
     update.installing ||
     !normalizedRelayOrigin ||
     !policy ||
@@ -450,9 +459,29 @@ export function SharePanel({
             Create an invitation
           </Text>
           <Text style={styles.detail}>
-            Invite a teammate or client to follow this conversation and respond
-            in their browser.
+            Anyone with the link can read the conversation, chat and answer
+            questions. Only you can approve plans and tool access in Paseo.
           </Text>
+        </View>
+        <View style={styles.heading}>
+          <Text style={styles.label}>Your name (optional)</Text>
+          <TextInput
+            accessibilityLabel="Your name (optional)"
+            editable={!shareMutation.isPending}
+            maxLength={ROOM_NAME_LIMIT}
+            onChangeText={(hostName) =>
+              setInvitationDraft({ ...invitationDraft, hostName })
+            }
+            placeholder="Host"
+            placeholderTextColor={colors.foregroundMuted}
+            style={styles.input}
+            value={invitationDraft.hostName}
+          />
+          {nameError ? (
+            <Text accessibilityRole="alert" style={styles.dangerText}>
+              {nameError}
+            </Text>
+          ) : null}
         </View>
         <View style={styles.heading}>
           <Text style={styles.label}>Room title (optional)</Text>
@@ -805,6 +834,9 @@ export function SharePanel({
           return (
             <View key={room.token} style={styles.card}>
               <Text style={styles.label}>{room.label}</Text>
+              {room.hostName ? (
+                <Text style={styles.detail}>Hosted by {room.hostName}</Text>
+              ) : null}
               {room.description ? (
                 <Text style={styles.detail}>{room.description}</Text>
               ) : null}
@@ -831,7 +863,9 @@ export function SharePanel({
               {confirmingToken === room.token ? (
                 <View style={styles.section}>
                   <Text style={styles.detail}>
-                    Anyone using this link will lose access.
+                    This ends the room and revokes access for everyone.
+                    Connected guest agents that support saving will take their
+                    discussion back to their original chats.
                   </Text>
                   <View style={styles.row}>
                     <Pressable
@@ -869,7 +903,7 @@ export function SharePanel({
               ) : (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Revoke link for ${room.label}`}
+                  accessibilityLabel={`End room and revoke link for ${room.label}`}
                   disabled={revokeMutation.isPending}
                   onPress={() => setConfirmingToken(room.token)}
                   style={({ pressed }) => [
@@ -878,7 +912,9 @@ export function SharePanel({
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text style={styles.dangerText}>Revoke link</Text>
+                  <Text style={styles.dangerText}>
+                    Revoke link and end room
+                  </Text>
                 </Pressable>
               )}
             </View>

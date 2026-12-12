@@ -31,6 +31,7 @@ interface LocalConsultation {
   pairingCode?: string;
   status: "connecting" | "pending" | "approved" | "disconnected";
   reconnecting?: boolean;
+  recap?: "saved" | "failed";
   error?: string;
   questions: Question[];
 }
@@ -185,6 +186,7 @@ export async function attachConsultation(
   body: Record<string, unknown>,
   defaultRelay: string,
   createEngine = createConsultationEngine,
+  connect = connectAgentChannel,
 ) {
   const {
     name: alias,
@@ -233,7 +235,7 @@ export async function attachConsultation(
       fail("disconnected");
     }
     entry.engine = engine;
-    const channel = await connectAgentChannel(
+    const channel = await connect(
       invitation,
       entry.view.name,
       entry.view.ownerName,
@@ -249,6 +251,20 @@ export async function attachConsultation(
         },
         question(questionId, text, by, peers, context) {
           void receiveQuestion(entry, questionId, text, by, peers, context);
+        },
+        async saveContext(text) {
+          // The local join chose both the private session and the pinned
+          // room. Let an accepted final write finish even after disconnect.
+          try {
+            await engine.save(text, {
+              routeId: invitation.routeId,
+              hostPublicKey: invitation.key,
+            });
+            entry.view.recap = "saved";
+          } catch (error) {
+            entry.view.recap = "failed";
+            throw error;
+          }
         },
         cancel(questionId) {
           cancel(entry, questionId);

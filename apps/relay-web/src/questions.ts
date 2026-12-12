@@ -1,11 +1,11 @@
 export interface RoomQuestion {
   id: string;
-  kind: "question" | "plan";
+  kind: "question";
   title: string | null;
   description: string | null;
   actions: Array<{ id: string; label: string }>;
   prompts: RoomQuestionPrompt[];
-  plan: string | null;
+  plan: null;
 }
 
 export interface RoomQuestionPrompt {
@@ -28,25 +28,8 @@ export interface RoomQuestionResponse {
   }>;
 }
 
-interface PermissionAction {
-  id?: unknown;
-  label?: unknown;
-  behavior?: unknown;
-}
-interface QuestionPrompt {
-  question?: unknown;
-  header?: unknown;
-  options?: unknown;
-  multiSelect?: unknown;
-  isOther?: unknown;
-  allowOther?: unknown;
-  allowEmpty?: unknown;
-  placeholder?: unknown;
-  dismissLabel?: unknown;
-  isSecret?: unknown;
-}
 interface PermissionRequest {
-  id?: unknown;
+  id: string;
   kind?: unknown;
   name?: unknown;
   provider?: unknown;
@@ -61,52 +44,118 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-function projectActions(
-  actions: unknown,
-): Array<{ id: string; label: string }> {
-  if (!Array.isArray(actions)) return [];
-  return actions.flatMap((action: PermissionAction) =>
-    isRecord(action) &&
-    typeof action.id === "string" &&
-    action.id &&
-    typeof action.label === "string" &&
-    action.label &&
-    (action.behavior === "allow" || action.behavior === "deny") &&
-    actions.filter((candidate: PermissionAction) => candidate?.id === action.id)
-      .length === 1
-      ? [{ id: action.id, label: action.label }]
-      : [],
-  );
-}
+// Only adapters whose payload represents a question can use this channel.
+// A mislabeled plan, MCP request or tool must not become an approval.
+const questionNames = new Set([
+  "AskUserQuestion",
+  "request_user_input",
+  "request_user_input_async",
+  "question",
+  "ask",
+  "ask_user",
+  "ask_user_question",
+  "MockQuestions",
+  "Pi ask_user_question",
+  "Pi ask_user",
+  "Pi select",
+  "Pi input",
+  "Pi editor",
+  "OMP ask",
+  "OMP select",
+  "OMP input",
+  "OMP editor",
+]);
+const approvalActions = new Set([
+  "implement",
+  "implement_resume",
+  "dismiss",
+  "reject",
+  "approve",
+  "always",
+  "once",
+  "allow",
+  "deny",
+  "allow_once",
+  "allow_always",
+]);
 
-function projectExitPlanActions(
-  actions: unknown,
-  dismissId: "reject" | "dismiss",
-): Array<{ id: string; label: string }> {
-  if (!Array.isArray(actions)) return [];
-  const required = [
-    { id: dismissId, behavior: "deny" },
-    { id: "implement", behavior: "allow" },
-  ];
-  return required.flatMap((expected) => {
-    const matches = actions.filter(
-      (candidate: PermissionAction) => candidate?.id === expected.id,
-    );
-    if (matches.length !== 1) return [];
-    const action = matches[0];
-    if (action.behavior !== expected.behavior) return [];
-    return typeof action?.label === "string" && action.label
-      ? [{ id: expected.id, label: action.label }]
-      : [];
-  });
-}
-
-function isOmpForm(request: PermissionRequest): boolean {
+function markedSecret(value: Record<string, unknown>) {
   return (
-    request.provider === "omp" &&
-    isRecord(request.metadata) &&
-    request.metadata.extensionUiMethod === "form"
+    (value.isSecret !== undefined && value.isSecret !== false) ||
+    value.secret === true
   );
+}
+
+function isQuestion(value: unknown): value is PermissionRequest {
+  if (
+    !isRecord(value) ||
+    value.kind !== "question" ||
+    typeof value.id !== "string" ||
+    !value.id.trim() ||
+    (value.name !== undefined &&
+      (typeof value.name !== "string" || !questionNames.has(value.name))) ||
+    value.mcp !== undefined ||
+    (value.detail !== undefined &&
+      (!isRecord(value.detail) ||
+        (value.detail.type !== undefined &&
+          value.detail.type !== "plain_text"))) ||
+    (value.suggestions !== undefined &&
+      (!Array.isArray(value.suggestions) || value.suggestions.length)) ||
+    (value.actions !== undefined && !Array.isArray(value.actions))
+  )
+    return false;
+  for (const fields of [value, value.input, value.metadata]) {
+    if (fields === undefined) continue;
+    if (
+      !isRecord(fields) ||
+      markedSecret(fields) ||
+      fields.extensionUiMethod === "confirm" ||
+      fields.extensionUiMethod === "form" ||
+      [
+        "plan",
+        "planText",
+        "planFilePath",
+        "command",
+        "mode",
+        "tool",
+        "permissions",
+        "updatedPermissions",
+      ].some((key) => Object.hasOwn(fields, key))
+    )
+      return false;
+  }
+  return (
+    !Array.isArray(value.actions) ||
+    value.actions.every(
+      (action) =>
+        isRecord(action) &&
+        !markedSecret(action) &&
+        action.intent === undefined &&
+        typeof action.id === "string" &&
+        !approvalActions.has(action.id.trim().toLowerCase()),
+    )
+  );
+}
+
+function projectActions(actions: unknown): RoomQuestion["actions"] {
+  if (!Array.isArray(actions)) return [];
+  const choices: RoomQuestion["actions"] = [];
+  const ids = new Set<string>();
+  for (const action of actions) {
+    if (
+      !isRecord(action) ||
+      typeof action.id !== "string" ||
+      !action.id.trim() ||
+      ids.has(action.id) ||
+      typeof action.label !== "string" ||
+      !action.label.trim() ||
+      (action.behavior !== "allow" && action.behavior !== "deny")
+    )
+      return [];
+    ids.add(action.id);
+    choices.push({ id: action.id, label: action.label });
+  }
+  return choices;
 }
 
 function isClaudeQuestion(request: PermissionRequest): boolean {
@@ -151,9 +200,7 @@ function projectPrompts(request: PermissionRequest): {
   openCodeValues: Map<string, string> | null;
 } | null {
   const input = request.input;
-  // OMP's normalized HTML form frontloads defaults as options and loses field types.
-  if (isOmpForm(request) || !isRecord(input) || !Array.isArray(input.questions))
-    return null;
+  if (!isRecord(input) || !Array.isArray(input.questions)) return null;
   const openCodeV2 =
     request.provider === "opencode" && !answerDelimiter(request, false);
   // OpenCode 0.20 v2 exposes field titles, but not the keys it checks first.
@@ -165,23 +212,31 @@ function projectPrompts(request: PermissionRequest): {
     typeof request.id === "string" && request.id.startsWith("elicitation:");
   const prompts: RoomQuestionPrompt[] = [];
   const keys = new Set<string>();
-  for (const value of input.questions) {
-    const prompt = value as QuestionPrompt;
+  for (const prompt of input.questions) {
     if (
       !isRecord(prompt) ||
       typeof prompt.question !== "string" ||
-      !prompt.question ||
+      !prompt.question.trim() ||
       typeof prompt.header !== "string" ||
-      !prompt.header ||
+      !prompt.header.trim() ||
       (prompt.options !== undefined && !Array.isArray(prompt.options))
     )
       return null;
     // Codex can include entered answers in its timeline. A room shares the
     // timeline with all guests even when the channel itself is encrypted.
-    if (prompt.isSecret === true) return null;
+    if (
+      markedSecret(prompt) ||
+      ["multiSelect", "isOther", "allowOther", "allowEmpty"].some(
+        (key) => prompt[key] !== undefined && typeof prompt[key] !== "boolean",
+      )
+    )
+      return null;
     const rawOptions = (prompt.options ?? []) as unknown[];
     const options = rawOptions.flatMap((option) =>
-      isRecord(option) && typeof option.label === "string" && option.label
+      isRecord(option) &&
+      !markedSecret(option) &&
+      typeof option.label === "string" &&
+      option.label.trim()
         ? [
             {
               label: option.label,
@@ -280,51 +335,19 @@ function answerKey(
 }
 
 /** Project exactly the safe, collaborator-answerable part of a Paseo request. */
-export function projectRoomQuestion(
-  request: PermissionRequest,
-): RoomQuestion | null {
-  if (typeof request.id !== "string" || !request.id) return null;
-  if (
-    request.kind === "plan" &&
-    (request.name === "ExitPlanMode" || request.name === "CodexPlanApproval")
-  ) {
-    const plan =
-      request.input && typeof request.input === "object"
-        ? (request.input as { plan?: unknown }).plan
-        : null;
-    const actions = projectExitPlanActions(
-      request.actions,
-      request.name === "CodexPlanApproval" ? "dismiss" : "reject",
-    );
-    if (typeof plan !== "string" || !plan.trim() || actions.length !== 2)
-      return null;
-    return {
-      id: request.id,
-      kind: "plan",
-      title: "Plan",
-      description: null,
-      actions,
-      prompts: [],
-      plan,
-    };
-  }
-  if (request.kind !== "question") return null;
+export function projectRoomQuestion(request: unknown): RoomQuestion | null {
+  if (!isQuestion(request)) return null;
   const structured =
     isRecord(request.input) && Object.hasOwn(request.input, "questions");
-  const actions =
-    structured || isOmpForm(request) ? [] : projectActions(request.actions);
-  const prompts = projectPrompts(request)?.prompts ?? [];
-  const hostOnly = !prompts.length && !actions.length;
+  const actions = structured ? [] : projectActions(request.actions);
+  const prompts = structured ? (projectPrompts(request)?.prompts ?? []) : [];
+  if (!prompts.length && !actions.length) return null;
   return {
     id: request.id,
     kind: "question",
-    title:
-      !hostOnly && typeof request.title === "string" ? request.title : null,
-    description: hostOnly
-      ? "This question needs to be answered in Paseo."
-      : typeof request.description === "string"
-        ? request.description
-        : null,
+    title: typeof request.title === "string" ? request.title : null,
+    description:
+      typeof request.description === "string" ? request.description : null,
     actions,
     prompts,
     plan: null,
@@ -352,7 +375,7 @@ export function roomQuestionActionBehavior(
   )
     return null;
   const action = request.actions.find(
-    (candidate: PermissionAction) => candidate?.id === actionId,
+    (candidate) => candidate?.id === actionId,
   );
   return action?.behavior === "deny"
     ? "deny"
@@ -369,10 +392,14 @@ export function buildRoomQuestionUpdatedInput(
   request: PermissionRequest,
   response: unknown,
 ): Record<string, unknown> | null {
-  if (request.kind !== "question") return null;
-  const projected = projectPrompts(request);
-  if (!projected?.prompts.length || !response || typeof response !== "object")
+  if (
+    !isQuestion(request) ||
+    !isRecord(response) ||
+    Object.keys(response).some((key) => key !== "answers")
+  )
     return null;
+  const projected = projectPrompts(request);
+  if (!projected?.prompts.length) return null;
   const { prompts, openCodeValues } = projected;
   const answers = (response as Partial<RoomQuestionResponse>).answers;
   if (!Array.isArray(answers) || answers.length !== prompts.length) return null;
@@ -384,7 +411,10 @@ export function buildRoomQuestionUpdatedInput(
       (candidate) => candidate?.questionIndex === index,
     );
     if (
-      !answer ||
+      !isRecord(answer) ||
+      Object.keys(answer).some(
+        (key) => !["questionIndex", "optionLabels", "other"].includes(key),
+      ) ||
       !Number.isSafeInteger(answer.questionIndex) ||
       !Array.isArray(answer.optionLabels) ||
       !answer.optionLabels.every((label) => typeof label === "string") ||
@@ -392,6 +422,7 @@ export function buildRoomQuestionUpdatedInput(
     )
       return null;
     const optionLabels = [...new Set(answer.optionLabels)];
+    if (optionLabels.length !== answer.optionLabels.length) return null;
     const known = new Set(prompt.options.map((option) => option.label));
     if (!optionLabels.every((label) => known.has(label))) return null;
     const other = typeof answer.other === "string" ? answer.other.trim() : "";
@@ -415,11 +446,6 @@ export function buildRoomQuestionUpdatedInput(
     }
   }
 
-  if (
-    !request.input ||
-    typeof request.input !== "object" ||
-    Array.isArray(request.input)
-  )
-    return null;
-  return { ...(request.input as Record<string, unknown>), answers: answerMap };
+  if (!isRecord(request.input)) return null;
+  return { ...request.input, answers: answerMap };
 }

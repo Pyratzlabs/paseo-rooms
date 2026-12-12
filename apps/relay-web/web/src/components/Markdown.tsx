@@ -12,11 +12,17 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
+          // A room message must never trigger an image request on a reader’s
+          // device. Encrypted attachments use the separate RoomImage path.
+          img: ({ alt }) => alt || "[Image]",
+          a: ({ children, href }) =>
+            href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            ) : (
+              children
+            ),
           table: ({ children }) => (
             <div
               className="markdown-table"

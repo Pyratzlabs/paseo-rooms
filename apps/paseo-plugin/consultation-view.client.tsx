@@ -81,7 +81,19 @@ export function ConnectionCard({
           {connection.pairingCode}
         </Detail>
       )}
-      {Boolean(connection.error) && (
+      {connection.recap === "saved" && (
+        <Detail colors={colors}>
+          Saved a private recap to {sourceTitle}. Ask your agent to pick up
+          where you left off in the room.
+        </Detail>
+      )}
+      {connection.recap === "failed" && (
+        <Detail colors={colors} error>
+          Couldn’t save the latest recap to {sourceTitle}. Check the session and
+          available space in Saved room notes.
+        </Detail>
+      )}
+      {!connection.recap && Boolean(connection.error) && (
         <Detail colors={colors} error>
           {connection.error}
         </Detail>

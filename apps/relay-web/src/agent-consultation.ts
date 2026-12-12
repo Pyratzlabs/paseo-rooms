@@ -57,13 +57,20 @@ export async function listConsultationExcerpts(
   return excerpts;
 }
 
+// A manual selection is immutable. A recap has one replaceable slot for
+// this source session and the room pinned by the locally accepted invitation.
+type NoteTarget = string | { routeId: string; hostPublicKey: string };
 const pendingNoteWrites = new Map<string, Promise<void>>();
 
 async function persistNote(
   source: PaseoAgentHandle,
   text: string,
-  operationId: string,
+  target: NoteTarget,
 ): Promise<void> {
+  const recap = typeof target !== "string";
+  const operationId = recap
+    ? JSON.stringify(["room-recap-v1", target.routeId, target.hostPublicKey])
+    : target;
   const key =
     ROOM_NOTE_PREFIX + createHash("sha256").update(operationId).digest("hex");
   const snapshot = (await source.refresh())?.agent;
@@ -72,11 +79,12 @@ async function persistNote(
   const notes = listSavedRoomNotes(snapshot.metadata);
   const previous = notes.find((note) => note.id === key);
   if (previous?.text === text) return;
-  if (previous)
+  if (previous && (!recap || previous.kind !== "recap"))
     throw new Error("This note was already saved with different text.");
+  const others = notes.filter((note) => note.id !== key);
   if (
-    notes.length >= ROOM_NOTE_COUNT ||
-    notes.reduce(
+    others.length >= ROOM_NOTE_COUNT ||
+    others.reduce(
       (total, note) => total + Buffer.byteLength(note.text),
       Buffer.byteLength(text),
     ) >
@@ -84,28 +92,31 @@ async function persistNote(
   ) {
     throw new Error("This session's room notes are full.");
   }
-  // Per-operation keys prevent a partial retry or another writer from replacing all notes.
+  // Only update this note. Neither credentials nor routing identifiers enter metadata.
   await source.setMetadata({
-    [key]: { text, savedAt: new Date().toISOString() },
+    [key]: {
+      text,
+      savedAt: new Date().toISOString(),
+      ...(recap && { kind: "recap" }),
+    },
   });
 }
 
 async function saveNote(
   source: PaseoAgentHandle,
   text: string,
-  operationId: string,
+  target: NoteTarget,
 ): Promise<void> {
   if (
     !text.trim() ||
     text.length > ROOM_NOTE_LENGTH ||
-    !operationId ||
-    operationId.length > 512
+    (typeof target === "string" && (!target || target.length > 512))
   )
     throw new Error("Select a room message to save.");
   const previous = pendingNoteWrites.get(source.id) ?? Promise.resolve();
   const queued = previous
     .catch(() => {})
-    .then(() => persistNote(source, text, operationId));
+    .then(() => persistNote(source, text, target));
   pendingNoteWrites.set(source.id, queued);
   try {
     await queued;
@@ -144,7 +155,12 @@ export async function createConsultationEngine(
     throw new Error("Room notes are too long.");
   const source = await deps.getAgent(sourceAgentId);
   const snapshot = (await source.refresh())?.agent;
-  if (!snapshot || snapshot.id !== sourceAgentId || snapshot.archivedAt)
+  if (
+    !snapshot ||
+    source.id !== sourceAgentId ||
+    snapshot.id !== sourceAgentId ||
+    snapshot.archivedAt
+  )
     throw new Error("This Paseo session is unavailable.");
   const route = useModel
     ? modelRoute(snapshot.provider, snapshot.model, deps.env)
@@ -152,8 +168,8 @@ export async function createConsultationEngine(
   return {
     ...createRoomResponder(approvedNotes, route, deps.request),
     /** Saving is local, survives disconnection and never dispatches a model turn. */
-    save(text: string, operationId: string = randomUUID()): Promise<void> {
-      return saveNote(source, text, operationId);
+    save(text: string, target: NoteTarget = randomUUID()): Promise<void> {
+      return saveNote(source, text, target);
     },
   };
 }

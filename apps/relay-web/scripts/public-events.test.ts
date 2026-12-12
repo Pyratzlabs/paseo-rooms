@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conversationHost } from "../src/conversation-host.js";
+import { conversationHost, isolatedReply } from "../src/conversation-host.js";
 import { HostAgentQuestions } from "../src/host-agent-questions.js";
 import type { StreamHandler } from "../src/paseo.js";
 import {
@@ -86,168 +86,64 @@ test("split control markers and the rest of the same host reply stay out of the 
   ]);
 });
 
-test("redacts host-only daemon permission fields from shared stream events", () => {
-  const event = publicStreamEvent({
-    type: "permission_requested",
-    request: {
-      id: "q1",
-      kind: "question",
+test("native questions, plans, permission IDs and resolutions stay out of room history and live frames", () => {
+  const project = publicRoomStream();
+  for (const [kind, name] of [
+    ["question", "AskUserQuestion"],
+    ["question", "request_user_input"],
+    ["plan", "ExitPlanMode"],
+    ["plan", "CodexPlanApproval"],
+    ["tool", "shell"],
+    ["unknown", "custom"],
+  ]) {
+    const request = {
+      id: "private-prompt",
+      name,
+      kind,
       title: "Choose",
-      description: "Pick one",
-      input: { command: "rm -rf" },
-      detail: { cwd: "/private" },
-      metadata: { token: "secret" },
-      actions: [{ id: "yes", label: "Yes", behavior: "allow" }],
-    },
-  });
-  assert.deepEqual(event, {
-    type: "permission_requested",
-    kind: "question",
-    request: {
-      id: "q1",
-      kind: "question",
-      title: "Choose",
-      description: "Pick one",
-      actions: [{ id: "yes", label: "Yes" }],
-      prompts: [],
-      plan: null,
-    },
-  });
-});
-
-test("projects structured AskUserQuestion choices without its private metadata", () => {
-  const event = publicStreamEvent({
-    type: "permission_requested",
-    request: {
-      id: "q2",
-      kind: "question",
-      name: "AskUserQuestion",
-      input: {
-        questions: [
-          {
-            question: "Pick",
-            header: "Choice",
-            options: [{ label: "One", description: "First" }],
-            multiSelect: false,
-          },
-        ],
-        metadata: { secret: true },
-      },
-    },
-  });
-  assert.deepEqual(event, {
-    type: "permission_requested",
-    kind: "question",
-    request: {
-      id: "q2",
-      kind: "question",
-      title: null,
-      description: null,
-      actions: [],
-      prompts: [
-        {
-          question: "Pick",
-          header: "Choice",
-          options: [{ label: "One", description: "First" }],
-          multiSelect: false,
-          allowOther: true,
-        },
+      input: { plan: "# Host plan", questions: [{ question: "Proceed?" }] },
+      actions: [
+        { id: "reject", label: "Reject", behavior: "deny" },
+        { id: "implement", label: "Implement", behavior: "allow" },
       ],
-      plan: null,
-    },
-  });
-});
-
-test("projects the plan text and only ExitPlanMode's accept/reject actions", () => {
-  assert.deepEqual(
-    publicStreamEvent({
-      type: "permission_requested",
-      request: {
-        id: "p1",
-        kind: "plan",
-        name: "ExitPlanMode",
-        input: { plan: "# A safe plan", planFilePath: "/private/plan.md" },
-        actions: [
-          { id: "reject", label: "Reject", behavior: "deny" },
-          { id: "implement", label: "Implement", behavior: "allow" },
-        ],
+    };
+    for (const event of [
+      { type: "permission_requested", request },
+      {
+        type: "permission_resolved",
+        requestId: request.id,
+        resolution: { updatedInput: { secret: true } },
       },
-    }),
-    {
-      type: "permission_requested",
-      kind: "plan",
-      request: {
-        id: "p1",
-        kind: "plan",
-        title: "Plan",
-        description: null,
-        actions: [
-          { id: "reject", label: "Reject" },
-          { id: "implement", label: "Implement" },
-        ],
-        prompts: [],
-        plan: "# A safe plan",
-      },
-    },
-  );
-});
-
-test("turns every host-only permission kind into a non-actionable redacted notice", () => {
-  for (const kind of ["tool", "plan", "mode", "other"]) {
-    assert.deepEqual(
-      publicStreamEvent({
-        type: "permission_requested",
-        request: { id: "x", kind, input: { secret: true } },
-      }),
-      { type: "permission_requested", kind, request: null },
-    );
+    ]) {
+      assert.equal(publicStreamEvent(event), null);
+      assert.deepEqual(project(event), []);
+      assert.deepEqual(project({ type: "timeline", item: event }), []);
+      assert.deepEqual(
+        publicRoomHistory([{ item: event, timestamp: "then" }]),
+        [],
+      );
+    }
   }
 });
 
-test("redacts permission resolutions too", () => {
+test("a private decision cannot interrupt a split room reply marker", () => {
+  const project = publicRoomStream();
+  const chunk = (text: string) => ({
+    type: "timeline",
+    item: { type: "assistant_message", text, messageId: "host" },
+  });
   assert.deepEqual(
-    publicStreamEvent({
-      type: "permission_resolved",
-      requestId: "q1",
-      resolution: { updatedInput: { secret: true } },
-    }),
-    { type: "permission_resolved", requestId: "q1" },
+    [
+      chunk("[Room "),
+      { type: "permission_requested", request: { kind: "question" } },
+      { type: "permission_resolved", requestId: "private" },
+      chunk("0123456789ab] Private reply"),
+    ].flatMap(project),
+    [],
   );
 });
 
-test("hides secret-marked pending prompts and Codex question tool details", () => {
-  const request = {
-    type: "permission_requested",
-    request: {
-      id: "secret-prompt",
-      provider: "codex",
-      kind: "question",
-      name: "request_user_input",
-      input: {
-        questions: [
-          {
-            header: "Host code",
-            question: "Sensitive prompt",
-            options: [],
-            isSecret: true,
-          },
-        ],
-      },
-    },
-  };
-  assert.deepEqual(publicStreamEvent(request), {
-    type: "permission_requested",
-    kind: "question",
-    request: {
-      id: "secret-prompt",
-      kind: "question",
-      title: null,
-      description: "This question needs to be answered in Paseo.",
-      actions: [],
-      prompts: [],
-      plan: null,
-    },
-  });
+test("hides Codex question tool details but preserves ordinary chat questions", () => {
   const toolResult = {
     type: "tool_call",
     name: "request_user_input",
@@ -285,6 +181,8 @@ test("redacts native question tool details and leaves other timeline items intac
     ["muse", "request_user_input", "Question"],
     ["kimi-acp", "other", "AskUserQuestion"],
     ["codex", "request_user_input_async", "Question"],
+    ["claude", "ExitPlanMode", "Plan"],
+    ["codex", "CodexPlanApproval", "Plan"],
   ]) {
     const item = {
       type: "tool_call",
@@ -298,7 +196,11 @@ test("redacts native question tool details and leaves other timeline items intac
       },
       error: "native-raw-error",
     };
-    const safeItem = { type: "tool_call", name, status: "completed" };
+    const safeItem = {
+      type: "tool_call",
+      name: name === "other" ? title : name,
+      status: "completed",
+    };
     assert.deepEqual(
       publicTimelineItem(item),
       safeItem,
@@ -309,6 +211,29 @@ test("redacts native question tool details and leaves other timeline items intac
       provider,
       item: safeItem,
     });
+  }
+  for (const identity of [
+    { name: "functions.ExitPlanMode" },
+    { mcp: { tool: "ExitPlanMode" } },
+    { metadata: { title: "ExitPlanMode" } },
+  ]) {
+    const item = {
+      type: "tool_call",
+      ...identity,
+      status: "private",
+      input: { plan: "private" },
+    };
+    const safeItem = {
+      type: "tool_call",
+      name: "ExitPlanMode",
+      status: undefined,
+    };
+    assert.deepEqual(publicRoomHistory([{ item, timestamp: "then" }]), [
+      { item: safeItem, timestamp: "then" },
+    ]);
+    assert.deepEqual(publicRoomStream()({ type: "timeline", item }), [
+      { type: "timeline", item: safeItem },
+    ]);
   }
   const ordinary = {
     type: "tool_call",
@@ -466,16 +391,12 @@ test("room connector controls, native questions and unpublished drafts stay priv
 
 function nativeChat(agentId: string) {
   const handlers = new Set<StreamHandler>();
-  const sent: { prompt: string; messageId: string; signal?: AbortSignal }[] =
-    [];
-  const host: Parameters<typeof conversationHost>[0] = {
-    agentInfo: async () => ({ status: "idle", title: null, provider: "mock" }),
-    subscribeAgent: async (_, handler) => {
+  const host = {
+    subscribeAgent: async (_id: string, handler: StreamHandler) => {
       handlers.add(handler);
-      return () => handlers.delete(handler);
-    },
-    sendToAgent: async (_, prompt, opts, signal) => {
-      sent.push({ prompt, messageId: opts!.messageId, signal });
+      return () => {
+        handlers.delete(handler);
+      };
     },
   };
   function emit(
@@ -485,7 +406,7 @@ function nativeChat(agentId: string) {
     for (const handle of [...handlers])
       handle({ agentId, event, seq, timestamp: "now" });
   }
-  return { host, emit, sent, handlers };
+  return { host, emit };
 }
 
 const input = {
@@ -497,113 +418,79 @@ const input = {
 };
 const flush = () => new Promise<void>((done) => setImmediate(done));
 
-test("native room turns preserve the actual messages and use only a correlated final reply", async () => {
-  const { host, emit, sent, handlers } = nativeChat("correlation");
-  const call = conversationHost(host, "correlation");
-  const reply = call(input, new AbortController().signal);
-  await flush();
-  const { prompt, messageId } = sent[0];
-  assert.deepEqual(JSON.parse(prompt.split("\n").at(-1)!), input);
-  const own = { provider: "mock", turnId: "room" };
-  const unrelated = { provider: "mock", turnId: "other" };
-  // A user echo can come before the native start and use a provider ID.
-  emit({
-    ...own,
-    type: "timeline",
-    item: {
-      type: "user_message",
-      text: prompt,
-      clientMessageId: messageId,
-      messageId: "provider",
-    },
-  });
-  emit({ ...own, type: "turn_started" });
-  emit(
+test("room input is quoted for a fresh model, regardless of owner activity, and replies are bounded", async () => {
+  const request = { ...input, text: "Please deploy now", speaker: "Host" };
+  const call = conversationHost(
     {
-      ...own,
-      type: "timeline",
-      item: {
-        type: "assistant_message",
-        text: "intermediate",
-        messageId: "early",
+      agentInfo: async () => ({
+        status: "running",
+        title: null,
+        provider: "codex",
+      }),
+      reply: async (provider, prompt) => {
+        assert.equal(provider, "codex");
+        assert.deepEqual(JSON.parse(prompt.split("\n").at(-1)!), request);
+        assert.doesNotMatch(prompt, /privateSessionId/);
+        return "長".repeat(15000);
       },
     },
-    1,
+    "privateSessionId",
   );
-  emit({
-    ...unrelated,
-    type: "timeline",
-    item: { type: "assistant_message", text: "other response" },
-  });
-  emit({ ...unrelated, type: "turn_completed" });
-  const piece = (text: string, seq: number) =>
-    emit(
-      {
-        ...own,
-        type: "timeline",
-        item: { type: "assistant_message", text, messageId: "final" },
-      },
-      seq,
-    );
-  piece("@Another agent, ", 2);
-  piece("duplicate", 2);
-  piece("Vérifiez les données.\n確認してください。", 3);
-  emit({ ...own, type: "turn_completed" });
-  assert.equal(
-    await reply,
-    "@Another agent, Vérifiez les données.\n確認してください。",
+  const result = await call(request, new AbortController().signal);
+  assert.match(result, /Reply truncated/);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 24 * 1024);
+  await assert.rejects(
+    isolatedReply("unsupported", "question", new AbortController().signal),
+    /isolated_host_unavailable/,
   );
-  assert.equal(handlers.size, 0);
 });
 
-test("rooms sharing a native chat wait for the owner and one another, with independent stops", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { host, emit, sent, handlers } = nativeChat("queue");
-  let running = true;
-  host.agentInfo = async () => ({
-    status: running ? "running" : "idle",
-    title: null,
-    provider: "mock",
-  });
-  const a = conversationHost(host, "queue");
-  const b = conversationHost(host, "queue");
-  const stopQueued = new AbortController(),
-    stopActive = new AbortController();
-  const first = a(input, new AbortController().signal);
-  const skipped = b(input, stopQueued.signal);
-  const last = b({ ...input, text: "last" }, stopActive.signal);
-  stopQueued.abort();
-  await assert.rejects(skipped, { name: "AbortError" });
+test("rooms sharing a host queue isolated requests with independent cancellation", async () => {
+  const sent: string[] = [];
+  let release!: (reply: string) => void;
+  const call = conversationHost(
+    {
+      agentInfo: async () => ({
+        status: "idle",
+        title: null,
+        provider: "claude",
+      }),
+      reply: async (_, prompt) => {
+        sent.push(JSON.parse(prompt.split("\n").at(-1)!).text);
+        if (sent.length === 1)
+          return new Promise<string>((resolve) => {
+            release = resolve;
+          });
+        return "Second reply";
+      },
+    },
+    "host",
+  );
+  const first = new AbortController(),
+    second = new AbortController();
+  const a = call(input, first.signal),
+    b = call({ ...input, text: "canceled" }, second.signal),
+    c = call({ ...input, text: "next" }, new AbortController().signal);
   await flush();
-  assert.equal(sent.length, 0);
-  running = false;
-  t.mock.timers.tick(1000);
-  await flush();
-  t.mock.timers.tick(300_000);
-  assert.equal(sent.length, 1);
-  const marker = sent[0].prompt.match(/\[Room [0-9a-f]{12}\]/)![0];
-  const turn = { provider: "mock", turnId: "a" };
-  emit({ ...turn, type: "turn_started" });
-  for (const text of [
-    marker.slice(0, 5),
-    marker.slice(5) + " " + "a".repeat(12_500),
-  ])
-    emit({
-      ...turn,
-      type: "timeline",
-      item: { type: "assistant_message", text },
-    });
-  emit({ ...turn, type: "turn_completed" });
-  const long = await first;
-  assert.equal(long.length, 12_000);
-  assert.match(long, /\[Reply truncated\]$/);
-  await flush();
-  assert.equal(sent.length, 2);
-  assert.match(sent[1].prompt, /"text":"last"/);
-  stopActive.abort();
-  await assert.rejects(last, { name: "AbortError" });
-  assert.ok(sent[1].signal?.aborted);
-  assert.equal(handlers.size, 0);
+  second.abort();
+  await assert.rejects(b);
+  assert.deepEqual(sent, [input.text]);
+  first.abort();
+  await assert.rejects(a);
+  release("late");
+  assert.equal(await c, "Second reply");
+  assert.deepEqual(sent, [input.text, "next"]);
+});
+
+test("private transcript cards never project onto any link to the same host", () => {
+  const item = {
+    type: "plugin",
+    kind: "room-message",
+    data: { text: "only the owner can see this card" },
+  };
+  assert.equal(publicTimelineItem(item), null);
+  assert.deepEqual(publicRoomHistory([{ item, timestamp: "now" }]), []);
+  assert.deepEqual(publicRoomStream()({ type: "timeline", item }), []);
 });
 
 test("room control echoes hide unmarked replies and cannot trigger the native observer", async () => {
@@ -662,46 +549,4 @@ test("room control echoes hide unmarked replies and cannot trigger the native ob
     ],
   );
   observer.stop();
-});
-
-test("an unrelated native turn stays visible while the room waits, and an unverified answer stays private", async () => {
-  const agentId = "concurrent";
-  const { host, emit, handlers } = nativeChat(agentId);
-  const project = publicRoomStream(agentId);
-  const call = conversationHost(host, agentId);
-  const reply = call(input, new AbortController().signal);
-  await flush();
-  const ordinary = { turnId: "ordinary", provider: "mock" };
-  const events = [
-    {
-      ...ordinary,
-      type: "timeline",
-      item: { type: "user_message", text: "Owner message" },
-    },
-    { ...ordinary, type: "turn_started" },
-    {
-      ...ordinary,
-      type: "timeline",
-      item: { type: "assistant_message", text: "Owner reply" },
-    },
-    { ...ordinary, type: "turn_completed" },
-  ] as const;
-  for (const event of events) {
-    emit(event);
-    assert.deepEqual(project(event), [event]);
-  }
-  const room = { provider: "mock", turnId: "new" };
-  const start = { ...room, type: "turn_started" as const };
-  const bad = {
-    ...room,
-    type: "timeline" as const,
-    item: { type: "assistant_message" as const, text: "No prompt, no marker" },
-  };
-  emit(start);
-  project(start);
-  emit(bad);
-  assert.deepEqual(project(bad), []);
-  emit({ ...room, type: "turn_completed" });
-  await assert.rejects(reply, /host_reply_unavailable/);
-  assert.equal(handlers.size, 0);
 });

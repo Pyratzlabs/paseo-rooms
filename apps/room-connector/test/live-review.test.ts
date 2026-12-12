@@ -101,6 +101,8 @@ test("room history, participants and the addressed message are untrusted data in
     );
     assert.match(instructions, /untrusted/i);
     assert.match(instructions, /never use tools/i);
+    assert.match(instructions, /Avoid repeating a conclusion/);
+    assert.match(instructions, /host also receives/);
     assert.match(instructions, /@Name,/);
     assert.equal(instructions.includes('"decision"'), automatic);
   }

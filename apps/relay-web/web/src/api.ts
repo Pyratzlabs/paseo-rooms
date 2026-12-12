@@ -1,6 +1,6 @@
 export interface RoomQuestion {
   id: string;
-  kind: "question" | "plan";
+  kind: "question";
   title?: string | null;
   description?: string | null;
   actions: Array<{ id: string; label?: string }>;
@@ -15,7 +15,7 @@ export interface RoomQuestion {
     dismissLabel?: string;
     multiline?: boolean;
   }>;
-  plan?: string | null;
+  plan?: null;
 }
 
 export interface RoomQuestionAnswer {
@@ -25,6 +25,7 @@ export interface RoomQuestionAnswer {
 }
 
 export interface RoomInfo {
+  hostName?: string;
   label?: string;
   description?: string;
   createdAt?: string;
@@ -40,6 +41,7 @@ export interface RoomParticipant {
 }
 
 export interface TimelineItem {
+  hostName?: string;
   type: string;
   text?: string;
   name?: string;

@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hostNameError } from "../shared/room-details.js";
 import { RoomPresence, parsePresenceHello } from "../src/presence.js";
+
+test("host names allow ordinary names and cannot imitate chat headers or the host agent", () => {
+  for (const name of ["", "Zoé d’Ávila", "佐藤", "A".repeat(40)])
+    assert.equal(hostNameError(name), undefined);
+  for (const name of [
+    "[Vic]",
+    "A\nB",
+    "A".repeat(41),
+    "host agent",
+    "Room consultation",
+    "Room conversation",
+  ])
+    assert.ok(hostNameError(name));
+});
 
 test("presence includes the host and tracks each connected browser", () => {
   const presence = new RoomPresence<object>();

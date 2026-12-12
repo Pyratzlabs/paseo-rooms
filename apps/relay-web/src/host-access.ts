@@ -21,7 +21,8 @@ export function openHostRoom(room: SecureRoom): string | null {
   return (
     publicRoomUrl(room, "https://paseo-rooms.pyratz.com") +
     "&hostTicket=" +
-    secret
+    secret +
+    (room.hostName ? "&namedHost=1" : "")
   );
 }
 

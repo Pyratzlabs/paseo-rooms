@@ -125,9 +125,8 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
     if (new URLSearchParams(location.hash.slice(1)).has("owner"))
       return { invite: null, name: null, missingInvite: true, agentOnly: true };
     const invite = secureInviteFromLocation(routeId);
-    const ticket = new URLSearchParams(location.hash.slice(1)).get(
-      "hostTicket",
-    );
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const ticket = hash.get("hostTicket");
     const hostTicket =
       invite?.relayOrigin === "wss://paseo-rooms.pyratz.com" &&
       location.origin === "https://paseo-rooms.pyratz.com" &&
@@ -136,7 +135,9 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
         : undefined;
     return {
       invite,
-      name: null,
+      // Skip the name prompt on private launches. Only the authenticated
+      // welcome can supply the actual host name and privileges.
+      name: hostTicket && hash.get("namedHost") === "1" ? "Host" : null,
       missingInvite: !invite,
       ...(hostTicket && { hostTicket }),
     };
@@ -174,6 +175,7 @@ export function scrubHostTicket(): void {
   const hash = new URLSearchParams(location.hash.slice(1));
   if (!hash.has("hostTicket")) return;
   hash.delete("hostTicket");
+  hash.delete("namedHost");
   history.replaceState(
     history.state,
     "",

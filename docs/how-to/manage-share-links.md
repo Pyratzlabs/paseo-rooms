@@ -12,7 +12,7 @@ Enter an optional **Room title** and **Description** before you create the link.
 
 ## Revoke access
 
-Choose **Revoke link** in the same panel. Revocation removes the room from the host, unregisters its route from the relay, and disconnects participants. A revoked invitation cannot reconnect. Ask the host for a new link to rejoin.
+Choose **Revoke link and end room** in the same panel. Revocation removes the room from the host, unregisters its route from the relay, and disconnects participants. A revoked invitation cannot reconnect. Ask the host for a new link to rejoin.
 
 ## Treat links as secrets
 

@@ -28,9 +28,11 @@ import {
   summarizeRoom,
   type AnyRoom,
   type Room,
-  type SecureRoom,
 } from "./rooms.js";
-import { ROOM_DESCRIPTION_LIMIT } from "../shared/room-details.js";
+import {
+  ROOM_DESCRIPTION_LIMIT,
+  hostNameError,
+} from "../shared/room-details.js";
 import { openHostRoom } from "./host-access.js";
 import {
   closeSecureRoom,
@@ -48,11 +50,9 @@ import {
   agentInfo,
   ensureConnected,
   fetchFullHistory,
-  listRoomQuestions,
   answerRoomQuestion,
   closePaseoConnections,
   isConnected,
-  sendToAgent,
   subscribeAgent,
 } from "./paseo.js";
 import {
@@ -69,11 +69,7 @@ import {
   relayHostUrl,
   relayKeyCompatibilityError,
 } from "./relay-target.js";
-import {
-  parsePresenceHello,
-  RoomPresence,
-  sanitizeParticipantName,
-} from "./presence.js";
+import { parsePresenceHello, RoomPresence } from "./presence.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const LOCAL_BASE_URL = process.env.BASE_URL ?? `http://localhost:${PORT}`;
@@ -104,6 +100,7 @@ const ADMIN_TOKEN = getAdminToken();
 const RATE_LIMIT = 10; // max messages per token per window
 const RATE_WINDOW_MS = 60_000;
 const messageTimestamps = new Map<string, number[]>();
+
 const answeringQuestions = new Set<string>();
 const questionTimestamps = new Map<string, number[]>();
 
@@ -132,6 +129,23 @@ function checkQuestionRateLimit(token: string): boolean {
   return true;
 }
 
+async function answerQuestionOnce(
+  room: Pick<Room, "agentId" | "token">,
+  requestId: string,
+  payload: { actionId?: string; answers?: RoomQuestionResponse["answers"] },
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const key = JSON.stringify([room.agentId, requestId]);
+  if (!checkQuestionRateLimit(room.token)) return false;
+  if (answeringQuestions.has(key)) return false;
+  answeringQuestions.add(key);
+  try {
+    return await answerRoomQuestion(room.agentId, requestId, payload, signal);
+  } finally {
+    answeringQuestions.delete(key);
+  }
+}
+
 // ---- live fan-out ----------------------------------------------------------
 
 interface LiveRoom {
@@ -151,23 +165,6 @@ function closeLiveRoom(token: string): void {
   }
   live.unsubscribe?.();
   liveRooms.delete(token);
-}
-
-async function answerQuestionOnce(
-  room: Pick<Room, "agentId" | "token">,
-  requestId: string,
-  payload: { actionId?: string; answers?: RoomQuestionResponse["answers"] },
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const key = `${room.token}:${requestId}`;
-  if (!checkQuestionRateLimit(room.token)) return false;
-  if (answeringQuestions.has(key)) return false;
-  answeringQuestions.add(key);
-  try {
-    return await answerRoomQuestion(room.agentId, requestId, payload, signal);
-  } finally {
-    answeringQuestions.delete(key);
-  }
 }
 
 /**
@@ -509,6 +506,11 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         (typeof body.label === "string" ? body.label.trim() : "") ||
         info.title?.trim() ||
         "Shared session";
+      if (body.hostName !== undefined && typeof body.hostName !== "string")
+        return json(400, { error: "hostName must be a string" });
+      const hostName = body.hostName?.trim() || undefined;
+      const nameError = hostName && hostNameError(hostName);
+      if (nameError) return json(400, { error: nameError });
       const description =
         typeof body.description === "string"
           ? body.description.trim()
@@ -581,6 +583,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const room = isLegacyRequest
         ? createLegacyRoom(agentId, label)
         : createRoom(agentId, label, {
+            hostName,
             description: description || undefined,
             relayOrigin: relayOrigin ?? undefined,
             protectedRoute: !!policy?.routeOwnership,
@@ -688,9 +691,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         try {
           const body = JSON.parse(req.body.toString() || "{}");
           return json(200, {
-            id: agents.ask(parts[4], body.text, "Host", body.partnerId, {
-              admit: () => checkRateLimit(room.token),
-            }),
+            id: agents.ask(
+              parts[4],
+              body.text,
+              room.hostName ?? "Host",
+              body.partnerId,
+              {
+                admit: () => checkRateLimit(room.token),
+              },
+            ),
           });
         } catch (error) {
           if (error instanceof Error && error.message === "rate_limited")
@@ -761,7 +770,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
                 provider: info.provider,
               }
             : null,
-          questions: await listRoomQuestions(room.agentId),
+          questions: [],
         });
       }
 
@@ -770,35 +779,16 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         return json(200, { entries: publicRoomHistory(entries) });
       }
 
-      if (req.method === "POST" && /^questions\/[^/]+\/respond$/.test(rest)) {
-        const requestId = rest.split("/")[1];
-        const body = JSON.parse(req.body.toString() || "{}");
-        const hasAction = typeof body.actionId === "string";
-        const hasAnswers = Array.isArray(body.answers);
-        if (!hasAction && !hasAnswers)
-          return json(400, { error: "answer required" });
-        const answered = await answerQuestionOnce(room, requestId, {
-          actionId: body.actionId,
-          answers: hasAnswers ? body.answers : undefined,
+      // A legacy room token grants read access only, even to older clients
+      // that still submit native prompts or decisions.
+      if (
+        req.method === "POST" &&
+        (rest === "messages" || /^questions\/[^/]+\/respond$/.test(rest))
+      ) {
+        return json(403, {
+          error:
+            "This room is read-only. Only the session owner can send messages or answer prompts in Paseo.",
         });
-        if (!answered) return json(409, { error: "question unavailable" });
-        return json(202, { ok: true });
-      }
-
-      if (req.method === "POST" && rest === "messages") {
-        if (!checkRateLimit(room.token))
-          return json(429, { error: "rate limit exceeded" });
-        const body = JSON.parse(req.body.toString() || "{}");
-        const message =
-          typeof body.message === "string" ? body.message.trim() : "";
-        if (!message) return json(400, { error: "message required" });
-        const name = sanitizeParticipantName(body.name);
-        // The room's mapping is the only routing authority: any agent_id in the
-        // body is ignored.
-        if (!name) return json(400, { error: "name required" });
-        const text = `[${name}]\n${message}`;
-        await sendToAgent(room.agentId, text);
-        return json(202, { ok: true });
       }
     }
 
@@ -838,8 +828,7 @@ export async function openAnyRoomSocket(
       requestPath,
       socket,
       checkRateLimit,
-      (room: SecureRoom, questionId, payload, signal) =>
-        answerQuestionOnce(room, questionId, payload, signal),
+      answerQuestionOnce,
     );
   }
   return openRoomSocket(requestPath, socket);

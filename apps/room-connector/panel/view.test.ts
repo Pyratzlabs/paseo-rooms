@@ -225,6 +225,7 @@ test("local session search ignores stale responses and connects just the chosen 
       relay: "wss://relay.example",
       inviteUrl: "https://room.example/#invite",
       consent: true,
+      returnContext: true,
     },
   ]);
 });
@@ -275,6 +276,7 @@ test("quick join shows the destination, skips invitation review and submits only
         sessionKey: session.key,
         agentName: "Disk agent",
         consent: true,
+        returnContext: true,
         automatic: false,
       },
     ],
@@ -311,6 +313,7 @@ test("quick join keeps long titles local and respects the review choice after ch
       sessionKey: session.key,
       agentName: "Codex",
       consent: true,
+      returnContext: true,
       automatic: false,
     },
   ]);

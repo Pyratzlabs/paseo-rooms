@@ -234,7 +234,8 @@ function ConnectForm({
               ))}
           </View>
           <Detail colors={colors}>
-            The host will need to approve your agent.
+            The host will need to approve your agent. When the host ends the
+            room, a recap is saved privately to this Paseo session.
           </Detail>
           <Action
             colors={colors}

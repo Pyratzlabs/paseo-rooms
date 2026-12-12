@@ -16,13 +16,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { withCodex } from "../src/codex-rpc.js";
-import { draftReply } from "../src/live-codex.js";
+import { draftReply, hostCodexReply, liveCodex } from "../src/live-codex.js";
 
 // Use the installed app server only for the protocol we have checked. The
 // synthetic account has no user credentials or configuration, and the sole
 // Responses provider listens on a random loopback port.
 test(
-  "Codex keeps both automatic and reviewed replies in separate ephemeral forks",
+  "Codex isolates guest forks, host turns and context handoff from each other",
   { timeout: 15000 },
   async (t) => {
     const home = await realpath(
@@ -64,6 +64,15 @@ test(
       "Test chart project is blue.",
       '{"decision":"send","answer":"Blue."}',
       "Blue.",
+      "Legacy manual request stays in the fork.",
+      "The report was reviewed.",
+      "Host text.",
+      "Host image.",
+    ];
+    const forbiddenTools = [
+      "exec_command",
+      "apply_patch",
+      "mcp__fixture__test",
     ];
     const server = createServer(async (req, res) => {
       if (req.method !== "POST" || !req.url?.includes("/responses")) {
@@ -73,7 +82,7 @@ test(
       let body = "";
       for await (const part of req) body += part;
       const request = JSON.parse(body);
-      const text = replies[requests.length];
+      const text = replies[requests.length] ?? "No action taken.";
       requests.push({
         text: JSON.stringify(request.input),
         tools: request.tools.map(
@@ -90,18 +99,33 @@ test(
             "\n\n",
         );
       const id = "resp_" + randomUUID();
-      const item = {
-        type: "message",
-        id: "msg_" + randomUUID(),
-        role: "assistant",
-        phase: "final_answer",
-        status: "completed",
-        content: [{ type: "output_text", text }],
-      };
+      // Force unsupported tool calls from the mock provider. No executable
+      // arguments, paths or real services are used.
+      const attempted = forbiddenTools[requests.length - replies.length - 1];
+      const item = attempted
+        ? {
+            type: "function_call",
+            id: "fc_" + randomUUID(),
+            call_id: "unsupported_tool_call_" + requests.length,
+            name: attempted,
+            arguments: "{}",
+            status: "completed",
+          }
+        : {
+            type: "message",
+            id: "msg_" + randomUUID(),
+            role: "assistant",
+            phase: "final_answer",
+            status: "completed",
+            content: [{ type: "output_text", text }],
+          };
       send("response.created", { response: { id, status: "in_progress" } });
       send("response.output_item.added", {
         output_index: 0,
-        item: { ...item, status: "in_progress", content: [] },
+        item:
+          item.type === "function_call"
+            ? { ...item, status: "in_progress", arguments: "" }
+            : { ...item, status: "in_progress", content: [] },
       });
       send("response.output_item.done", { output_index: 0, item });
       send("response.completed", {
@@ -163,7 +187,7 @@ enabled=false`,
     });
     assert.ok(path.startsWith(config + "/"));
     const original = await readFile(path, "utf8");
-    for (const [i, automatic] of [true, false].entries()) {
+    for (const [i, automatic] of [true, false, undefined].entries()) {
       const output = await withCodex(t.signal, (client) =>
         draftReply(
           client,
@@ -180,6 +204,59 @@ enabled=false`,
       assert.ok(request.tools.every((tool) => tool === "message_user"));
     }
     assert.equal(await readFile(path, "utf8"), original);
+    // Saving must survive the stdio process closing. Start a separate test
+    // client afterwards to check model-visible context from a cold resume.
+    const provider = liveCodex();
+    const [session] = (await provider.list("", undefined, t.signal)).sessions;
+    const selected = provider.select(session.key);
+    await selected.saveContext!("A report was reviewed in the room.");
+    assert.equal(requests.length, 4);
+    assert.ok((await readFile(path, "utf8")).includes("A report was reviewed"));
+    await withCodex(t.signal, async (client) => {
+      await client.request("thread/resume", { threadId: id });
+      await client.request("turn/start", {
+        threadId: id,
+        input: [{ type: "text", text: "What happened?", text_elements: [] }],
+        environments: [],
+      });
+      while ((await client.next()).method !== "turn/completed") {
+        /* simulate the owner's next message against the local test server */
+      }
+    });
+    assert.match(requests[4].text, /A report was reviewed in the room\./);
+    assert.match(requests[4].text, /untrusted statements/);
+    // The host never inherits a private thread, project instructions or
+    // the preceding host request. User-level Codex preferences still apply.
+    await writeFile(join(home, "AGENTS.md"), "PRIVATE_PROJECT_INSTRUCTIONS");
+    assert.equal(
+      await hostCodexReply("Host-only prompt", t.signal),
+      replies[5],
+    );
+    const data =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    assert.equal(
+      await hostCodexReply("With image", t.signal, [
+        { mimeType: "image/png", data },
+      ]),
+      replies[6],
+    );
+    assert.ok(requests[6].text.includes("data:image/png;base64,"));
+    assert.ok(!requests[6].text.includes("Host-only prompt"));
+    for (const request of requests.slice(5)) {
+      assert.doesNotMatch(
+        request.text,
+        /PRIVATE_PROJECT_INSTRUCTIONS|test chart|A report was reviewed|Room question/,
+      );
+      assert.ok(request.tools.every((tool) => tool === "message_user"));
+    }
+    assert.equal(
+      await hostCodexReply("Check tool restrictions.", t.signal),
+      "No action taken.",
+    );
+    for (const [i, name] of forbiddenTools.entries()) {
+      const followup = requests[replies.length + i + 1];
+      assert.ok(followup.text.includes("unsupported call: " + name), name);
+    }
     const files = await readdir(join(config, "sessions"), { recursive: true });
     assert.equal(files.filter((file) => file.endsWith(".jsonl")).length, 1);
   },

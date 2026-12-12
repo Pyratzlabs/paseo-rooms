@@ -1,4 +1,4 @@
-import type { StreamEvent, TimelineItem } from "./api.js";
+import type { RoomQuestion, StreamEvent, TimelineItem } from "./api.js";
 import { isRoomImage, type RoomImage } from "../../shared/room-attachments.js";
 import {
   isSourceMessageId,
@@ -28,6 +28,29 @@ type TimelineRow =
   | { item: DisplayItem; index: number }
   | { thread: RoomThread }
   | { exchange: RoomAgentExchange; showQuestion: boolean };
+
+// Older hosts mixed approvals and unanswerable placeholders into the same
+// snapshots and stream as public questions. Exclude them before alerting, too.
+export function isRoomQuestion(
+  value: RoomQuestion | null | undefined,
+): value is RoomQuestion {
+  return (
+    value?.kind === "question" &&
+    value.plan == null &&
+    typeof value.id === "string" &&
+    !!value.id &&
+    Array.isArray(value.prompts) &&
+    Array.isArray(value.actions) &&
+    Boolean(value.prompts.length) !== Boolean(value.actions.length) &&
+    value.prompts.every((p) => Array.isArray(p?.options)) &&
+    value.actions.every(
+      (action) =>
+        typeof action?.id === "string" &&
+        action.id !== "implement" &&
+        action.id !== "implement_resume",
+    )
+  );
+}
 
 // Older hosts streamed private consultation envelopes alongside the published
 // exchange. Show only the released copy, regardless of its wording or layout.
@@ -199,7 +222,7 @@ export function projectTimeline(
                 : key,
           kind: "user",
           text: match?.[2] ?? value,
-          author: match?.[1] ?? "Host",
+          author: match?.[1] ?? item.hostName ?? "Host",
           ...(Array.isArray(item.roomImages) &&
           item.roomImages.length === 1 &&
           item.roomImages.every(isRoomImage)
@@ -298,12 +321,5 @@ export function projectStream(
       kind: "error",
       label: event.error ?? "Turn failed",
     };
-  if (event.type === "permission_requested" && !event.request) {
-    return {
-      id: `stream:${position}`,
-      kind: "activity",
-      label: "The agent needs the host to respond in Paseo",
-    };
-  }
   return null;
 }

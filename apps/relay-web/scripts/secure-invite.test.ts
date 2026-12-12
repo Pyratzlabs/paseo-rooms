@@ -56,9 +56,14 @@ test("a private launch ticket never enters a guest invite, history state or brow
   const initial = readSecureRoomIdentity(routeId);
   assert.ok(initial.invite);
   assert.equal(initial.hostTicket, ticket);
+  assert.equal(initial.name, null);
+  url.hash += "&namedHost=1";
+  assert.equal(readSecureRoomIdentity(routeId).name, "Host");
   assert.ok(!JSON.stringify(initial.invite).includes(ticket));
   scrubHostTicket();
   assert.ok(!url.href.includes(ticket));
+  assert.ok(!url.href.includes("namedHost"));
+  assert.equal(readSecureRoomIdentity(routeId).name, null);
   persistSecureRoomIdentity(initial.invite, "Robin");
   assert.equal(storage.size, 1);
   assert.ok(

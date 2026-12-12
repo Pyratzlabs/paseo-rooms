@@ -437,6 +437,7 @@ export function decorateRoomItem(room: SecureRoom, item: unknown): unknown {
   if (!isObject(item) || item.type !== "user_message") return item;
   const clean: Record<string, unknown> = {
     type: "user_message",
+    ...(room.hostName && { hostName: room.hostName }),
     text: typeof item.text === "string" ? item.text : "",
   };
   for (const key of ["messageId", "clientMessageId"] as const)

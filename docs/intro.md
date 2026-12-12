@@ -48,8 +48,8 @@ import Link from "@docusaurus/Link";
 ## What you can do today
 
 - **Join an existing conversation.** History loads from Paseo and new replies stream to everyone in the room.
-- **Contribute in context.** Send attributed messages and answer supported structured questions and approvals. A display name helps the conversation; it does not verify identity.
-- **Share an image.** Attach or paste a still PNG, JPEG, or WebP in an encrypted room. The agent and other room participants can see it.
+- **Contribute in context.** Send attributed messages and answer supported information questions, including multiple choice. The owner handles plan and tool approvals in Paseo.
+- **Share an image.** Attach or paste a still PNG, JPEG, or WebP in an encrypted room. The host’s room model and other participants can see it.
 - **Read the output together.** Markdown tables and Mermaid diagrams render in the room.
 - **End access.** Revoke a link from the host's **Share session** panel.
 
@@ -59,7 +59,7 @@ The host needs the plugin and **Paseo 0.21.1 or a 0.20.x release from 0.20.3 onw
 
 _Illustrative demo in the actual Rooms UI, using a fictional app and participants._
 
-Creating a link does not start a new agent: it shares the selected session. The hosted relay uses automatic discovery and does not require a registration key.
+Creating a link shares the selected timeline. Each host reply in room chat uses a fresh, restricted Codex or Claude Code session on the host computer. The hosted relay uses automatic discovery and does not require a registration key.
 
 ## How the pieces fit
 
@@ -73,10 +73,10 @@ Creating a link does not start a new agent: it shares the selected session. The 
 
 The plugin runs a local room runtime beside Paseo. It connects outward to a relay; browser participants establish encrypted channels through that relay to the host. The default browser client is published separately on GitHub Pages. The relay routes traffic rather than storing a conversation database.
 
-A room link grants conversation controls for one agent, not a general connection to the Paseo daemon. **Participants can still influence what that agent does with its host-side tools.** Invite people you would trust to contribute to that session, and keep the agent's permissions appropriate to the task.
+**Invite people you trust.** Anyone with the link can see shared history and live activity. A participant’s answer to a pending information question can resume the owner’s existing task under its current permissions. Ordinary chat messages and agent replies start no turn in the original Paseo session. The owner authorizes work in Paseo.
 
 Read [Architecture](explanation/architecture) for the visual overview and [Security and privacy](explanation/security-and-privacy) for the trust boundaries. [The protocol reference](protocol-v2) defines the wire format.
 
 ## What comes next
 
-We are exploring whether the same shared context can help distinct agents collaborate under human supervision. A browser-mediated self-message test worked; that is a transport experiment, not a shipped multi-agent coordinator. See [Why Rooms, and what comes next](explanation/why-rooms).
+You can [bring another agent](how-to/bring-an-external-agent) into the discussion and return selected context to your own chat. See [Why Rooms, and what comes next](explanation/why-rooms) for the ideas behind the project.

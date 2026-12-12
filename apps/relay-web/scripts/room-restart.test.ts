@@ -423,7 +423,7 @@ test("recovery keeps prior contributions to a multi-agent discussion and never r
 
 test("invalid recovery data never authorizes an agent and leaves the original link usable", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "paseo-recovery-"));
-  const room = createRoom("fake", "Planning");
+  const room = createRoom("fake", "Planning", { hostName: "Zoé" });
   t.after(() => {
     deleteRoom(room.token);
     rmSync(dir, { recursive: true, force: true });
@@ -450,6 +450,7 @@ test("invalid recovery data never authorizes an agent and leaves the original li
   const warn = t.mock.method(console, "error", noop);
   const recovered = restoreInvitations(dir).get(room.token)!;
   assert.equal(recovered.hostPublicKey, room.hostPublicKey);
+  assert.equal(recovered.hostName, "Zoé");
   assert.equal(trackRoomState(recovered, state), undefined);
   assert.equal(warn.mock.callCount(), 1);
 });

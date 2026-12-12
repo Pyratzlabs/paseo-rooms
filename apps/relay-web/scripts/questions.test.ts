@@ -92,54 +92,6 @@ test("projects AskUserQuestion prompts without exposing raw tool input", () => {
   });
 });
 
-test("projects only the explicit ExitPlanMode approval capability", () => {
-  const request = {
-    id: "plan-1",
-    kind: "plan",
-    name: "ExitPlanMode",
-    input: { plan: "# Ship it", planFilePath: "/private/plan.md" },
-    metadata: { secret: true },
-    actions: [
-      { id: "reject", label: "Reject", behavior: "deny" },
-      { id: "implement", label: "Implement", behavior: "allow" },
-      { id: "other", label: "Do something else", behavior: "allow" },
-    ],
-  };
-  assert.deepEqual(projectRoomQuestion(request), {
-    id: "plan-1",
-    kind: "plan",
-    title: "Plan",
-    description: null,
-    actions: [
-      { id: "reject", label: "Reject" },
-      { id: "implement", label: "Implement" },
-    ],
-    prompts: [],
-    plan: "# Ship it",
-  });
-  assert.equal(
-    projectRoomQuestion({
-      ...request,
-      actions: [{ id: "implement", label: "Implement", behavior: "allow" }],
-    }),
-    null,
-  );
-  assert.equal(
-    projectRoomQuestion({
-      ...request,
-      actions: [
-        { id: "reject", label: "Reject", behavior: "deny" },
-        { id: "implement", label: "Fake reject", behavior: "deny" },
-        { id: "implement", label: "Implement", behavior: "allow" },
-      ],
-    }),
-    null,
-  );
-  assert.equal(roomQuestionActionBehavior(request, "implement"), "allow");
-  assert.equal(roomQuestionActionBehavior(request, "reject"), "deny");
-  assert.equal(roomQuestionActionBehavior(request, "other"), null);
-});
-
 test("rebuilds AskUserQuestion updated input from only valid selections", () => {
   const updated = buildRoomQuestionUpdatedInput(askUserQuestion, {
     answers: [
@@ -212,8 +164,7 @@ test("keeps ACP text defaults private while preserving real fixed choices", () =
     input: { questions: [askUserQuestion.input.questions[0], textField] },
   };
   const projected = projectRoomQuestion(request);
-  assert.deepEqual(projected?.prompts, []);
-  assert.deepEqual(projected?.actions, []);
+  assert.equal(projected, null);
   assert.doesNotMatch(
     JSON.stringify(projected),
     /prefilled-value|Private details/,
@@ -335,37 +286,7 @@ test("offers only explicit choices for a Codex async request that may reappear i
     ...request,
     input: { questions: [{ ...prompt, options: [] }] },
   };
-  assert.deepEqual(projectRoomQuestion(freeText)?.prompts, []);
-  assert.match(
-    projectRoomQuestion(freeText)?.description ?? "",
-    /answered in Paseo/,
-  );
-});
-
-test("retains safe Codex plan actions without granting privileged resume", () => {
-  const request = {
-    id: "codex-plan",
-    provider: "codex",
-    kind: "plan",
-    name: "CodexPlanApproval",
-    input: { plan: "# Proposed plan" },
-    actions: [
-      { id: "dismiss", label: "Dismiss", behavior: "deny" },
-      { id: "implement", label: "Implement", behavior: "allow" },
-      {
-        id: "implement_resume",
-        label: "Resume unrestricted",
-        behavior: "allow",
-      },
-    ],
-  };
-  assert.deepEqual(projectRoomQuestion(request)?.actions, [
-    { id: "dismiss", label: "Dismiss" },
-    { id: "implement", label: "Implement" },
-  ]);
-  assert.equal(roomQuestionActionBehavior(request, "dismiss"), "deny");
-  assert.equal(roomQuestionActionBehavior(request, "implement"), "allow");
-  assert.equal(roomQuestionActionBehavior(request, "implement_resume"), null);
+  assert.equal(projectRoomQuestion(freeText), null);
 });
 
 test("keeps ambiguous Codex multiselect labels on the host", () => {
@@ -381,7 +302,7 @@ test("keeps ambiguous Codex multiselect labels on the host", () => {
     name: "request_user_input",
     input: { questions: [{ ...prompt, options: [{ label: "QA, E2E" }] }] },
   };
-  assert.deepEqual(projectRoomQuestion(request)?.prompts, []);
+  assert.equal(projectRoomQuestion(request), null);
   assert.equal(
     buildRoomQuestionUpdatedInput(
       {
@@ -412,7 +333,7 @@ test("enforces the exact comma-space boundary for OMP and Pi multiselect results
         questions: [{ ...prompt, options: [{ label: "Fast, simple" }] }],
       },
     };
-    assert.deepEqual(projectRoomQuestion(request)?.prompts, []);
+    assert.equal(projectRoomQuestion(request), null);
     const choices = {
       ...request,
       input: {
@@ -528,11 +449,7 @@ test("sends exact OpenCode v2 choice values without ambiguous label parsing", ()
     ],
   ]) {
     const ambiguous = { ...request, input: { questions } };
-    assert.deepEqual(projectRoomQuestion(ambiguous)?.prompts, []);
-    assert.match(
-      projectRoomQuestion(ambiguous)?.description ?? "",
-      /answered in Paseo/,
-    );
+    assert.equal(projectRoomQuestion(ambiguous), null);
   }
 });
 
@@ -573,7 +490,7 @@ test("rejects OpenCode v1 comma-bearing answers even on single-choice prompts", 
       questions: [{ ...prompt, options: [{ label: "Build, compile" }] }],
     },
   };
-  assert.deepEqual(projectRoomQuestion(commaLabel)?.prompts, []);
+  assert.equal(projectRoomQuestion(commaLabel), null);
 });
 
 test("keeps OMP HTML forms and their potentially sensitive prefilled values on the host", () => {
@@ -596,7 +513,7 @@ test("keeps OMP HTML forms and their potentially sensitive prefilled values on t
     },
   };
   const projected = projectRoomQuestion(request);
-  assert.deepEqual(projected?.prompts, []);
+  assert.equal(projected, null);
   assert.doesNotMatch(JSON.stringify(projected), /prefilled-secret|token/i);
   assert.equal(
     buildRoomQuestionUpdatedInput(request, {
@@ -657,8 +574,7 @@ test("supports optional multiline input without treating a secret or malformed f
       input: { questions },
       actions: question.actions,
     };
-    assert.deepEqual(projectRoomQuestion(hostOnly)?.prompts, []);
-    assert.deepEqual(projectRoomQuestion(hostOnly)?.actions, []);
+    assert.equal(projectRoomQuestion(hostOnly), null);
     assert.doesNotMatch(
       JSON.stringify(projectRoomQuestion(hostOnly)),
       /Private/,
@@ -671,4 +587,109 @@ test("supports optional multiline input without treating a secret or malformed f
       null,
     );
   }
+});
+
+test("rooms cannot see or act on Claude plan approval prompts", () => {
+  const request = {
+    id: "plan-1",
+    kind: "plan",
+    name: "ExitPlanMode",
+    input: { plan: "# Ship it", planFilePath: "/private/plan.md" },
+    metadata: { secret: true },
+    actions: [
+      { id: "reject", label: "Reject", behavior: "deny" },
+      { id: "implement", label: "Implement", behavior: "allow" },
+      { id: "other", label: "Do something else", behavior: "allow" },
+    ],
+  };
+  assert.equal(projectRoomQuestion(request), null);
+});
+
+test("rooms cannot see or act on Codex plan approval prompts", () => {
+  const request = {
+    id: "codex-plan",
+    provider: "codex",
+    kind: "plan",
+    name: "CodexPlanApproval",
+    input: { plan: "# Proposed plan" },
+    actions: [
+      { id: "dismiss", label: "Dismiss", behavior: "deny" },
+      { id: "implement", label: "Implement", behavior: "allow" },
+      {
+        id: "implement_resume",
+        label: "Resume unrestricted",
+        behavior: "allow",
+      },
+    ],
+  };
+  assert.equal(projectRoomQuestion(request), null);
+});
+
+test("new permission kinds and malformed requests stay private by default", () => {
+  for (const kind of ["command", "file_change", "unknown", "other", null]) {
+    assert.equal(projectRoomQuestion({ ...question, kind }), null);
+  }
+  assert.equal(projectRoomQuestion(null), null);
+});
+
+test("privileged or malformed shapes cannot be disguised as an ordinary question", () => {
+  for (const patch of [
+    { name: "ExitPlanMode" },
+    { name: "CodexPlanApproval" },
+    { name: "Bash" },
+    { mcp: { server: "service", tool: "action" } },
+    { suggestions: [{ type: "addRules" }] },
+    { input: { plan: "do it" } },
+    { input: { command: "run" } },
+    { input: { isSecret: true } },
+    { metadata: { isSecret: true } },
+    {
+      actions: [
+        { id: "yes", label: "Yes", behavior: "allow", intent: "implement" },
+      ],
+    },
+    {
+      actions: [{ id: "implement_resume", label: "Resume", behavior: "allow" }],
+    },
+    { actions: [question.actions[0], null] },
+    { actions: [question.actions[0], question.actions[0]] },
+    { actions: [{ ...question.actions[0], behavior: "other" }] },
+  ]) {
+    const request = { ...question, ...patch };
+    assert.equal(projectRoomQuestion(request), null);
+    assert.equal(roomQuestionActionBehavior(request, "paseo"), null);
+    assert.equal(roomQuestionActionBehavior(request, "implement_resume"), null);
+  }
+  const prompt = askUserQuestion.input.questions[0];
+  const response = {
+    answers: [{ questionIndex: 0, optionLabels: ["Mobile"] }],
+  };
+  const form = { ...askUserQuestion, input: { questions: [prompt] } };
+  for (const request of [
+    { ...form, kind: "plan" },
+    { ...form, name: "Bash" },
+    { ...form, input: { questions: [{ ...prompt, isSecret: "true" }] } },
+    {
+      ...form,
+      input: {
+        questions: [
+          { ...prompt, options: [{ label: "Mobile", isSecret: true }] },
+        ],
+      },
+    },
+    { ...form, input: { questions: [{ ...prompt, multiSelect: "false" }] } },
+  ]) {
+    assert.equal(projectRoomQuestion(request), null);
+    assert.equal(buildRoomQuestionUpdatedInput(request, response), null);
+  }
+  assert.equal(
+    buildRoomQuestionUpdatedInput(form, { ...response, actionId: "yes" }),
+    null,
+  );
+  assert.equal(
+    buildRoomQuestionUpdatedInput(form, {
+      answers: [{ ...response.answers[0], optionLabels: ["Mobile", "Mobile"] }],
+    }),
+    null,
+  );
 });

@@ -142,7 +142,8 @@ server.on("upgrade", (req, socket, head) => {
         }),
         fetchFullHistory: async () => history,
         listRoomQuestions: async () => (pending ? [question] : []),
-        sendToAgent: async (_id, text) => {
+        reply: async () => "Demo reply",
+        postToRoom: async (_id, text) => {
           const item = { type: "user_message", text };
           history.push({ item });
           subscription?.({

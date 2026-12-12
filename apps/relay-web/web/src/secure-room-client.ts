@@ -101,6 +101,7 @@ export interface SecureRoomSession {
   decideAgent(agentId: string, approve: boolean, code?: string): Promise<void>;
   sendTyping?(typing: boolean): void;
   leaveRoom(): Promise<void>;
+  saveAgentContext(agentId: string): Promise<void>;
   pauseMyAgent(agentId: string, paused: boolean): Promise<void>;
   sendRoomMessage(
     message: string,
@@ -212,6 +213,8 @@ function isTimelineItem(value: unknown): value is TimelineItem {
 function isRoomInfo(value: unknown): value is RoomInfo {
   if (!isRecord(value)) return false;
   if (value.label !== undefined && typeof value.label !== "string")
+    return false;
+  if (value.hostName !== undefined && typeof value.hostName !== "string")
     return false;
   if (value.description !== undefined && typeof value.description !== "string")
     return false;
@@ -755,6 +758,11 @@ export async function connectSecureRoom(
       if (!participantControls)
         throw new Error("participant_controls_unsupported");
       await request("leave_room", {});
+    },
+    async saveAgentContext(agentId) {
+      if (!participantControls)
+        throw new Error("participant_controls_unsupported");
+      await request("save_agent_context", { agentId });
     },
     async removeMyAgent(agentId) {
       if (!participantControls)

@@ -2,7 +2,12 @@ import { useEffect, useState, type ChangeEvent } from "react";
 import { ExchangeReview } from "./InlineAgent";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
-import { visibleHostText, withThreads, type DisplayItem } from "../timeline";
+import {
+  isRoomQuestion,
+  visibleHostText,
+  withThreads,
+  type DisplayItem,
+} from "../timeline";
 import type {
   RoomAgentCollaboration,
   RoomAgentExchange,
@@ -37,6 +42,7 @@ export function Timeline({
   collaboration?: RoomAgentCollaboration;
   stop?: (id: string) => Promise<void>;
 }) {
+  const hostAgentName = collaboration?.routing ? "Host agent" : "Agent";
   return (
     <>
       {withThreads(
@@ -58,7 +64,7 @@ export function Timeline({
                   <span className="author">
                     <ExchangeByline exchange={exchange} />
                   </span>
-                  <p className="agent-plain-text">{exchange.question}</p>
+                  <Markdown text={exchange.question} />
                   <CopyRoomText text={exchange.question} />
                 </div>
               )}
@@ -115,9 +121,7 @@ export function Timeline({
               tabIndex={-1}
             >
               <span className="author">
-                <AgentName
-                  name={collaboration?.routing ? "Host agent" : "Agent"}
-                />
+                <AgentName name={hostAgentName} />
               </span>
               <Markdown text={content} />
               {allowCopy && content && <CopyRoomText text={content} />}
@@ -161,7 +165,7 @@ export function Timeline({
           </section>
         );
       })}
-      {questions.map((question) => (
+      {questions.filter(isRoomQuestion).map((question) => (
         <section
           className="question"
           key={question.id}
@@ -169,17 +173,13 @@ export function Timeline({
           tabIndex={-1}
         >
           <hgroup className="question-heading">
-            <h2>{question.title || "The agent has a question"}</h2>
+            <p className="question-source">
+              <AgentName name={hostAgentName} />
+            </p>
+            <h2>{question.title || "Question"}</h2>
             {question.description && <p>{question.description}</p>}
           </hgroup>
-          {question.kind === "plan" && question.plan ? (
-            <PlanApproval
-              actions={question.actions}
-              disabled={answering === question.id}
-              onAnswer={(actionId) => onAnswer(question, actionId)}
-              plan={question.plan}
-            />
-          ) : question.prompts.length ? (
+          {question.prompts.length ? (
             <PromptQuestions
               question={question}
               disabled={answering === question.id}
@@ -246,11 +246,7 @@ function Discussion({
             <ParticipantAvatar seed={thread.authorId} />
             <bdi>{thread.author}</bdi>
           </div>
-          {thread.conversation ? (
-            <p className="agent-plain-text">{thread.message}</p>
-          ) : (
-            <Markdown text={thread.message} />
-          )}
+          <Markdown text={thread.message} />
           <CopyRoomText text={thread.message} />
         </article>
       )}
@@ -272,7 +268,19 @@ function Discussion({
               name={x.agentId === "host-agent" ? "Host agent" : x.agentName}
             />
           </span>
-          <p className="agent-plain-text">{x.answer}</p>
+          {thread.conversation &&
+          index > 0 &&
+          replies[index - 1].agentId !== x.agentId &&
+          replies[index - 1].answer === x.answer ? (
+            <details className="work-detail repeated-reply">
+              <summary>
+                Same reply as <bdi>{replies[index - 1].agentName}</bdi>
+              </summary>
+              <Markdown text={x.answer!} />
+            </details>
+          ) : (
+            <Markdown text={x.answer!} />
+          )}
           <CopyRoomText text={x.answer!} />
         </article>
       ))}
@@ -287,7 +295,7 @@ function Discussion({
                 <AgentName name="Host agent" /> · Reply to{" "}
                 <bdi>{turn.agentName}</bdi>
               </span>
-              <p className="agent-plain-text">{turn.hostAnswer}</p>
+              <Markdown text={turn.hostAnswer} />
               <CopyRoomText text={turn.hostAnswer} />
             </article>
           ) : null,
@@ -324,13 +332,13 @@ function Discussion({
                   <strong>
                     <ExchangeByline exchange={x} thread={thread} />
                   </strong>
-                  <p className="agent-plain-text">{x.question}</p>
+                  <Markdown text={x.question} />
                   {x.answer ? (
                     <>
                       <strong>
                         <AgentName name={x.agentName} />
                       </strong>
-                      <p className="agent-plain-text">{x.answer}</p>
+                      <Markdown text={x.answer} />
                     </>
                   ) : (
                     <small>
@@ -447,7 +455,7 @@ function DiscussionReply({
               "Room summary"
             )}
           </span>
-          <p className="agent-plain-text">{entry.answer}</p>
+          <Markdown text={entry.answer} />
           <CopyRoomText text={entry.answer} />
         </>
       )}
@@ -510,42 +518,6 @@ function CopyRoomText({ text }: { text: string }) {
           onFocus={(e) => e.target.select()}
         />
       )}
-    </div>
-  );
-}
-
-function PlanApproval({
-  actions,
-  disabled,
-  onAnswer,
-  plan,
-}: {
-  actions: RoomQuestion["actions"];
-  disabled: boolean;
-  onAnswer: (actionId: string) => void;
-  plan: string;
-}) {
-  return (
-    <div className="plan-approval">
-      <div className="plan-markdown">
-        <Markdown text={plan} />
-      </div>
-      <p className="plan-prompt">How would you like to proceed?</p>
-      <div className="plan-actions">
-        {actions.map((action) => (
-          <button
-            className={
-              action.id === "implement" ? "plan-implement" : "plan-reject"
-            }
-            disabled={disabled}
-            key={action.id}
-            onClick={() => onAnswer(action.id)}
-            type="button"
-          >
-            {disabled ? "Sending…" : action.label}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

@@ -212,6 +212,7 @@ test("the host hears each message while guests ask one another and keep room con
   const storage = guest("Storage");
   const files = guest("Storage details");
   const hostMessages: string[] = [];
+  const otherRecipients: (string[] | undefined)[] = [];
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   async function send(message: string, peopleOnly = false) {
     const collaboration = {
@@ -239,6 +240,7 @@ test("the host hears each message while guests ask one another and keep room con
       undefined,
       async (input) => {
         hostMessages.push(input.text);
+        otherRecipients.push(input.alsoAsked);
         return "Received " + input.speaker;
       },
     );
@@ -250,6 +252,7 @@ test("the host hears each message while guests ask one another and keep room con
     "@Host agent @Free 100 GB on Mac talk to the host agent to ask about why the local env takes so much disk space";
   const thread = await send(first);
   assert.deepEqual(hostMessages, [first]);
+  assert.deepEqual(otherRecipients[0], ["Free 100 GB on Mac"]);
   assert.equal(mac.deliveries[0].text, first);
   assert.deepEqual(mac.deliveries[0].peers, [
     "Host agent",
@@ -269,11 +272,13 @@ test("the host hears each message while guests ask one another and keep room con
   await flush();
   assert.equal(storage.deliveries.length, 0);
   assert.equal(files.deliveries[0].text, request);
+  assert.deepEqual(otherRecipients[1], ["Storage details"]);
   assert.match(files.deliveries[0].context, /local env/);
   const answer = "Les outils occupent 11 Go.";
   files.reply(answer);
   await flush();
   assert.equal(mac.deliveries[1].text, answer);
+  assert.deepEqual(otherRecipients[2], ["Free 100 GB on Mac"]);
   mac.reply("@Storage, Please check the other volumes.");
   await flush();
   assert.equal(storage.deliveries.length, 1);
@@ -282,6 +287,7 @@ test("the host hears each message while guests ask one another and keep room con
   assert.equal(mac.deliveries[2].text, "There are two volumes.");
   mac.reply("Done.");
   await flush();
+  assert.equal(otherRecipients.at(-1), undefined);
   assert.deepEqual(hostMessages, [
     first,
     request,

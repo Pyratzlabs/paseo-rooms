@@ -7,6 +7,7 @@ import {
 } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { hostNameError } from "../shared/room-details.js";
 import { isObject } from "../shared/room-attachments.js";
 import { routeTokenForSecret } from "./relay/route-ownership.js";
 import { normalizeRelayOrigin } from "./relay-target.js";
@@ -147,6 +148,7 @@ export function saveInvitation(
           ...(room.agentsPaused && { agentsPaused: true }),
           agentId: room.agentId,
           label: room.label,
+          hostName: room.hostName,
           description: room.description,
           createdAt: room.createdAt,
           inviteSecret: room.inviteSecret,
@@ -206,6 +208,10 @@ export function restoreInvitations(directory: string): Map<string, SecureRoom> {
         !r.agentId ||
         typeof r.label !== "string" ||
         typeof r.createdAt !== "string" ||
+        (r.hostName !== undefined &&
+          (typeof r.hostName !== "string" ||
+            !r.hostName.trim() ||
+            hostNameError(r.hostName))) ||
         (r.description !== undefined && typeof r.description !== "string") ||
         typeof r.inviteSecret !== "string" ||
         !/^[A-Za-z0-9_-]{43}$/.test(r.inviteSecret) ||
@@ -236,6 +242,7 @@ export function restoreInvitations(directory: string): Map<string, SecureRoom> {
         agentId: r.agentId,
         label: r.label,
         createdAt: r.createdAt,
+        hostName: r.hostName,
         description: r.description,
         ownershipSecret: r.ownershipSecret,
         inviteSecret: r.inviteSecret,

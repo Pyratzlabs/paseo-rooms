@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import { unref } from "../../relay-web/src/room-timers.js";
 
 export interface CodexClient {
   request(method: string, params: object): Promise<unknown>;
@@ -11,6 +12,19 @@ export interface CodexClient {
 
 const disabled = [
   "shell_tool",
+  "unified_exec",
+  "code_mode",
+  "standalone_web_search",
+  "browser_use",
+  "config_tools",
+  "send_message_to_user_async",
+  "default_mode_request_user_input",
+  "request_permissions_tool",
+  "memories",
+  "shell_snapshot",
+  "deferred_executor",
+  "tool_suggest",
+  "skill_mcp_dependency_install",
   "apps",
   "plugins",
   "hooks",
@@ -34,6 +48,7 @@ const packet = z.object({
 export async function withCodex<T>(
   signal: AbortSignal,
   run: (client: CodexClient) => Promise<T>,
+  cwd = homedir(),
 ): Promise<T> {
   signal.throwIfAborted();
   const child = spawn(
@@ -43,9 +58,11 @@ export async function withCodex<T>(
       "--stdio",
       "-c",
       'web_search="disabled"',
+      "-c",
+      "notify=[]",
       ...disabled.flatMap((key) => ["--disable", key]),
     ],
-    { cwd: homedir(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+    { cwd, stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
   );
   const input = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
@@ -65,7 +82,8 @@ export async function withCodex<T>(
     input.close();
     child.stdin.end();
     // Give turn/interrupt and stdin EOF time to reach Codex before teardown.
-    const kill = setTimeout(() => child.kill(), 1000).unref();
+    const kill = setTimeout(() => child.kill(), 1000);
+    unref(kill);
     child.once("close", () => clearTimeout(kill));
   }
   child.on("error", stop);

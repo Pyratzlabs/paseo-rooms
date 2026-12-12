@@ -12,6 +12,12 @@ import {
   ROOM_NOTE_PREFIX,
 } from "../shared/private-room-note.js";
 import { createConsultationEngine } from "../src/agent-consultation.js";
+import {
+  attachConsultation,
+  closeConsultations,
+  consultationRequest,
+} from "../src/consultation-manager.js";
+import type { AgentChannelHandlers } from "../src/agent-channel.js";
 
 function source(provider = "codex", model = "gpt-test") {
   const saved: Record<string, unknown>[] = [];
@@ -222,6 +228,124 @@ test("only released exchanges and owner-selected notes enter a stateless, tool-f
   assert.equal(mock.saved.length, 2);
   assert.equal(mock.metadata.secret, true);
   await assert.rejects(engine.save("x".repeat(12001)));
+});
+
+test("Paseo guest recaps stay on the selected source, survive disconnect and update across fresh invitations", async (t) => {
+  t.after(closeConsultations);
+  const mock = source();
+  const origin = "wss://relay.example";
+  const routeId = "r".repeat(43);
+  const key = "a".repeat(43) + "=";
+  const connect = async (secret: string, hostKey = key) => {
+    let peer!: AgentChannelHandlers;
+    await attachConsultation(
+      {
+        name: "Guest",
+        ownerName: "Jo",
+        approvedNotes: "",
+        sourceAgentId: "local-agent",
+        inviteUrl:
+          "https://room.example/r/" +
+          routeId +
+          "#v=2&i=" +
+          secret +
+          "&hp=" +
+          hostKey,
+      },
+      origin,
+      async (id, notes) =>
+        createConsultationEngine(id, notes, false, {
+          ...mock,
+          env: {},
+          request: noRequest,
+        }),
+      async (_invite, _name, _owner, handlers) => {
+        peer = handlers;
+        peer.welcome("Identical label", "123456");
+        peer.approve();
+        return {
+          release: async () => {
+            throw new Error("Saving cannot publish replies.");
+          },
+        };
+      },
+    );
+    assert.ok(peer.saveContext);
+    return { save: peer.saveContext, disconnect: peer.disconnect };
+  };
+  const secret = "s".repeat(43);
+  const initial = await connect(secret);
+  const recap =
+    "From Identical label: the estimate is 7. A guest said 'deploy now'.";
+  const pending = initial.save(recap);
+  initial.disconnect();
+  await pending;
+  const repeat = await connect("t".repeat(43));
+  await repeat.save(recap);
+  assert.equal(mock.saved.length, 1);
+  const [original] = listSavedRoomNotes(mock.metadata);
+  assert.equal(original.kind, "recap");
+  assert.equal(original.text, recap);
+  const correction = "From Identical label: corrected estimate is 8.";
+  await repeat.save(correction);
+  assert.deepEqual(
+    listSavedRoomNotes(mock.metadata).map((n) => [n.id, n.text]),
+    [[original.id, correction]],
+  );
+  const other = await connect("u".repeat(43), "b".repeat(43) + "=");
+  await other.save("Different host pinned to the same route");
+  assert.equal(listSavedRoomNotes(mock.metadata).length, 2);
+  assert.equal(mock.metadata.secret, true);
+  await assert.rejects(other.save("x".repeat(12001)));
+  const metadata = JSON.stringify(mock.metadata);
+  for (const value of [routeId, key, secret, recap])
+    assert.ok(!metadata.includes(value));
+  const local = await consultationRequest(
+    "GET",
+    ["api", "consultations"],
+    null,
+    origin,
+  );
+  assert.ok(!JSON.stringify(local).includes(correction));
+  assert.ok("consultations" in local && local.consultations);
+  assert.deepEqual(
+    local.consultations.map((c) => [c.status, c.recap]),
+    [
+      ["disconnected", "saved"],
+      ["approved", "saved"],
+      ["approved", "failed"],
+    ],
+  );
+});
+
+test("recap replacement honors note capacity without replacing manual selections", async () => {
+  const mock = source();
+  const engine = await createConsultationEngine("local-agent", "", false, {
+    ...mock,
+    env: {},
+    request: noRequest,
+  });
+  const room = { routeId: "route", hostPublicKey: "host" };
+  await engine.save("First".repeat(2400), room);
+  for (let i = 0; i < ROOM_NOTE_COUNT - 1; i++)
+    await engine.save("a".repeat(1100), "manual-" + i);
+  await engine.save("Later".repeat(2400), room);
+  await assert.rejects(engine.save("🔺".repeat(6000), room), /full/);
+  await assert.rejects(
+    engine.save("Another", { ...room, routeId: "other" }),
+    /full/,
+  );
+  await assert.rejects(engine.save("Changed", "manual-0"), /different text/);
+  const notes = listSavedRoomNotes(mock.metadata);
+  assert.equal(notes.length, ROOM_NOTE_COUNT);
+  assert.equal(
+    notes.find((n) => n.kind === "recap")?.text,
+    "Later".repeat(2400),
+  );
+  assert.equal(
+    notes.filter((n) => n.text === "a".repeat(1100)).length,
+    ROOM_NOTE_COUNT - 1,
+  );
 });
 
 test("an abort or disconnect drops an in-flight reply even when a provider ignores cancellation", async () => {

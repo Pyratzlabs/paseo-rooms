@@ -306,6 +306,53 @@ test("returning to a room catches up only the participant's new messages", () =>
   );
 });
 
+test("a named host receives roster mentions and replies to their own browser messages", () => {
+  const notices: RoomNotice[] = [];
+  const tracker = new RoomAttention(
+    (notice) => notices.push(notice),
+    [],
+    () => {},
+  );
+  tracker.name = "Zoé";
+  tracker.selfId = "browser";
+  tracker.presenceId = "host";
+  tracker.agents({ agents: [], exchanges: [], threads: [] }, true);
+  const mention = {
+    id: "ask",
+    timestamp: "2026-12-11T20:20:00Z",
+    authorId: "leo",
+    author: "Leo",
+    participantIds: ["host"],
+    status: "sent" as const,
+    message: "@Zoé Ready?",
+  };
+  tracker.agents(
+    {
+      agents: [],
+      exchanges: [],
+      threads: [
+        mention,
+        {
+          ...mention,
+          id: "mine",
+          authorId: "browser",
+          author: "Zoé",
+          message: "Ready?",
+          participantIds: [],
+          status: "answered",
+          answer: "Yes.",
+          speaker: "Host agent",
+        },
+      ],
+    },
+    false,
+  );
+  assert.deepEqual(
+    notices.map((n) => n.itemId),
+    ["ask", "mine"],
+  );
+});
+
 test("room alerts use participant IDs and emit one result per discussion across reconnects", () => {
   const notices: RoomNotice[] = [];
   const tracker = new RoomAttention(

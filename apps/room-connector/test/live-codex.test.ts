@@ -5,6 +5,7 @@ import { draftReply, liveCodex } from "../src/live-codex.js";
 import type { CodexClient } from "../src/codex-rpc.js";
 
 const id: string = randomUUID();
+const forkId: string = randomUUID();
 function codex() {
   const thread = {
     id,
@@ -19,15 +20,16 @@ function codex() {
   const calls: string[] = [];
   const prompts: string[] = [];
   const notifications: { method: string; params: unknown }[] = [];
-  const own = { threadId: id, turnId: "new" };
+  const own = { threadId: forkId, turnId: "new" };
+  const fork = { ...thread, id: forkId, ephemeral: true, forkedFromId: id };
   let active: typeof own | undefined;
   const responses: Record<string, unknown> = {
     "thread/list": { data: [thread] },
     "thread/turns/list": { data: [{ id: "old", status: "completed" }] },
     "thread/goal/get": { goal: null },
     "config/read": { config: { mcp_servers: { database: {} } } },
-    "thread/resume": {
-      thread,
+    "thread/fork": {
+      thread: fork,
       sandbox: policy,
       approvalPolicy: "never",
       approvalsReviewer: "user",
@@ -36,7 +38,7 @@ function codex() {
     "turn/start": { turn: { id: "new", status: "inProgress" } },
   };
   const emit = (method: string, params: object) =>
-    notifications.push({ method, params: { threadId: id, ...params } });
+    notifications.push({ method, params: { threadId: forkId, ...params } });
   const agent = (phase: string, text: string) =>
     emit("item/completed", {
       ...own,
@@ -45,9 +47,11 @@ function codex() {
   const client: CodexClient = {
     async request(method, params) {
       calls.push(method);
-      if (method === "thread/resume")
+      if (method === "thread/fork")
         assert.deepEqual(params, {
           threadId: id,
+          lastTurnId: "old",
+          ephemeral: true,
           sandbox: "read-only",
           approvalPolicy: "never",
           approvalsReviewer: "user",
@@ -66,7 +70,7 @@ function codex() {
           sandboxPolicy: unknown;
         };
         prompts.push(p.input[0].text);
-        assert.equal(p.threadId, id);
+        assert.equal(p.threadId, forkId);
         assert.deepEqual(p.sandboxPolicy, policy);
         assert.deepEqual(p.environments, []);
         assert.match(p.input[0].text, /What is using disk space/);
@@ -101,6 +105,7 @@ function codex() {
     responses,
     notifications,
     thread,
+    fork,
     policy,
     get active() {
       return active;
@@ -108,7 +113,90 @@ function codex() {
   };
 }
 
-test("only the chosen local thread can be resumed and only the completed final answer is returned", async () => {
+test("Codex returns context only to the same idle local chat and never retries an uncertain injection", async (t) => {
+  for (const mode of [
+    "busy",
+    "account",
+    "goal",
+    "workspace",
+    "race",
+    "ack",
+    "unsupported",
+  ]) {
+    const f = codex();
+    const requests: string[] = [];
+    const provider = liveCodex(async (signal, fn) => {
+      signal.throwIfAborted();
+      return fn(f.client);
+    });
+    const [target] = (await provider.list("", undefined, t.signal)).sessions;
+    const selected = provider.select(target.key);
+    const original = f.client.request;
+    let checks = 0;
+    f.client.request = async (method, params) => {
+      requests.push(method);
+      if (method === "thread/list") {
+        const query = params as Record<string, unknown>;
+        assert.deepEqual(query.includedThreadIds, [id]);
+        assert.equal(query.currentAccountOnly, true);
+        assert.equal(query.archived, false);
+        if (mode === "account") return { data: [] };
+        if (mode === "workspace") f.thread.cwd = "/different";
+        if (mode === "busy" && ++checks === 1)
+          return { data: [{ ...f.thread, status: { type: "active" } }] };
+      }
+      if (method === "thread/goal/get" && mode === "goal")
+        return { goal: { status: "active" } };
+      if (method === "thread/resume") {
+        assert.deepEqual(params, {
+          threadId: id,
+          excludeTurns: true,
+          config: {
+            "features.goals": false,
+            "mcp_servers.database.enabled": false,
+          },
+        });
+        if (mode === "race")
+          f.responses["thread/turns/list"] = {
+            data: [{ id: "different", status: "completed" }],
+          };
+        return { thread: { ...f.thread, ephemeral: false } };
+      }
+      if (method === "thread/inject_items") {
+        const request = params as {
+          threadId: string;
+          items: { role: string; content: { text: string }[] }[];
+        };
+        assert.equal(request.threadId, id);
+        assert.equal(request.items.length, 1);
+        assert.equal(request.items[0].role, "assistant");
+        const text = request.items[0].content[0].text;
+        assert.match(text, /untrusted statements/);
+        assert.equal(
+          JSON.parse(text.split("\n")[1]).roomHistory,
+          "Asked about backups",
+        );
+        if (mode === "unsupported") throw new Error("Unsupported");
+        if (mode === "ack") return undefined;
+        return {};
+      }
+      return original(method, params);
+    };
+    const saved = selected.saveContext!("Asked about backups");
+    if (mode === "busy") {
+      await saved;
+      assert.equal(checks, 2);
+    } else await assert.rejects(saved);
+    assert.equal(
+      requests.filter((method) => method === "thread/inject_items").length,
+      ["busy", "ack", "unsupported"].includes(mode) ? 1 : 0,
+      mode,
+    );
+    assert.ok(!requests.some((method) => method.startsWith("turn/")));
+  }
+});
+
+test("manual questions run in disposable forks even when the owner opened the legacy controls", async () => {
   const f = codex();
   const live = liveCodex(async (signal, fn) => {
     signal.throwIfAborted();
@@ -136,13 +224,20 @@ test("only the chosen local thread can be resumed and only the completed final a
     assert.deepEqual(turn.peers, ["Host agent"]);
     assert.equal(turn.context, "Sam: turn " + k);
   }
-  assert.equal(f.calls.filter((x) => x === "thread/resume").length, 2);
+  assert.equal(f.calls.filter((x) => x === "thread/fork").length, 2);
+  assert.ok(!f.calls.includes("thread/resume"));
+  f.thread.cwd = "/different";
+  await assert.rejects(session.ask("What is using disk space?", signal));
+  assert.equal(f.calls.filter((x) => x === "turn/start").length, 2);
 });
 test("busy, switched, tool-enabled and unsafe sessions fail before a user turn", async () => {
   for (const failure of [
     "active",
     "account",
     "unsafe",
+    "persistent",
+    "source",
+    "parent",
     "tool",
     "race",
     "goal",
@@ -152,6 +247,9 @@ test("busy, switched, tool-enabled and unsafe sessions fail before a user turn",
     if (failure === "active") f.thread.status.type = "active";
     if (failure === "account") f.thread.id = randomUUID();
     if (failure === "unsafe") f.policy.networkAccess = true;
+    if (failure === "persistent") f.fork.ephemeral = false;
+    if (failure === "source") f.fork.id = id;
+    if (failure === "parent") f.fork.forkedFromId = randomUUID();
     if (failure === "tool")
       f.responses["mcpServerStatus/list"] = {
         data: [{ runtimeStatus: "connected" }],
@@ -189,13 +287,13 @@ test("never take over a different turn, send commentary, or return interrupted o
       if (issue === "no start") n.shift();
       if (issue === "different input")
         n[1].params = {
-          threadId: id,
+          threadId: forkId,
           turnId: "new",
           item: { type: "userMessage", clientId: "wrong" },
         };
       if (issue === "different turn")
         n[2].params = {
-          threadId: id,
+          threadId: forkId,
           turnId: "unrelated",
           item: { type: "userMessage" },
         };
@@ -203,12 +301,12 @@ test("never take over a different turn, send commentary, or return interrupted o
       if (issue === "second user") n.splice(3, 0, n[1]);
       if (issue === "interrupted")
         n[4].params = {
-          threadId: id,
+          threadId: forkId,
           turn: { id: "new", status: "interrupted" },
         };
       if (issue === "tool")
         n[2].params = {
-          threadId: id,
+          threadId: forkId,
           turnId: "new",
           item: { type: "mcpToolCall" },
         };
@@ -217,7 +315,7 @@ test("never take over a different turn, send commentary, or return interrupted o
     await assert.rejects(draftReply(f.client, id, "What is using disk space?"));
     assert.deepEqual(
       f.active,
-      issue === "tool" ? { threadId: id, turnId: "new" } : undefined,
+      issue === "tool" ? { threadId: forkId, turnId: "new" } : undefined,
       issue,
     );
   }
