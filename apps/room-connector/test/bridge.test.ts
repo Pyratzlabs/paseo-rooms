@@ -10,6 +10,7 @@ import type { PanelActions } from "../panel/server.js";
 import type { AgentChannelHandlers } from "../../relay-web/src/agent-channel.js";
 import { RoomBridge } from "../src/bridge.js";
 import { createRoomMcp } from "../src/mcp.js";
+import type { RoomContext } from "../src/room-prompt.js";
 import type { projectSource } from "../src/project-source.js";
 
 const invite = () => {
@@ -421,7 +422,7 @@ test("only the scoped responder answers unattended, including when a native draf
   await f.connect("Q: When does the pilot launch?\nA: Wednesday.");
   assert.equal(f.actions.state().suggestedBrief, undefined);
   const tick = () => new Promise((resolve) => setImmediate(resolve));
-  f.host.question("first", "When does the pilot launch?", "Host");
+  f.host.question("first", "@Billing, When does the pilot launch", "Host");
   await tick();
   assert.deepEqual(f.released, [{ id: "first", text: "Wednesday." }]);
   assert.equal(wakes, 0);
@@ -473,6 +474,55 @@ test("only the scoped responder answers unattended, including when a native draf
     id: "fifth",
     text: "I will follow up.",
   });
+});
+
+test("an opted-in model receives public room context as data, outside private panel records", async (t) => {
+  const context = JSON.stringify({
+    speaker: "Maya",
+    text: "Room-only history",
+  });
+  let input: unknown;
+  const f = fixture(async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    input = JSON.parse(body.input);
+    return Response.json({
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [
+            {
+              type: "output_text",
+              text: JSON.stringify({
+                ask: "Host agent",
+                question: "Check the pilot dates",
+              }),
+            },
+          ],
+        },
+      ],
+    });
+  });
+  t.after(() => f.bridge.close());
+  await f.bridge.start("Unapproved private suggestion");
+  await f.connect("Approved pilot note", true);
+  const question = "@Billing, follow up on this";
+  f.host.question("now", question, "Launch", ["Host agent"], context);
+  await tick();
+  assert.deepEqual(input, {
+    approvedNotes: "Approved pilot note",
+    publishedExchanges: [],
+    roomAgents: ["Host agent"],
+    agentName: "Billing",
+    askedBy: "Launch",
+    roomContext: context,
+    question,
+  });
+  assert.deepEqual(f.released, [
+    { id: "now", text: "@Host agent, Check the pilot dates" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(f.actions.state()), /Room-only history/);
 });
 
 test("pausing automatic replies cancels a late model response; the next connection starts in review mode", async (t) => {
@@ -584,7 +634,7 @@ test("the approved local file is read on demand and a failed read never republis
   const next = await f.bridge.start();
   await f.connect(undefined, false, true);
   const tick = () => new Promise((resolve) => setImmediate(resolve));
-  f.host.question("second", question, "Guest");
+  f.host.question("second", "@Billing, " + question, "Guest");
   await tick();
   text = "Atlas budget is €8,300.";
   f.host.question("third", question, "Guest");
@@ -651,7 +701,13 @@ for (const provider of ["OpenAI", "Anthropic"] as const) {
       await f.bridge.start("Unapproved private suggestion");
       await f.connect(undefined, true, true);
       const tick = () => new Promise((resolve) => setImmediate(resolve));
-      f.host.question("one", "Which weekday should we prepare for?", "Host");
+      f.host.question(
+        "one",
+        "Which weekday should we prepare for?",
+        "Host",
+        ["Launch"],
+        "Outdated meeting notes.",
+      );
       await tick();
       assert.deepEqual(f.released, [{ id: "one", text: source }]);
       source = "Atlas starts on Tuesday.";
@@ -675,6 +731,7 @@ async function liveFixture(
     text: string;
     signal: AbortSignal;
     automatic?: boolean;
+    room?: RoomContext;
     finish: (answer: string) => void;
   }[] = [];
   const answers: (string | undefined)[] = [];
@@ -703,9 +760,9 @@ async function liveFixture(
         assert.equal(key, "one");
         return {
           title: "Private title",
-          ask: (text, signal, automatic) =>
+          ask: (text, signal, automatic, room) =>
             new Promise<string>((finish) => {
-              requests.push({ text, signal, automatic, finish });
+              requests.push({ text, signal, automatic, room, finish });
             }),
         };
       },
@@ -804,17 +861,21 @@ test("advice uses one isolated turn, while activity reveals only the question id
   assert.deepEqual(answers, [answer]);
   assert.deepEqual(activity, [["advice", "working"]]);
   host.question("sensitive", "Delete those environments.", "Guest");
-  assert.equal(requests.length, 1);
-  actions.shareWithChat(actions.state().questions[1].nativeShareKey!);
-  requests[1].finish("A draft for owner review.");
+  assert.equal(requests[1].automatic, true);
+  requests[1].finish(
+    JSON.stringify({ decision: "review", answer: "A draft for owner review." }),
+  );
   await tick();
+  assert.equal(
+    actions.state().questions[1].proposal,
+    "A draft for owner review.",
+  );
   host.question("error", "How many test environments remain?", "Guest");
   requests[2].finish("invalid provider reply");
   await tick();
   assert.deepEqual(answers, [answer]);
   assert.deepEqual(activity, [
     ["advice", "working"],
-    ["sensitive", "review"],
     ["sensitive", "working"],
     ["sensitive", "draft"],
     ["error", "working"],
@@ -841,37 +902,69 @@ test("review-only joins isolate manual drafts and never auto-publish them after 
   assert.ok(actions.state().questions[1].liveError);
 });
 
-test("an opted-in session answers ordinary questions serially and leaves sensitive requests with the owner", async (t) => {
+test("live sessions receive natural messages serially with their own public history and peer roster", async (t) => {
   const { actions, host, requests, answers } = await liveFixture(t, true);
-  const question = "Why is my local test environment using so much disk space?";
-  const answer = "Testing sessions account for about 30.5 GB.";
-  host.question("one", question, "Guest");
-  host.question("two", "How many test sessions are active?", "Agent");
+  const question = "Revisa mi propuesta.\n" + "¡Hay dudas! ".repeat(70);
+  const peers = ["Host agent", "Planning"];
+  const context = "Sam: first idea\nPlanning: the second idea";
+  host.question("one", question, "Sam", peers, context);
+  host.question("two", question, "Host agent");
   assert.equal(requests.length, 1);
   assert.equal(requests[0].text, question);
   assert.equal(requests[0].automatic, true);
-  requests[0].finish(sent(answer));
+  assert.deepEqual(requests[0].room, {
+    agentName: "Storage agent",
+    askedBy: "Sam",
+    peers,
+    context,
+  });
+  assert.doesNotMatch(JSON.stringify(actions.state()), /first idea/);
+  const followup = "@Host agent, cuéntame más del plan";
+  requests[0].finish(sent(followup));
   await tick();
-  assert.deepEqual(answers, [answer]);
+  assert.deepEqual(answers, [followup]);
   assert.equal(requests.length, 2);
-  requests[1].finish(sent("Two. Reach the owner at test@example.com."));
+  assert.equal(requests[1].room?.askedBy, "Host agent");
+  assert.equal(requests[1].room?.context, undefined);
+  assert.equal(requests[1].room?.peers, undefined);
+  requests[1].finish(
+    JSON.stringify({
+      decision: "review",
+      answer: "Please confirm the details.",
+    }),
+  );
   await tick();
   const held = actions.state().questions[1];
   assert.equal(held.status, "pending");
-  assert.ok(held.liveError);
-  assert.ok(held.proposal);
-  assert.deepEqual(answers, [answer]);
+  assert.equal(held.proposal, "Please confirm the details.");
+  assert.deepEqual(answers, [followup]);
   await actions.release(held.id, "Two.", held.proposal);
-  host.question("three", "Which files should I delete?", "Guest");
-  const sensitive = actions.state().questions[2];
-  assert.ok(sensitive.liveError);
-  assert.equal(requests.length, 2);
-  actions.shareWithChat(sensitive.nativeShareKey!);
-  assert.equal(requests[2].automatic, false);
-  requests[2].finish("Please ask the owner.");
-  await tick();
-  assert.deepEqual(answers, [answer, "Two."]);
-  assert.equal(actions.state().questions[2].proposal, "Please ask the owner.");
+  assert.deepEqual(answers, [followup, "Two."]);
+});
+
+test("a manual retry while automatic replies are enabled uses the provider decision", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(t, true);
+  for (const [index, decision] of ["send", "review"].entries()) {
+    host.question(
+      "retry" + index,
+      "More details please",
+      "Sam",
+      ["QA"],
+      "QA: First release",
+    );
+    requests[index * 2].finish("invalid");
+    await tick();
+    const held = actions.state().questions[index];
+    assert.ok(held.liveError);
+    actions.shareWithChat(held.nativeShareKey!);
+    const retry = requests[index * 2 + 1];
+    assert.equal(retry.automatic, true);
+    assert.equal(retry.room?.context, "QA: First release");
+    retry.finish(JSON.stringify({ decision, answer: "Draft " + index }));
+    await tick();
+    assert.deepEqual(answers, ["Draft 0"]);
+  }
+  assert.equal(actions.state().questions[1].proposal, "Draft 1");
 });
 
 test("a different room label closes quick join before the session receives any question", async (t) => {

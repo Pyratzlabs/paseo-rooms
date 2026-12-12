@@ -3,7 +3,6 @@ import { ExchangeReview } from "./InlineAgent";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
 import { visibleHostText, withThreads, type DisplayItem } from "../timeline";
-import { hostContextIsSafe } from "../../../shared/host-consultation";
 import type {
   RoomAgentCollaboration,
   RoomAgentExchange,
@@ -106,7 +105,7 @@ export function Timeline({
           );
         }
         if (item.kind === "assistant") {
-          const content = visibleHostText(item.text, collaboration?.exchanges);
+          const content = visibleHostText(item.text);
           if (!content) return null;
           return (
             <article
@@ -220,54 +219,85 @@ function Discussion({
   const exchanges = collaboration.exchanges.filter(
     (x) => x.discussionId === thread.id,
   );
+  // Legacy dialogues store the last exchange separately as the summary.
+  // A conversation keeps each public turn inline, including the final one.
+  const inline = thread.conversation || thread.dialogue;
+  const replies = inline
+    ? exchanges.filter(
+        (x) =>
+          x.answer &&
+          (thread.conversation ||
+            x.agentName !== thread.speaker ||
+            x.answer !== thread.answer),
+      )
+    : [];
+  const finalInline =
+    thread.conversation && thread.status === "answered" && replies.length > 0;
   return (
     <>
-      <article
-        className="message user-message"
-        data-thread-id={thread.id}
-        tabIndex={-1}
-      >
-        <div className="message-author">
-          <ParticipantAvatar seed={thread.authorId} />
-          <bdi>{thread.author}</bdi>
-        </div>
-        <Markdown text={thread.message} />
-        <CopyRoomText text={thread.message} />
-      </article>
-      {thread.dialogue &&
-        exchanges
-          .filter(
-            (x) =>
-              x.answer &&
-              !(x.agentName === thread.speaker && x.answer === thread.answer),
-          )
-          .map((x) => (
-            <article className="message assistant-message" key={x.id}>
-              <span className="author">
-                <AgentName name={x.agentName} />
-              </span>
-              <p className="agent-plain-text">{x.answer}</p>
-              <CopyRoomText text={x.answer!} />
-            </article>
-          ))}
-      {exchanges.map((turn) =>
-        turn.hostAnswer && hostContextIsSafe(turn.hostAnswer) ? (
-          <article
-            className="message assistant-message"
-            key={"host:" + turn.id}
-          >
-            <span className="author">
-              <AgentName name="Host agent" /> · Reply to{" "}
-              <bdi>{turn.agentName}</bdi>
-            </span>
-            <p className="agent-plain-text">{turn.hostAnswer}</p>
-            <CopyRoomText text={turn.hostAnswer} />
-          </article>
-        ) : null,
+      {/* The native host's opening message already appears in the timeline. */}
+      {!thread.hostInitiated && (
+        <article
+          className="message user-message"
+          data-thread-id={thread.id}
+          tabIndex={-1}
+        >
+          <div className="message-author">
+            <ParticipantAvatar seed={thread.authorId} />
+            <bdi>{thread.author}</bdi>
+          </div>
+          {thread.conversation ? (
+            <p className="agent-plain-text">{thread.message}</p>
+          ) : (
+            <Markdown text={thread.message} />
+          )}
+          <CopyRoomText text={thread.message} />
+        </article>
       )}
-      {thread.status !== "sent" && (
+      {replies.map((x, index) => (
+        <article
+          key={x.id}
+          className="message assistant-message"
+          data-chat-exchange-id={x.id}
+          data-thread-id={
+            thread.hostInitiated && index === 0 ? thread.id : undefined
+          }
+          data-thread-reply={
+            finalInline && index === replies.length - 1 ? thread.id : undefined
+          }
+          tabIndex={-1}
+        >
+          <span className="author">
+            <AgentName
+              name={x.agentId === "host-agent" ? "Host agent" : x.agentName}
+            />
+          </span>
+          <p className="agent-plain-text">{x.answer}</p>
+          <CopyRoomText text={x.answer!} />
+        </article>
+      ))}
+      {!thread.conversation &&
+        exchanges.map((turn) =>
+          turn.hostAnswer ? (
+            <article
+              className="message assistant-message"
+              key={"host:" + turn.id}
+            >
+              <span className="author">
+                <AgentName name="Host agent" /> · Reply to{" "}
+                <bdi>{turn.agentName}</bdi>
+              </span>
+              <p className="agent-plain-text">{turn.hostAnswer}</p>
+              <CopyRoomText text={turn.hostAnswer} />
+            </article>
+          ) : null,
+        )}
+      {!finalInline && thread.status !== "sent" && (
         <article
           className="message assistant-message"
+          data-thread-id={
+            thread.hostInitiated && !replies.length ? thread.id : undefined
+          }
           data-thread-reply={thread.id}
           tabIndex={-1}
         >
@@ -277,7 +307,7 @@ function Discussion({
             collaboration={collaboration}
             stop={stop}
           />
-          {!thread.dialogue && exchanges.length > 0 && (
+          {!inline && exchanges.length > 0 && (
             <details
               className="discussion-details work-detail"
               onToggle={(event) => {
@@ -401,7 +431,7 @@ function DiscussionReply({
       {entry.status === "closed" && (
         <small className="discussion-closed">Discussion closed</small>
       )}
-      {entry.answer && (
+      {entry.status === "answered" && entry.answer && (
         <>
           <span className="author">
             {"agentName" in entry ? (
@@ -409,6 +439,8 @@ function DiscussionReply({
                 <AgentName name={entry.agentName} /> · Reply to{" "}
                 <bdi>{entry.askedBy}</bdi>
               </>
+            ) : entry.conversation ? (
+              <AgentName name={entry.speaker ?? "Agent"} />
             ) : entry.speaker && entry.speaker !== "Room summary" ? (
               <AgentName name={entry.speaker} />
             ) : (

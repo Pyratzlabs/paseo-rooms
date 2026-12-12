@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { conversationHost } from "../src/conversation-host.js";
+import { HostAgentQuestions } from "../src/host-agent-questions.js";
+import type { StreamHandler } from "../src/paseo.js";
 import {
   publicRoomStream,
   publicRoomHistory,
@@ -459,4 +462,246 @@ test("room connector controls, native questions and unpublished drafts stay priv
     detail: { result: 3 },
   };
   assert.equal(publicTimelineItem(unrelated), unrelated);
+});
+
+function nativeChat(agentId: string) {
+  const handlers = new Set<StreamHandler>();
+  const sent: { prompt: string; messageId: string; signal?: AbortSignal }[] =
+    [];
+  const host: Parameters<typeof conversationHost>[0] = {
+    agentInfo: async () => ({ status: "idle", title: null, provider: "mock" }),
+    subscribeAgent: async (_, handler) => {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    sendToAgent: async (_, prompt, opts, signal) => {
+      sent.push({ prompt, messageId: opts!.messageId, signal });
+    },
+  };
+  function emit(
+    event: Extract<Parameters<StreamHandler>[0]["event"], { provider: string }>,
+    seq?: number,
+  ) {
+    for (const handle of [...handlers])
+      handle({ agentId, event, seq, timestamp: "now" });
+  }
+  return { host, emit, sent, handlers };
+}
+
+const input = {
+  speaker: "印刷",
+  text: '¿Y ahora?\n"@Name, please respond" — ¡sí!\n🚀',
+  context: "以前の質問\nأهلاً",
+  peers: ["Another agent"],
+  fromAgent: true,
+};
+const flush = () => new Promise<void>((done) => setImmediate(done));
+
+test("native room turns preserve the actual messages and use only a correlated final reply", async () => {
+  const { host, emit, sent, handlers } = nativeChat("correlation");
+  const call = conversationHost(host, "correlation");
+  const reply = call(input, new AbortController().signal);
+  await flush();
+  const { prompt, messageId } = sent[0];
+  assert.deepEqual(JSON.parse(prompt.split("\n").at(-1)!), input);
+  const own = { provider: "mock", turnId: "room" };
+  const unrelated = { provider: "mock", turnId: "other" };
+  // A user echo can come before the native start and use a provider ID.
+  emit({
+    ...own,
+    type: "timeline",
+    item: {
+      type: "user_message",
+      text: prompt,
+      clientMessageId: messageId,
+      messageId: "provider",
+    },
+  });
+  emit({ ...own, type: "turn_started" });
+  emit(
+    {
+      ...own,
+      type: "timeline",
+      item: {
+        type: "assistant_message",
+        text: "intermediate",
+        messageId: "early",
+      },
+    },
+    1,
+  );
+  emit({
+    ...unrelated,
+    type: "timeline",
+    item: { type: "assistant_message", text: "other response" },
+  });
+  emit({ ...unrelated, type: "turn_completed" });
+  const piece = (text: string, seq: number) =>
+    emit(
+      {
+        ...own,
+        type: "timeline",
+        item: { type: "assistant_message", text, messageId: "final" },
+      },
+      seq,
+    );
+  piece("@Another agent, ", 2);
+  piece("duplicate", 2);
+  piece("Vérifiez les données.\n確認してください。", 3);
+  emit({ ...own, type: "turn_completed" });
+  assert.equal(
+    await reply,
+    "@Another agent, Vérifiez les données.\n確認してください。",
+  );
+  assert.equal(handlers.size, 0);
+});
+
+test("rooms sharing a native chat wait for the owner and one another, with independent stops", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { host, emit, sent, handlers } = nativeChat("queue");
+  let running = true;
+  host.agentInfo = async () => ({
+    status: running ? "running" : "idle",
+    title: null,
+    provider: "mock",
+  });
+  const a = conversationHost(host, "queue");
+  const b = conversationHost(host, "queue");
+  const stopQueued = new AbortController(),
+    stopActive = new AbortController();
+  const first = a(input, new AbortController().signal);
+  const skipped = b(input, stopQueued.signal);
+  const last = b({ ...input, text: "last" }, stopActive.signal);
+  stopQueued.abort();
+  await assert.rejects(skipped, { name: "AbortError" });
+  await flush();
+  assert.equal(sent.length, 0);
+  running = false;
+  t.mock.timers.tick(1000);
+  await flush();
+  t.mock.timers.tick(300_000);
+  assert.equal(sent.length, 1);
+  const marker = sent[0].prompt.match(/\[Room [0-9a-f]{12}\]/)![0];
+  const turn = { provider: "mock", turnId: "a" };
+  emit({ ...turn, type: "turn_started" });
+  for (const text of [
+    marker.slice(0, 5),
+    marker.slice(5) + " " + "a".repeat(12_500),
+  ])
+    emit({
+      ...turn,
+      type: "timeline",
+      item: { type: "assistant_message", text },
+    });
+  emit({ ...turn, type: "turn_completed" });
+  const long = await first;
+  assert.equal(long.length, 12_000);
+  assert.match(long, /\[Reply truncated\]$/);
+  await flush();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].prompt, /"text":"last"/);
+  stopActive.abort();
+  await assert.rejects(last, { name: "AbortError" });
+  assert.ok(sent[1].signal?.aborted);
+  assert.equal(handlers.size, 0);
+});
+
+test("room control echoes hide unmarked replies and cannot trigger the native observer", async () => {
+  const { host, emit } = nativeChat("isolation");
+  const asked: string[] = [];
+  const observer = new HostAgentQuestions(
+    "isolation",
+    host.subscribeAgent,
+    () => new Set(["id"]),
+    (name) =>
+      name === "agent"
+        ? { id: "id", ask: (text) => asked.push(text) }
+        : undefined,
+  );
+  observer.start();
+  await flush();
+  const project = publicRoomStream("isolation");
+  const message = "@Agent, Résume ce point.\n日本語でお願いします。";
+  const request = {
+    type: "user_message" as const,
+    text: "[Room conversation]\nPrivate control",
+  };
+  const other = { type: "user_message" as const, text: "Ordinary chat" };
+  const assistant = { type: "assistant_message" as const, text: message };
+  for (const [turnId, item] of [
+    ["room", request],
+    ["ordinary", other],
+  ] as const) {
+    const turn = { turnId, provider: "mock" };
+    const echo = { provider: "mock", type: "timeline" as const, item };
+    const answer = { ...turn, type: "timeline" as const, item: assistant };
+    const start = { ...turn, type: "turn_started" as const };
+    const done = { ...turn, type: "turn_completed" as const };
+    for (const event of [echo, start, answer, done]) emit(event);
+    const frames = [echo, start, answer, done].flatMap(project);
+    assert.equal(JSON.stringify(frames).includes("Private control"), false);
+    assert.equal(
+      JSON.stringify(frames).includes("Résume ce point."),
+      item === other,
+    );
+  }
+  assert.deepEqual(asked, ["Résume ce point.\n日本語でお願いします。"]);
+  const history = publicRoomHistory(
+    [request, assistant, other, assistant].map((item) => ({
+      item,
+      timestamp: "now",
+    })),
+  );
+  assert.deepEqual(
+    history.map((e) => e.item),
+    [
+      { type: "room_consultation" },
+      { type: "room_consultation" },
+      other,
+      assistant,
+    ],
+  );
+  observer.stop();
+});
+
+test("an unrelated native turn stays visible while the room waits, and an unverified answer stays private", async () => {
+  const agentId = "concurrent";
+  const { host, emit, handlers } = nativeChat(agentId);
+  const project = publicRoomStream(agentId);
+  const call = conversationHost(host, agentId);
+  const reply = call(input, new AbortController().signal);
+  await flush();
+  const ordinary = { turnId: "ordinary", provider: "mock" };
+  const events = [
+    {
+      ...ordinary,
+      type: "timeline",
+      item: { type: "user_message", text: "Owner message" },
+    },
+    { ...ordinary, type: "turn_started" },
+    {
+      ...ordinary,
+      type: "timeline",
+      item: { type: "assistant_message", text: "Owner reply" },
+    },
+    { ...ordinary, type: "turn_completed" },
+  ] as const;
+  for (const event of events) {
+    emit(event);
+    assert.deepEqual(project(event), [event]);
+  }
+  const room = { provider: "mock", turnId: "new" };
+  const start = { ...room, type: "turn_started" as const };
+  const bad = {
+    ...room,
+    type: "timeline" as const,
+    item: { type: "assistant_message" as const, text: "No prompt, no marker" },
+  };
+  emit(start);
+  project(start);
+  emit(bad);
+  assert.deepEqual(project(bad), []);
+  emit({ ...room, type: "turn_completed" });
+  await assert.rejects(reply, /host_reply_unavailable/);
+  assert.equal(handlers.size, 0);
 });

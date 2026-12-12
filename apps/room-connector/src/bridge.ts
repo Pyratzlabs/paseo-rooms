@@ -25,6 +25,7 @@ import {
 import { openOwnerBrowser } from "./browser.js";
 import { projectSource } from "./project-source.js";
 import type { LiveCodex, LiveSession } from "./live-codex.js";
+import type { RoomContext } from "./room-prompt.js";
 import { LiveAllowance, liveReply } from "./live-review.js";
 
 const MAX_RETAINED_TURNS = 48;
@@ -83,6 +84,8 @@ class Binding {
   private session?: LiveSession;
   private readonly investigating = new Map<string, AbortController>();
   private readonly liveQueue = new Set<PanelQuestion>();
+  // Keep the room context out of panel snapshots and native MCP chat calls.
+  private readonly liveContext = new WeakMap<PanelQuestion, RoomContext>();
   private readonly allowance = new LiveAllowance();
   private report?: ReportActivity;
   private readonly progress = new WeakMap<PanelQuestion, AgentActivity>();
@@ -145,7 +148,7 @@ class Binding {
     for (const q of this.liveQueue) {
       this.liveQueue.delete(q);
       if (q.status !== "pending") continue;
-      const reason = this.allowance.reviewReason(q.text);
+      const reason = this.allowance.reviewReason();
       if (reason) {
         delete q.working;
         q.liveError = reason;
@@ -158,7 +161,11 @@ class Binding {
     }
   }
 
-  private async answerFromBrief(q: PanelQuestion, peers?: string[]) {
+  private async answerFromBrief(
+    q: PanelQuestion,
+    peers?: string[],
+    context?: string,
+  ) {
     const responder = this.responder;
     if (!this.state.automatic || !responder) {
       this.activity(q, "review");
@@ -188,6 +195,7 @@ class Binding {
         controller.signal,
         peers,
         notes,
+        { agentName: this.state.agentName, askedBy: q.askedBy, context },
       );
       if (
         answer &&
@@ -235,10 +243,11 @@ class Binding {
         q.text,
         controller.signal,
         this.state.canAutomate ? automatic : undefined,
+        this.liveContext.get(q),
       );
       if (controller.signal.aborted || q.status !== "pending") return;
       const { answer, publish } = automatic
-        ? liveReply(raw, q.text)
+        ? liveReply(raw)
         : { answer: raw, publish: false };
       this.validAnswer(answer);
       q.proposal = answer.trim();
@@ -324,7 +333,9 @@ class Binding {
         if (this.session) {
           if (this.investigating.size || this.state.reconnecting)
             throw new Error("Wait for the current request to finish.");
-          void this.draft(q, this.session);
+          // An owner can retry a failed or budget-limited turn. Honor their
+          // chosen review setting at the time of this click.
+          void this.draft(q, this.session, this.state.automatic);
           return;
         }
         q.sharedWithChat = true;
@@ -406,7 +417,7 @@ class Binding {
           enableActivity: (report) => {
             this.report = report;
           },
-          question: (id, text, askedBy, peers) => {
+          question: (id, text, askedBy, peers, context) => {
             if (
               this.state.status !== "approved" ||
               this.state.questions.some((q) => q.id === id)
@@ -435,6 +446,13 @@ class Binding {
               nativeShareKey: randomBytes(16).toString("base64url"),
             };
             questions.push(q);
+            if (this.session)
+              this.liveContext.set(q, {
+                agentName: this.state.agentName,
+                askedBy,
+                peers,
+                context,
+              });
             if (
               this.session &&
               this.state.automatic &&
@@ -443,7 +461,7 @@ class Binding {
               q.working = true;
               this.liveQueue.add(q);
               this.nextLive();
-            } else void this.answerFromBrief(q, peers);
+            } else void this.answerFromBrief(q, peers, context);
             this.changes.emit("change");
           },
           cancel: (id) => {
@@ -454,6 +472,7 @@ class Binding {
             ) {
               question.status = "closed";
               this.liveQueue.delete(question);
+              this.liveContext.delete(question);
               delete question.working;
               this.investigating.get(id)?.abort();
               delete question.proposal;
@@ -506,6 +525,7 @@ class Binding {
     this.responder = undefined;
     for (const controller of this.investigating.values()) controller.abort();
     for (const q of this.state.questions) {
+      this.liveContext.delete(q);
       if (q.status === "sending") q.status = "unconfirmed";
       else if (q.status === "pending") q.status = "closed";
       delete q.working;
@@ -622,6 +642,7 @@ class Binding {
         throw new Error("The draft has changed. Review it again.");
     }
     q.status = "sending";
+    this.liveContext.delete(q);
     if (text === undefined) {
       this.liveQueue.delete(q);
       delete q.working;

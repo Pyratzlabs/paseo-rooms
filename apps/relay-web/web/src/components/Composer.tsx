@@ -446,7 +446,9 @@ export function Composer({
         ) : (
           <>
             {routing
-              ? "Everyone can read this chat · Tags choose who responds"
+              ? routing.collaboration.conversation
+                ? "Everyone in the room can read this chat · People only keeps messages out of agent context"
+                : "Everyone can read this chat · Tags choose who responds"
               : "Enter to send · Shift + Enter for a new line"}
             {images ? " · One image up to 2 MiB" : ""}
           </>

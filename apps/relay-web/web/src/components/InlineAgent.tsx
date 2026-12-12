@@ -188,12 +188,15 @@ function SessionPicker({ agent }: { agent: PrivateAgent }) {
           disabled={joining}
           onChange={(event) => setAutomatic(event.currentTarget.checked)}
         />
-        Answer routine questions automatically
+        Let {provider} send replies automatically
       </label>
       <p className="agent-context-note">
-        Everyone sees this name and published replies. Replies use your account
-        and can reveal private details from the read-only session copy. Uncheck
-        to review every answer.
+        {provider} uses your account, a read-only copy of this session and
+        recent shared chat. Everyone in the room sees your agent’s name and
+        replies, which may reveal private details.{" "}
+        {automatic
+          ? "Your agent can publish directly or ask you to review a draft."
+          : "You’ll review every reply before sending."}
       </p>
       {error && (
         <p role="alert">
@@ -287,8 +290,8 @@ export function InlineSetup({
             </>
           ) : (
             <p>
-              Keep this room and Terminal open. Type @ in chat to ask your agent
-              a question.
+              Keep this room and Terminal open. Type @ in chat to include your
+              agent.
             </p>
           )}
         </>
@@ -361,6 +364,13 @@ export function InlineReview({
   return (
     <section className="inline-review" aria-label="Private review">
       <strong>Only you can see this review</strong>
+      {!proposal && (
+        <p>
+          {agent.state.automatic
+            ? `Ask ${providerName(agent)} to reply directly or flag a draft for your review.`
+            : `Ask ${providerName(agent)} for a private draft. You decide what to send.`}
+        </p>
+      )}
       {question.liveError && <p>{question.liveError}</p>}
       {proposal && (
         <label className="inline-field">

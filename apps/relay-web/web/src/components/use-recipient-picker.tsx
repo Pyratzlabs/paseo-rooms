@@ -198,11 +198,12 @@ export function useRecipientPicker({
     event.preventDefault();
     return true;
   }
-  const label = peopleOnly
-    ? "People only"
-    : preview?.route.mode === "direct"
-      ? "Tagged"
-      : "Auto";
+  const label =
+    peopleOnly || preview?.route.mode === "people"
+      ? "People only"
+      : preview?.route.mode === "direct"
+        ? "Tagged"
+        : "Auto";
   const activeId = open ? listId + "-" + current : undefined;
   return {
     onKeyDown,
@@ -224,7 +225,9 @@ export function useRecipientPicker({
           const mode = typeof option === "string";
           const detail = mode
             ? option === "auto"
-              ? "Clear tags · Choose relevant agents"
+              ? routing.collaboration.conversation
+                ? "Clear tags · Host agent and your available agents"
+                : "Clear tags · Choose relevant agents"
               : "Agents stay quiet"
             : option.detail +
               (option.paused

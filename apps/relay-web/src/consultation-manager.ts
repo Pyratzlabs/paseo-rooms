@@ -105,6 +105,7 @@ async function receiveQuestion(
   text: string,
   askedBy: string,
   peers?: string[],
+  context?: string,
 ) {
   if (
     entry.view.status !== "approved" ||
@@ -141,6 +142,8 @@ async function receiveQuestion(
           AbortSignal.timeout(45_000),
         ]),
         peers,
+        undefined,
+        { agentName: entry.view.name, askedBy, context },
       ));
     if (
       reply &&
@@ -244,8 +247,8 @@ export async function attachConsultation(
           entry.view.status = "approved";
           delete entry.view.pairingCode;
         },
-        question(questionId, text, by, peers) {
-          void receiveQuestion(entry, questionId, text, by, peers);
+        question(questionId, text, by, peers, context) {
+          void receiveQuestion(entry, questionId, text, by, peers, context);
         },
         cancel(questionId) {
           cancel(entry, questionId);

@@ -3,7 +3,8 @@ import { isObject, validId } from "./room-attachments.js";
 export const ROOM_AGENTS_CAPABILITY = "roomAgents";
 export const MAX_AGENT_QUESTION = 1024;
 export const MAX_AGENT_ANSWER = 3072;
-export const MAX_AGENT_TURN = 5000;
+export const MAX_LEGACY_AGENT_TURN = 5000;
+export const MAX_AGENT_TURN = 12_000;
 export const isSourceMessageId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= 256;
 
@@ -56,6 +57,8 @@ export const validParticipantSecret = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
 export interface RoomThread {
+  hostInitiated?: boolean;
+  conversation?: boolean;
   dialogue?: boolean;
   id: string;
   author: string;
@@ -69,6 +72,7 @@ export interface RoomThread {
 }
 
 export interface RoomAgentCollaboration {
+  conversation?: boolean;
   routing?: boolean;
   topicRouting?: boolean;
   dialogue?: boolean;
@@ -94,6 +98,8 @@ export function isRoomAgentCollaboration(
   )
     return false;
   return (
+    (value.conversation === undefined ||
+      typeof value.conversation === "boolean") &&
     (value.routing === undefined || typeof value.routing === "boolean") &&
     (value.dialogue === undefined || typeof value.dialogue === "boolean") &&
     (value.hostConsultation === undefined ||
@@ -109,6 +115,10 @@ export function isRoomAgentCollaboration(
             isObject(t) &&
             validId(t.id) &&
             validId(t.authorId) &&
+            (t.hostInitiated === undefined ||
+              (t.hostInitiated === true && t.conversation === true)) &&
+            (t.conversation === undefined ||
+              typeof t.conversation === "boolean") &&
             (t.dialogue === undefined || typeof t.dialogue === "boolean") &&
             shortName(t.author) &&
             typeof t.timestamp === "string" &&
@@ -158,7 +168,8 @@ export function isRoomAgentCollaboration(
             Number.isFinite(Date.parse(e.timestamp)))) &&
         (e.sourceMessageId === undefined ||
           isSourceMessageId(e.sourceMessageId)) &&
-        validId(e.agentId) &&
+        (validId(e.agentId) ||
+          (e.agentId === "host-agent" && validId(e.discussionId))) &&
         (e.activity === undefined ||
           e.activity === "consulting" ||
           isAgentActivity(e.activity)) &&
@@ -177,7 +188,8 @@ export function isRoomAgentCollaboration(
         (e.status === "answered"
           ? typeof e.answer === "string" &&
             e.answer.length > 0 &&
-            e.answer.length <= MAX_AGENT_ANSWER
+            e.answer.length <=
+              (e.agentId === "host-agent" ? MAX_AGENT_TURN : MAX_AGENT_ANSWER)
           : (e.status === "pending" || e.status === "closed") &&
             e.answer === undefined),
     )

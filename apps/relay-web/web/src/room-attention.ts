@@ -114,7 +114,7 @@ export class RoomAttention {
     const restored = freshJoin ? this.restored : undefined;
     this.restored = undefined;
     this.collaboration = state;
-    const threads = new Set(state.threads?.map((t) => t.id));
+    const threads = new Map(state.threads?.map((t) => [t.id, t]));
     for (const thread of state.threads ?? []) {
       const mine = thread.authorId === this.selfId;
       const mention = "thread:" + thread.id;
@@ -141,19 +141,22 @@ export class RoomAttention {
       )
         this.notify({
           key: result,
-          label: "Your discussion closed without an answer.",
+          label: thread.conversation
+            ? "Your conversation closed."
+            : "Your discussion closed without an answer.",
           destination: "reply",
           itemId: thread.id,
         });
       if (
         thread.status === "answered" &&
-        (mine || this.tagged(thread.answer ?? ""))
+        (mine || (!thread.conversation && this.tagged(thread.answer ?? "")))
       )
         this.notify({
           key: result,
-          label:
-            (thread.speaker ?? "An agent") +
-            (mine ? " answered your question." : " mentioned you."),
+          label: thread.conversation
+            ? (thread.speaker ?? "An agent") + " replied to your message."
+            : (thread.speaker ?? "An agent") +
+              (mine ? " answered your question." : " mentioned you."),
           destination: "reply",
           itemId: thread.id,
         });
@@ -182,9 +185,17 @@ export class RoomAttention {
       this.remember("exchange:" + last.id + ":" + last.status);
     }
     for (const exchange of state.exchanges) {
-      // The room shows one result per discussion. Intermediate turns do not
-      // trigger their own mention or answer alerts.
-      if (exchange.discussionId && threads.has(exchange.discussionId)) continue;
+      // Only public replies appear inline. Never alert on a relay prompt.
+      // The author already receives a single completion alert for the thread.
+      const thread =
+        exchange.discussionId && threads.get(exchange.discussionId);
+      if (
+        thread &&
+        (!thread.conversation ||
+          exchange.status !== "answered" ||
+          thread.authorId === this.selfId)
+      )
+        continue;
       const key = "exchange:" + exchange.id + ":" + exchange.status;
       if (
         freshJoin &&

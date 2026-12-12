@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import type { SessionPage } from "../panel/server.js";
 import { withCodex, type CodexClient } from "./codex-rpc.js";
-import { roomPrompt } from "./room-prompt.js";
+import { roomPrompt, type RoomContext } from "./room-prompt.js";
 
 export interface LiveSession {
   title: string;
@@ -11,6 +11,7 @@ export interface LiveSession {
     question: string,
     signal: AbortSignal,
     automatic?: boolean,
+    room?: RoomContext,
   ): Promise<string>;
 }
 export interface LiveCodex {
@@ -82,9 +83,9 @@ export function liveCodex(run = withCodex): LiveCodex {
       keys.clear();
       return {
         title: selected.title,
-        ask: (question, signal, automatic) =>
+        ask: (question, signal, automatic, room) =>
           run(AbortSignal.any([signal, AbortSignal.timeout(180000)]), (c) =>
-            draftReply(c, selected.id, question, automatic),
+            draftReply(c, selected.id, question, automatic, room),
           ),
       };
     },
@@ -222,6 +223,7 @@ export async function draftReply(
   sourceId: string,
   question: string,
   automatic?: boolean,
+  room?: RoomContext,
 ) {
   const { last, threadId } = await resumeIdle(
     c,
@@ -229,7 +231,7 @@ export async function draftReply(
     automatic !== undefined,
   );
   const clientUserMessageId = randomUUID();
-  const text = roomPrompt(question, automatic);
+  const text = roomPrompt(question, automatic, room);
   const started = z.object({ turn }).parse(
     await c.request("turn/start", {
       threadId,

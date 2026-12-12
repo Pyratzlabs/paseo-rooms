@@ -15,7 +15,13 @@ export type ReportActivity = (
 export interface AgentChannelHandlers {
   welcome(room: string, pairingCode: string, agentId?: string): void;
   approve(): void;
-  question(id: string, text: string, askedBy: string, peers?: string[]): void;
+  question(
+    id: string,
+    text: string,
+    askedBy: string,
+    peers?: string[],
+    context?: string,
+  ): void;
   cancel(id: string): void;
   enableActivity?(report: ReportActivity): void;
   reconnecting?(value: boolean): void;
@@ -271,6 +277,8 @@ export function createAgentPeer(
           p.text.length <= MAX_AGENT_TURN &&
           typeof p.askedBy === "string" &&
           p.askedBy.length <= 120 &&
+          (p.context === undefined ||
+            (typeof p.context === "string" && p.context.length <= 8000)) &&
           (p.peers === undefined ||
             (Array.isArray(p.peers) &&
               p.peers.length <= 4 &&
@@ -282,7 +290,7 @@ export function createAgentPeer(
           if (activeQuestion === p.id) return;
           if (activeQuestion) throw new Error();
           activeQuestion = p.id;
-          handlers.question(p.id, p.text, p.askedBy, p.peers);
+          handlers.question(p.id, p.text, p.askedBy, p.peers, p.context);
         } else if (approved && r.kind === "agent_cancel" && validId(p.id)) {
           if (activeQuestion === p.id) {
             activeQuestion = undefined;
@@ -321,6 +329,7 @@ export function createAgentPeer(
               : {}),
           capabilities: {
             agentResume: true,
+            conversation: true,
             ...(handlers.enableActivity && { agentActivity: true }),
           },
           displayName: name,

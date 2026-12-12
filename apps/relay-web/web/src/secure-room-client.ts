@@ -358,6 +358,7 @@ export async function connectSecureRoom(
   let typingSupported = false;
   let hostConsultation = false;
   let dialogue = false;
+  let conversation = false;
   let answerReceipts = false;
   let closed = false;
   let outgoing = Promise.resolve();
@@ -418,6 +419,7 @@ export async function connectSecureRoom(
             record.payload.capabilities.typing === true;
           hostConsultation = welcome.collaboration?.hostConsultation === true;
           dialogue = welcome.collaboration?.dialogue === true;
+          conversation = welcome.collaboration?.conversation === true;
           imageSupport = welcome.images;
           agentSupport = welcome.collaboration !== undefined;
           routing = welcome.collaboration?.routing === true;
@@ -506,6 +508,7 @@ export async function connectSecureRoom(
       ...(hostTicket ? { hostTicket } : {}),
       capabilities: {
         routing: true,
+        conversation: true,
         participantControls: true,
         typing: true,
         messages: true,
@@ -734,6 +737,7 @@ export async function connectSecureRoom(
       if (textEncoder.encode(message).length > MAX_MESSAGE_BYTES)
         throw new Error("message_too_large");
       if (
+        (route.conversation && !conversation) ||
         (route.hostConsultation && !hostConsultation) ||
         (route.dialogue && !dialogue)
       )

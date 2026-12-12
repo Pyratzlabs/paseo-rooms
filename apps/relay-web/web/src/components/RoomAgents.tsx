@@ -8,6 +8,7 @@ import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import { ExchangeReview } from "./InlineAgent";
 import { RoomLink } from "./RoomLink";
+import { NavigationIcon } from "./NavigationIcon";
 import { AgentAvatar, AgentName, ExchangeByline } from "./AgentAvatar";
 import { ActivityLabel, AgentActivity } from "./Participants";
 import "./room-agents.css";
@@ -57,8 +58,13 @@ export function AgentDirectory({
   );
   return (
     <section className="agent-directory" aria-label="Room agents">
-      <div className="participants-heading">
-        Agents <span className="participant-count">{agents.length + 1}</span>
+      <div
+        className="participants-heading"
+        title={`Agents (${agents.length + 1})`}
+      >
+        <NavigationIcon name="agents" />
+        <span>Agents</span>
+        <span className="participant-count">{agents.length + 1}</span>
       </div>
       {paused && (
         <small className="agent-context-note" role="status">
@@ -70,7 +76,7 @@ export function AgentDirectory({
           type="button"
           className="agent-directory-row"
           disabled={!pause}
-          title={pause ? "Mention @Host agent" : undefined}
+          title={pause ? "Mention @Host agent" : "Host agent"}
           aria-label={pause ? "Mention Host agent" : undefined}
           aria-describedby={`${statusPrefix}-host`}
           onClick={() => open("host-agent")}
@@ -202,8 +208,14 @@ export function AgentDirectory({
           Couldn’t update your agent. Check its status and try again.
         </p>
       )}
-      <button className="agent-link" type="button" onClick={() => open()}>
-        <span aria-hidden="true">＋</span> Bring my agent
+      <button
+        className="agent-link"
+        type="button"
+        title="Bring my agent"
+        onClick={() => open()}
+      >
+        <NavigationIcon name="add" />
+        <span>Bring my agent</span>
       </button>
     </section>
   );

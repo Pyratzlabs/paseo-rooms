@@ -18,6 +18,7 @@ import { consultHost } from "../src/consult-host.js";
 import { routeMessage } from "../src/room-routing.js";
 import { routePreview, roomRecipients } from "../web/src/recipients.js";
 import { parseDialogue } from "../shared/agent-dialogue.js";
+import { isRoomAgentCollaboration } from "../shared/room-agents.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -932,6 +933,7 @@ async function imageTestGuest(
     secret?: string;
     departed?: boolean;
     routing?: boolean;
+    conversation?: boolean;
     hostTicket?: string;
   },
   checkRateLimit: () => boolean = () => true,
@@ -977,6 +979,7 @@ async function imageTestGuest(
         capabilities: {
           ...(membership && { participantControls: true }),
           ...(membership?.routing && { routing: true }),
+          ...(membership?.conversation && { conversation: true }),
           "room-images-v1": true,
           ...(roomAgents && { roomAgents }),
         },
@@ -2437,13 +2440,15 @@ async function connectAgent(
   deps: SecureRoomDeps,
   displayName: string,
   activity = false,
+  ownerKey?: string,
+  rateLimit: (token: string) => boolean = () => true,
 ) {
   const [server, peer] = socketPair(),
     records = receivedRecords();
   const opened = openSecureRoomSocket(
     `/v2/rooms/${room.token}/ws`,
     server,
-    () => true,
+    rateLimit,
     async () => {
       throw new Error("unreachable");
     },
@@ -2464,7 +2469,8 @@ async function connectAgent(
         v: 2,
         kind: "join_agent",
         joinAttemptId: crypto.randomUUID(),
-        inviteSecret: room.inviteSecret,
+        inviteSecret: ownerKey ?? room.inviteSecret,
+        ...(ownerKey && { ownerKey }),
         displayName,
         ownerName: "Alice",
         capabilities: {
@@ -3275,5 +3281,383 @@ test(
     assert.equal(snapshot.exchanges.at(-1)?.hostAnswer, facts);
     assert.equal(snapshot.threads?.at(-1)?.answer, final);
     assert.equal(admin.pending, false);
+  },
+);
+
+test(
+  "encrypted conversation delivers the human post and every guest reply to the host exactly once, without exposing native control traffic",
+  { timeout: 8000 },
+  async (t) => {
+    const room = createRoom("conversation", "Planning");
+    t.after(async () => {
+      await closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    });
+    const fake = fakeDependencies();
+    const history: Awaited<ReturnType<SecureRoomDeps["fetchFullHistory"]>> = [
+      {
+        item: { type: "assistant_message", text: "Earlier native chat" },
+        timestamp: new Date().toISOString(),
+      },
+    ];
+    const hostReplies = [
+      "Sí, revisemos los resultados.",
+      "Los dos primeros están listos.\nEl tercero sigue abierto.",
+      "Gracias por confirmarlo.\n" +
+        "Seguimos con el análisis. ".repeat(170) +
+        "Fin.",
+    ];
+    type Item = Extract<TestTimelineEvent, { type: "timeline" }>["item"];
+    let pendingSignal: AbortSignal | undefined;
+    fake.deps.agentInfo = async () => ({
+      status: "idle",
+      title: "Planning",
+      provider: "mock",
+    });
+    fake.deps.fetchFullHistory = async () => history;
+    fake.deps.sendToAgent = async (_, prompt, options, signal) => {
+      const index = fake.sentMessages.push(prompt) - 1;
+      const native = { turnId: crypto.randomUUID(), provider: "mock" };
+      const timeline = (item: Item) => {
+        history.push({
+          item,
+          turnId: native.turnId,
+          timestamp: new Date().toISOString(),
+        });
+        fake.publish({ ...native, type: "timeline", item });
+      };
+      fake.publish({ ...native, type: "turn_started" });
+      timeline({
+        type: "user_message",
+        text: prompt,
+        clientMessageId: options?.messageId,
+      });
+      timeline({ type: "reasoning", text: "Unpublished native reasoning" });
+      timeline({
+        type: "assistant_message",
+        messageId: "draft",
+        text: "Unpublished native draft",
+      });
+      if (index >= hostReplies.length) {
+        pendingSignal = signal;
+        return;
+      }
+      // A correlated provider reply need not repeat the room control marker.
+      timeline({
+        type: "assistant_message",
+        messageId: "final",
+        text: hostReplies[index],
+      });
+      fake.publish({ ...native, type: "turn_completed" });
+    };
+    const join = (name: string, secret?: string) =>
+      imageTestGuest(room, fake.deps, name, undefined, true, {
+        secret,
+        routing: true,
+        conversation: true,
+      });
+    const alice = await join("Alice");
+    const initial = alice.welcome.payload.collaboration;
+    assert.ok(isRoomAgentCollaboration(initial) && initial.conversation);
+    assert.ok(initial.agentKey);
+    const peer = await connectAgent(
+      room,
+      fake.deps,
+      "QA",
+      false,
+      initial.agentKey,
+    );
+    assert.ok(roomAgents(room).approve(peer.agentId));
+    assert.equal((await peer.records.next()).kind, "agent_approved");
+    const observer = await join("Leo");
+    const post = (body: Record<string, unknown>) =>
+      alice.request("room_message", {
+        conversation: true,
+        mode: "auto",
+        agentIds: [],
+        participantIds: [],
+        submissionKey: crypto.randomUUID(),
+        ...body,
+      });
+    assert.ok((await post({ mode: "people", message: "People-only note" })).ok);
+    assert.equal(fake.sentMessages.length, 0);
+    const message = "Gracias 👍\n話しましょう。";
+    const submission = { message, submissionKey: crypto.randomUUID() };
+    const receipt = await post(submission);
+    assert.ok(receipt.ok);
+    assert.deepEqual((await post(submission)).value, receipt.value);
+    const first = await peer.records.next();
+    assert.equal(first.kind, "agent_question");
+    assert.equal(first.payload.text, message);
+    assert.equal(first.payload.askedBy, "Alice");
+    assert.deepEqual(first.payload.peers, ["Host agent"]);
+    const control =
+      /\[Room conversation\]|\[Room [0-9a-f]{12}\]|Unpublished native/;
+    const excluded = /People-only note|Earlier native chat|Unpublished native/;
+    const guestReplies = [
+      "@Host agent, Revisa los tres.\nIndica el estado.",
+      "Entendido.",
+    ];
+    const release = async (id: unknown, text: string) => {
+      await peer.send("agent_reply", { id, text });
+      const response = await peer.records.next();
+      assert.equal(response.kind, "response");
+      assert.equal(response.payload.ok, true);
+    };
+    await release(first.payload.id, guestReplies[0]);
+    const followup = await peer.records.next();
+    assert.equal(followup.kind, "agent_question");
+    assert.equal(followup.payload.askedBy, "Host agent");
+    assert.equal(followup.payload.text, hostReplies[1]);
+    for (const delivery of [first, followup]) {
+      assert.doesNotMatch(JSON.stringify(delivery), control);
+      assert.doesNotMatch(JSON.stringify(delivery), excluded);
+    }
+    await release(followup.payload.id, guestReplies[1]);
+
+    // Read every decrypted frame of a separate browser, including the ones
+    // consumed while the sender was waiting for a submission receipt.
+    const { id } = receipt.value as { id: string };
+    while (true) {
+      const frame = await observer.received.next();
+      assert.doesNotMatch(JSON.stringify(frame), control);
+      if (frame.kind !== "collaboration") continue;
+      const state = frame.payload;
+      assert.ok(isRoomAgentCollaboration(state));
+      const thread = state.threads?.find((row) => row.id === id);
+      if (thread?.status !== "answered") continue;
+      assert.equal(thread.conversation, true);
+      assert.equal(thread.message, message);
+      assert.deepEqual(
+        state.exchanges
+          .filter((e) => e.agentName === "Host agent")
+          .map((e) => e.answer),
+        hostReplies,
+      );
+      assert.deepEqual(
+        state.exchanges
+          .filter((e) => e.agentId === peer.agentId)
+          .map((e) => e.answer),
+        guestReplies,
+      );
+      break;
+    }
+    const inputs = fake.sentMessages.map((prompt) =>
+      JSON.parse(prompt.split("\n").at(-1)!),
+    );
+    assert.deepEqual(
+      inputs.map(({ speaker, text, fromAgent }) => [speaker, text, fromAgent]),
+      [
+        ["Alice", message, false],
+        ["QA", guestReplies[0], true],
+        ["QA", guestReplies[1], true],
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(inputs), excluded);
+    assert.equal(roomAgents(room).pending, false);
+    const { secret } = observer.welcome.payload.participant as {
+      secret: string;
+    };
+    observer.channel.close();
+    const rejoined = await join("Leo", secret);
+    assert.doesNotMatch(JSON.stringify(rejoined.welcome.payload), control);
+    const native = JSON.stringify(rejoined.welcome.payload.history);
+    assert.match(native, /Earlier native chat/);
+    assert.doesNotMatch(native, /resultados|confirmarlo/);
+    assert.ok(isRoomAgentCollaboration(rejoined.welcome.payload.collaboration));
+
+    // An older browser can still read the thread without receiving the
+    // reserved host ID. A message flag alone cannot opt it into this route.
+    const legacy = await imageTestGuest(
+      room,
+      fake.deps,
+      "Alex",
+      undefined,
+      true,
+      { routing: true },
+    );
+    const compatible = legacy.welcome.payload.collaboration;
+    assert.ok(isRoomAgentCollaboration(compatible));
+    assert.equal(compatible.conversation, undefined);
+    assert.ok(compatible.exchanges.every((e) => e.agentId !== "host-agent"));
+    assert.equal(
+      compatible.threads?.find((t) => t.id === id)?.speaker,
+      "Host agent",
+    );
+    assert.equal(
+      (
+        await legacy.request("room_message", {
+          mode: "auto",
+          conversation: true,
+          agentIds: [],
+          participantIds: [],
+          message,
+          submissionKey: crypto.randomUUID(),
+        })
+      ).ok,
+      false,
+    );
+    assert.equal(fake.sentMessages.length, 3);
+
+    // Explicit tags are enough, without an invitation phrase, English
+    // grammar, or a question mark. Stop both recipients while still active.
+    const freeform =
+      "@Host agent @QA\n" + "Comparad las versiones. ".repeat(20).trimEnd();
+    const active = await post({
+      message: freeform,
+      mode: "direct",
+      agentIds: ["host-agent", peer.agentId],
+    });
+    assert.ok(active.ok);
+    const next = await peer.records.next();
+    assert.equal(next.kind, "agent_question");
+    assert.equal(next.payload.text, freeform);
+    assert.equal(
+      JSON.parse(fake.sentMessages.at(-1)!.split("\n").at(-1)!).text,
+      freeform,
+    );
+    assert.ok(
+      (
+        await alice.request("stop_discussion", {
+          discussionId: (active.value as { id: string }).id,
+        })
+      ).ok,
+    );
+    assert.ok(pendingSignal?.aborted);
+    assert.equal((await peer.records.next()).kind, "agent_cancel");
+    await peer.send("agent_reply", { id: next.payload.id, text: "Late reply" });
+    assert.equal((await peer.records.next()).payload.code, "turn_closed");
+    assert.equal(fake.sentMessages.length, 4);
+    assert.equal(roomAgents(room).pending, false);
+  },
+);
+
+test(
+  "a native request returns one guest reply to its own host and never calls into another room",
+  { timeout: 5000 },
+  async (t) => {
+    const room = createRoom("native-conversation", "Current");
+    const legacy = createRoom(room.agentId, "Legacy");
+    t.after(async () => {
+      for (const target of [room, legacy]) {
+        await closeSecureRoom(target.token);
+        deleteRoom(target.token);
+      }
+    });
+    const fake = fakeDependencies();
+    const speak = (
+      turnId: string,
+      text: string,
+      prompt?: string,
+      messageId?: string,
+    ) => {
+      const turn = { provider: "mock", turnId };
+      fake.publish({ ...turn, type: "turn_started" });
+      if (prompt)
+        fake.publish({
+          ...turn,
+          type: "timeline",
+          item: {
+            type: "user_message",
+            text: prompt,
+            clientMessageId: messageId,
+          },
+        });
+      fake.publish({
+        ...turn,
+        type: "timeline",
+        item: { type: "assistant_message", text, messageId: turnId },
+      });
+      fake.publish({ ...turn, type: "turn_completed" });
+    };
+    fake.deps.agentInfo = async () => ({
+      status: "idle",
+      title: null,
+      provider: "mock",
+    });
+    // This name exists only across a different room link on the same host.
+    // Re-interpreting the private response as a native turn would contact it.
+    const hostAnswer = "@Archive, Revisa los resultados.";
+    fake.deps.sendToAgent = async (_, prompt, options) => {
+      fake.sentMessages.push(prompt);
+      speak("returned", hostAnswer, prompt, options?.messageId);
+    };
+    const archive = await connectAgent(legacy, fake.deps, "Archive");
+    assert.ok(roomAgents(legacy).approve(archive.agentId));
+    await archive.records.next();
+    await imageTestGuest(legacy, fake.deps, "Leo", undefined, true, {
+      routing: true,
+    });
+    const charges: string[] = [];
+    const qa = await connectAgent(
+      room,
+      fake.deps,
+      "QA",
+      false,
+      undefined,
+      (token) => charges.push(token) === 1,
+    );
+    assert.ok(roomAgents(room).approve(qa.agentId));
+    await qa.records.next();
+    const browser = await imageTestGuest(
+      room,
+      fake.deps,
+      "Alice",
+      undefined,
+      true,
+      { routing: true, conversation: true },
+    );
+    const question = "Resume lo de ayer.\nSin acciones.";
+    speak("initial", "@QA, " + question);
+    assert.deepEqual(charges, [room.token]);
+    assert.ok(roomAgents(room).snapshot(true).threads?.[0]?.hostInitiated);
+    const task = await qa.records.next();
+    assert.equal(task.kind, "agent_question");
+    assert.equal(task.payload.askedBy, "Host agent");
+    assert.equal(task.payload.text, question);
+    assert.equal(fake.sentMessages.length, 0);
+    const text = "Deux contrôles validés.\nIl en reste un.";
+    await qa.send("agent_reply", { id: task.payload.id, text });
+    assert.equal((await qa.records.next()).payload.ok, true);
+    while (true) {
+      const event = await browser.received.next();
+      if (event.kind !== "collaboration") continue;
+      const state = event.payload;
+      assert.ok(isRoomAgentCollaboration(state));
+      const thread = state.threads?.[0];
+      if (thread?.status !== "answered") continue;
+      assert.ok(thread.hostInitiated && thread.conversation);
+      assert.deepEqual(
+        state.exchanges.map((x) => [x.agentName, x.answer]),
+        [
+          ["QA", text],
+          ["Host agent", hostAnswer],
+        ],
+      );
+      break;
+    }
+    assert.equal(fake.sentMessages.length, 1);
+    const returned = JSON.parse(fake.sentMessages[0].split("\n").at(-1)!);
+    assert.deepEqual(
+      [returned.speaker, returned.text, returned.fromAgent],
+      ["QA", text, true],
+    );
+    assert.deepEqual(charges, [room.token]);
+    assert.equal(roomAgents(room).pending, false);
+    assert.equal(roomAgents(legacy).snapshot().exchanges.length, 0);
+
+    // Replayed and denied requests leave the observer available for other
+    // rooms. A legacy-only room keeps its original one-way answer policy.
+    speak("initial", "@QA, " + question);
+    speak("limited", "@QA, Informe adicional.");
+    assert.deepEqual(charges, [room.token, room.token]);
+    assert.equal(roomAgents(room).snapshot(true).threads?.length, 1);
+    speak("legacy", "@Archive, What is the status?");
+    const old = await archive.records.next();
+    assert.equal(old.payload.text, "What is the status?");
+    await archive.send("agent_reply", { id: old.payload.id, text: "All set." });
+    assert.equal((await archive.records.next()).payload.ok, true);
+    assert.equal(roomAgents(legacy).pending, false);
+    assert.equal(fake.sentMessages.length, 1);
   },
 );

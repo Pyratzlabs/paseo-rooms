@@ -17,6 +17,7 @@ function codex() {
   };
   const policy = { type: "readOnly", networkAccess: false };
   const calls: string[] = [];
+  const prompts: string[] = [];
   const notifications: { method: string; params: unknown }[] = [];
   const own = { threadId: id, turnId: "new" };
   let active: typeof own | undefined;
@@ -64,6 +65,7 @@ function codex() {
           environments: unknown[];
           sandboxPolicy: unknown;
         };
+        prompts.push(p.input[0].text);
         assert.equal(p.threadId, id);
         assert.deepEqual(p.sandboxPolicy, policy);
         assert.deepEqual(p.environments, []);
@@ -94,6 +96,7 @@ function codex() {
   };
   return {
     client,
+    prompts,
     calls,
     responses,
     notifications,
@@ -121,10 +124,17 @@ test("only the chosen local thread can be resumed and only the completed final a
   await assert.rejects(live.list("", undefined, signal));
   for (let k = 0; k < 2; k++) {
     assert.equal(
-      await session.ask("What is using disk space?", signal),
+      await session.ask("What is using disk space?", signal, undefined, {
+        askedBy: "Jo",
+        peers: ["Host agent"],
+        context: "Sam: turn " + k,
+      }),
       "Old test environments.",
     );
     assert.equal(f.active, undefined);
+    const turn = JSON.parse(f.prompts[k].split("\n").at(-1)!);
+    assert.deepEqual(turn.peers, ["Host agent"]);
+    assert.equal(turn.context, "Sam: turn " + k);
   }
   assert.equal(f.calls.filter((x) => x === "thread/resume").length, 2);
 });

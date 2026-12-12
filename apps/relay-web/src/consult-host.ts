@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import timers from "node:timers";
 import { dialogueQuestion, dialogueTopic } from "../shared/agent-dialogue.js";
-import { unref } from "./room-agents.js";
+import { unref } from "./room-timers.js";
 import {
   hostReplyFacts,
   requestsHostConsultation,

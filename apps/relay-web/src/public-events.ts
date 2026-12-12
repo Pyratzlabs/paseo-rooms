@@ -5,6 +5,7 @@ import {
 } from "../shared/room-connector-tools.js";
 import { projectRoomQuestion } from "./questions.js";
 import type { TimelineEntry } from "./paseo.js";
+import { currentRoomDispatch } from "./conversation-host.js";
 
 const questionTools = new Set([
   "AskUserQuestion",
@@ -42,33 +43,103 @@ const replyMarker = /^\s*\[Room [0-9a-f]{12}\]/;
 
 function consultationRequest(item: unknown) {
   const message = item as { type?: string; text?: unknown } | null;
+  if (message?.type !== "user_message" || typeof message.text !== "string")
+    return false;
   return (
-    message?.type === "user_message" &&
-    typeof message.text === "string" &&
-    message.text.startsWith("[Room consultation]\n") &&
-    message.text.includes(
-      "\nUse existing context only. No tools or changes. Reply with [Room ",
-    )
+    message.text.startsWith("[Room conversation]\n") ||
+    (message.text.startsWith("[Room consultation]\n") &&
+      message.text.includes(
+        "\nUse existing context only. No tools or changes. Reply with [Room ",
+      ))
   );
 }
 
-// Projected history already combines response fragments. Keep turn IDs local,
-// using them only to exclude unmarked responses to private control prompts.
+type NativeEvent = { type: string; item?: unknown; turnId?: unknown };
+
+// The user echo can precede turn_started, lack a turn ID, or be absent.
+// Apply the same boundary to browser projection and native @name dispatch.
+// A different user's echo supersedes any tentative (not yet confirmed) match.
+export function privateRoomTurns(agentId?: string) {
+  const known = new Set<unknown>();
+  let current: unknown;
+  let started = false;
+  let hidden: boolean | undefined;
+  return (event: NativeEvent): boolean => {
+    const { type, turnId, item } = event;
+    const dispatch = agentId ? currentRoomDispatch(agentId) : undefined;
+    const confirmed =
+      !!(dispatch?.turnId && dispatch.turnId === turnId) || known.has(turnId);
+    if (type === "turn_started") {
+      const echoed =
+        !started && (!current || !turnId || current === turnId)
+          ? hidden
+          : undefined;
+      hidden = confirmed || (echoed ?? !!(dispatch && !dispatch.turnId));
+      current = turnId;
+      started = true;
+    }
+    const different = !!(current && turnId && current !== turnId);
+    const user = item as
+      | { type?: string; messageId?: string; clientMessageId?: string }
+      | undefined;
+    if (type === "timeline" && user?.type === "user_message") {
+      const control =
+        consultationRequest(item) ||
+        !!(
+          dispatch &&
+          (dispatch.messageId === user.messageId ||
+            dispatch.messageId === user.clientMessageId)
+        );
+      if (!different || !started) {
+        current = turnId ?? current;
+        hidden = control;
+      }
+      const id = turnId ?? current;
+      if (control && id) {
+        known.add(id);
+        if (known.size > 64) known.delete(known.values().next().value);
+      }
+      return control;
+    }
+    const privateTurn = confirmed || (!!hidden && !different);
+    if (
+      (!different &&
+        (type === "turn_completed" ||
+          type === "turn_failed" ||
+          type === "turn_canceled")) ||
+      requiresRoomSnapshot(event)
+    ) {
+      current = undefined;
+      hidden = undefined;
+      started = false;
+    }
+    return privateTurn;
+  };
+}
+
+// A projected history has no lifecycle events. Mask all output belonging
+// to a control turn, including unmarked replies and provider tool details.
 export function publicRoomHistory(entries: TimelineEntry[]) {
   const turns = new Set(
     entries
       .filter((e) => e.turnId && consultationRequest(e.item))
       .map((e) => e.turnId),
   );
+  let hidden = false;
+  let current: string | undefined;
   return entries.map(({ item, timestamp, turnId }) => {
     const type = (item as { type?: string } | null)?.type;
+    if (type === "user_message") {
+      hidden = consultationRequest(item);
+      current = turnId;
+    }
+    const roomOutput =
+      type !== "user_message" &&
+      (turns.has(turnId) ||
+        (hidden && (!current || !turnId || current === turnId)));
     return {
       timestamp,
-      item:
-        turns.has(turnId) &&
-        (type === "assistant_message" || type === "reasoning")
-          ? consultation
-          : publicTimelineItem(item),
+      item: roomOutput ? consultation : publicTimelineItem(item),
     };
   });
 }
@@ -139,14 +210,14 @@ export function publicTimelineItem(item: unknown): unknown {
 // Subscribe separately for each room. A native reply can arrive in pieces,
 // including a split marker. Hold only a possible marker, replay ordinary text
 // unchanged, and stop masking at a message or turn boundary.
-export function publicRoomStream() {
+export function publicRoomStream(agentId?: string) {
+  const privateTurn = privateRoomTurns(agentId);
   let pending: unknown[] = [];
   let prefix = "";
   let state: "checking" | "ordinary" | "hidden" = "checking";
   let messageId: unknown;
   let turnId: unknown;
-  let consultationTurn: unknown;
-  return (event: { type: string; item?: unknown; turnId?: unknown }) => {
+  return (event: NativeEvent) => {
     const item =
       event.type === "timeline"
         ? (event.item as { type?: string; text?: string; messageId?: unknown })
@@ -154,18 +225,16 @@ export function publicRoomStream() {
     const assistant =
       item?.type === "assistant_message" && typeof item.text === "string";
     const frames: unknown[] = [];
-    // When the provider includes a turn ID on the request, also mask any
-    // reasoning or malformed response from that turn, even without a marker.
-    if (item?.type === "user_message")
-      consultationTurn = consultationRequest(item) ? event.turnId : undefined;
-    else if (event.type !== "timeline" && event.type !== "turn_started")
-      consultationTurn = undefined;
-    if (
-      consultationTurn &&
-      event.turnId === consultationTurn &&
-      (assistant || item?.type === "reasoning")
-    )
-      return frames;
+    if (privateTurn(event)) {
+      if (event.type === "timeline") {
+        if (item?.type === "user_message")
+          return [{ ...event, item: consultation }];
+        return frames;
+      }
+      if (event.type === "turn_failed" || event.type === "turn_canceled")
+        return [{ type: event.type }];
+      if (event.type === "permission_requested") return frames;
+    }
     if (
       !assistant ||
       (item.messageId && item.messageId !== messageId) ||

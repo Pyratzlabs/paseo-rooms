@@ -1,5 +1,4 @@
 import type { StreamEvent, TimelineItem } from "./api.js";
-import { hostContextIsSafe } from "../../shared/host-consultation.js";
 import { isRoomImage, type RoomImage } from "../../shared/room-attachments.js";
 import {
   isSourceMessageId,
@@ -30,29 +29,16 @@ type TimelineRow =
   | { thread: RoomThread }
   | { exchange: RoomAgentExchange; showQuestion: boolean };
 
-// Older hosts streamed the raw native reply. Keep the same display rules for
-// the chat, copied text and catch-up, including during a split control header.
-export function visibleHostText(
-  raw: string,
-  exchanges: RoomAgentExchange[] = [],
-) {
-  if (!raw.trimStart().startsWith("[Room ")) return raw;
-  if (/^\s*\[Room [0-9a-f]{0,12}$/.test(raw)) return "";
-  const marker = /^\s*\[Room [0-9a-f]{12}\]/.exec(raw);
-  if (!marker) return raw;
-  const content = raw.slice(marker[0].length).trim();
-  return hostContextIsSafe(content) &&
-    !exchanges.some((x) => x.hostAnswer === content)
-    ? content
-    : "";
+// Older hosts streamed private consultation envelopes alongside the published
+// exchange. Show only the released copy, regardless of its wording or layout.
+export function visibleHostText(raw: string) {
+  return /^\s*\[Room (?:[0-9a-f]{0,12}$|[0-9a-f]{12}\])/.test(raw) ? "" : raw;
 }
 
 function matchesAddress(item: DisplayItem, exchange: RoomAgentExchange) {
   if (item.kind !== "assistant" || exchange.askedBy !== "Host agent")
     return false;
-  const match = item.text
-    .trim()
-    .match(/^@([^@,:\r\n]{1,40})[,:][ \t]+([^@\r\n]+[?？])$/u);
+  const match = item.text.trim().match(/^@([^@,:\r\n]{1,40})[,:]\s+([^@]+)$/u);
   return (
     !!match &&
     match[1].trim().normalize("NFC").toLowerCase() ===

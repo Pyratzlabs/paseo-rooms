@@ -147,3 +147,11 @@ export function suggestedAgents(
     .slice(0, 4)
     .map(({ agent }) => agent);
 }
+
+// In live chat, Auto includes the sender's connected agents. Explicit tags
+// select other responders. Neither case depends on the words in the message.
+export function conversationAgents(agents: RoomAgent[], ownedIds: string[]) {
+  return agents.filter(
+    (agent) => ownedIds.includes(agent.id) && !agent.paused && !agent.offline,
+  );
+}

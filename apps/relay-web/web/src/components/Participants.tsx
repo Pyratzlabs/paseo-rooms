@@ -1,7 +1,8 @@
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { RoomParticipant } from "../api";
 import type { RoomAgentExchange } from "../../../shared/room-agents";
 import { Egg } from "./Egg";
+import { NavigationIcon } from "./NavigationIcon";
 
 export function ActivityLabel({
   children,
@@ -82,7 +83,7 @@ export function ParticipantAvatar({ seed }: { seed: string }) {
   );
 }
 
-function ParticipantList({
+export function Participants({
   participants,
   selfId,
   onMention,
@@ -92,109 +93,50 @@ function ParticipantList({
   onMention: (person: RoomParticipant) => void;
 }) {
   return (
-    <>
-      <div className="participants-heading">
+    <section className="participants" aria-label="People in this room">
+      <div
+        className="participants-heading"
+        title={`People (${participants.length})`}
+      >
+        <NavigationIcon name="people" />
         <span>People</span>
         <span className="participant-count">{participants.length}</span>
       </div>
       <ul className="participant-list">
         {participants.map((participant) => (
           <li key={participant.id}>
-            <ParticipantAvatar seed={participant.id} />
-            <span className="participant-label">
-              <button
-                type="button"
-                className="participant-name mention-person"
-                title={`Mention @${participant.name} · Person`}
-                aria-label={`Mention ${participant.name}, person`}
-                onClick={() => onMention(participant)}
-              >
-                {participant.name}
-              </button>
-              {participant.id === selfId ? (
-                <small className="participant-role">You</small>
-              ) : participant.typing ? (
-                <small
-                  className="participant-role"
-                  role="status"
-                  aria-label={`${participant.name} is typing`}
-                >
-                  <ActivityLabel active>Typing</ActivityLabel>
-                </small>
-              ) : (
-                participant.role === "host" && (
-                  <span className="participant-role">
-                    {participant.name === "Host" ? "Person" : "Room host"}
-                  </span>
-                )
-              )}
-            </span>
+            <button
+              type="button"
+              className="mention-person"
+              title={`Mention @${participant.name} · Person`}
+              aria-label={`Mention ${participant.name}, person`}
+              onClick={() => onMention(participant)}
+            >
+              <ParticipantAvatar seed={participant.id} />
+              <span className="participant-label">
+                <span className="participant-name">{participant.name}</span>
+                {participant.id === selfId ? (
+                  <small className="participant-role">You</small>
+                ) : participant.typing ? (
+                  <small
+                    className="participant-role"
+                    role="status"
+                    aria-label={`${participant.name} is typing`}
+                  >
+                    <ActivityLabel active>Typing</ActivityLabel>
+                  </small>
+                ) : (
+                  participant.role === "host" && (
+                    <span className="participant-role">
+                      {participant.name === "Host" ? "Person" : "Room host"}
+                    </span>
+                  )
+                )}
+              </span>
+            </button>
           </li>
         ))}
       </ul>
-    </>
-  );
-}
-
-export function Participants({
-  participants,
-  children,
-  selfId,
-  onMention,
-}: {
-  participants: RoomParticipant[];
-  children?: ReactNode;
-  selfId?: string;
-  onMention: (person: RoomParticipant) => void;
-}) {
-  return (
-    <aside className="participants" aria-label="People in this room">
-      <ParticipantList
-        participants={participants}
-        selfId={selfId}
-        onMention={onMention}
-      />
-      {children}
-    </aside>
-  );
-}
-
-export function ParticipantsMenu({
-  participants,
-  children,
-  selfId,
-  onMention,
-}: {
-  participants: RoomParticipant[];
-  children?: ReactNode;
-  selfId?: string;
-  onMention: (person: RoomParticipant) => void;
-}) {
-  const popover = useId();
-  return (
-    <>
-      <button
-        type="button"
-        className="participants-trigger"
-        popoverTarget={popover}
-        aria-label={`People in this room (${participants.length})`}
-      >
-        <ParticipantAvatar seed="room-people" />
-        <span className="participant-count">{participants.length}</span>
-      </button>
-      <aside
-        className="participants-popover"
-        id={popover}
-        popover="auto"
-        aria-label="People in this room"
-      >
-        <ParticipantList
-          participants={participants}
-          selfId={selfId}
-          onMention={onMention}
-        />
-        {children}
-      </aside>
-    </>
+    </section>
   );
 }

@@ -3,11 +3,14 @@ import { clearRoomAttention, requestRoomAttention } from "./room-attention.js";
 import crypto from "node:crypto";
 import { MAX_REPLAY_IDS, trackRoomState } from "./room-store.js";
 import { agentNameKey, HostAgentQuestions } from "./host-agent-questions.js";
-import { RoomAgents, unref } from "./room-agents.js";
+import { RoomAgents } from "./room-agents.js";
+import { unref } from "./room-timers.js";
+import { conversationHost } from "./conversation-host.js";
 import { consultHost } from "./consult-host.js";
 import { routeMessage } from "./room-routing.js";
 import {
   ROOM_AGENTS_CAPABILITY,
+  MAX_LEGACY_AGENT_TURN,
   isAgentActivity,
   validParticipantSecret,
 } from "../shared/room-agents.js";
@@ -96,6 +99,7 @@ interface SecureClient {
   typingExpiry?: ReturnType<typeof setTimeout>;
   roomAgents: boolean;
   routing: boolean;
+  conversation: boolean;
   readWindow: number;
   readBytes: number;
   ready: boolean;
@@ -220,7 +224,7 @@ const hostObservers = new Map<
 const connectorSources = new WeakMap<
   SecureRoom,
   {
-    subscribe: typeof subscribeAgent;
+    deps: SecureRoomDependencies;
     rateLimit: (token: string) => boolean;
   }
 >();
@@ -436,10 +440,12 @@ async function roomSnapshot(
         : null,
       questions: await deps.listRoomQuestions(room.agentId),
     },
-    history: publicRoomHistory(await deps.fetchFullHistory(room.agentId)).map((entry) => ({
-      ...entry,
-      item: decorateRoomItem(room, entry.item),
-    })),
+    history: publicRoomHistory(await deps.fetchFullHistory(room.agentId)).map(
+      (entry) => ({
+        ...entry,
+        item: decorateRoomItem(room, entry.item),
+      }),
+    ),
     participants,
     working: info?.status === "running",
   };
@@ -513,7 +519,7 @@ function syncHostObserver(room: SecureRoom, agents: RoomAgents) {
   const rooms = new Set([room]);
   const observer = new HostAgentQuestions(
     room.agentId,
-    source.subscribe,
+    source.deps.subscribeAgent,
     () =>
       new Set(approvedHostAgents(room.agentId).map(({ agent }) => agent.id)),
     (name) => {
@@ -525,15 +531,52 @@ function syncHostObserver(room: SecureRoom, agents: RoomAgents) {
       return {
         id: agent.id,
         ask: (question, sourceMessageId) => {
-          if (
-            getRoom(target.token) !== target ||
-            !connectorSources.get(target)?.rateLimit(target.token)
-          )
-            return;
-          roomAgents(target).ask(agent.id, question, "Host agent", undefined, {
-            hostQuestion: true,
-            sourceMessageId,
-          });
+          const destination = connectorSources.get(target);
+          if (!destination || getRoom(target.token) !== target) return;
+          const admit = () => destination.rateLimit(target.token);
+          // One native observer can serve multiple rooms. Use only the
+          // addressed room's clients, host connection and admission budget.
+          // A just-admitted browser can receive its welcome before the send
+          // promise settles. Its authenticated capabilities are already known.
+          const clients = liveSecureRooms.get(target.token)?.clients;
+          const conversational =
+            clients &&
+            [...clients].some(
+              (client) =>
+                !client.closed &&
+                !client.participant?.left &&
+                client.roomAgents &&
+                client.routing &&
+                client.conversation,
+            );
+          try {
+            const agents = roomAgents(target);
+            if (conversational) {
+              agents.askFromHost(
+                agent,
+                question,
+                admit,
+                conversationHost(destination.deps, target.agentId),
+                admit,
+              );
+            } else {
+              agents.ask(agent.id, question, "Host agent", undefined, {
+                hostQuestion: true,
+                sourceMessageId,
+                admit,
+              });
+            }
+          } catch (error) {
+            // There is no requesting socket here. A full or unavailable
+            // destination must neither interrupt observation nor reroute.
+            if (!(
+              error instanceof Error &&
+              ["rate_limited", "agent_unavailable", "agent_busy"].includes(
+                error.message,
+              )
+            ))
+              console.warn("Could not deliver a native room request.");
+          }
         },
       };
     },
@@ -797,9 +840,18 @@ function collaborationFor(
   room: SecureRoom,
   member?: RoomMember,
   routing = false,
+  conversation = false,
 ) {
   const agents = roomAgents(room);
   const snapshot = agents.snapshot(routing);
+  if (routing && conversation) snapshot.conversation = true;
+  else {
+    // Older clients cannot decode the reserved host ID. They can still
+    // display the final answer on its thread.
+    snapshot.exchanges = snapshot.exchanges.filter(
+      (e) => e.agentId !== "host-agent",
+    );
+  }
   return member
     ? {
         ...snapshot,
@@ -816,7 +868,12 @@ function broadcastCollaboration(room: SecureRoom, live: SecureLiveRoom) {
         live,
         client,
         "collaboration",
-        collaborationFor(room, client.participant, client.routing),
+        collaborationFor(
+          room,
+          client.participant,
+          client.routing,
+          client.conversation,
+        ),
       );
   }
 }
@@ -1151,6 +1208,9 @@ async function handleClientRecord(
                 () => {},
               ),
             consultHost(deps, room.agentId),
+            client.conversation
+              ? conversationHost(deps, room.agentId)
+              : undefined,
           );
           result = { ok: true, value: { id } };
         }
@@ -1574,6 +1634,10 @@ export async function openSecureRoomSocket(
         !!participant &&
         isObject(join.capabilities) &&
         join.capabilities.typing === true,
+      conversation:
+        !!participant &&
+        isObject(join.capabilities) &&
+        join.capabilities.conversation === true,
       routing:
         !!participant &&
         isObject(join.capabilities) &&
@@ -1671,10 +1735,28 @@ export async function openSecureRoomSocket(
     // snapshot, join browser presence, or queue room events for this role.
     if (client.connector && ownerName) {
       connectorSources.set(room, {
-        subscribe: deps.subscribeAgent,
+        deps,
         rateLimit: checkRateLimit,
       });
+      const longTurns =
+        isObject(join.capabilities) && join.capabilities.conversation === true;
       const send = (kind: string, payload: unknown) => {
+        if (
+          !longTurns &&
+          kind === "agent_question" &&
+          isObject(payload) &&
+          typeof payload.text === "string" &&
+          payload.text.length > MAX_LEGACY_AGENT_TURN
+        ) {
+          const suffix = "… [Open the room for the full message]";
+          payload = {
+            ...payload,
+            text:
+              payload.text
+                .slice(0, MAX_LEGACY_AGENT_TURN - suffix.length)
+                .replace(/[\uD800-\uDBFF]$/, "") + suffix,
+          };
+        }
         void sendSecure(live, activeClient, kind, payload).catch(() =>
           activeClient.close(),
         );
@@ -1730,7 +1812,7 @@ export async function openSecureRoomSocket(
     }
     live.presence.join(client, client.name, participant?.id);
     if (!live.unsubscribe && !live.subscribing) {
-      const project = publicRoomStream();
+      const project = publicRoomStream(room.agentId);
       live.subscribing = deps
         .subscribeAgent(room.agentId, ({ event, timestamp }) => {
           if (liveSecureRooms.get(room.token) !== live) return;
@@ -1804,7 +1886,14 @@ export async function openSecureRoomSocket(
       },
       ...snapshot,
       ...(client.roomAgents
-        ? { collaboration: collaborationFor(room, participant, client.routing) }
+        ? {
+            collaboration: collaborationFor(
+              room,
+              participant,
+              client.routing,
+              client.conversation,
+            ),
+          }
         : {}),
     });
     await sendSecure(live, client, "welcome", welcomePayload);
@@ -1863,6 +1952,7 @@ export async function closeSecureRoom(
   room = getRoom(token),
   reason: "shutdown" | "revoked" = "shutdown",
 ): Promise<void> {
+  if (room && isSecureRoom(room)) agentsByRoom.get(room)?.endConversations();
   const notifying = new Map<RoomSocket, SecureClient>();
   const writes: Promise<void>[] = [];
   for (const live of [

@@ -107,7 +107,7 @@ test("the paired tab gets only picker fields and closes without a local panel", 
   });
 });
 
-test("only the chosen session can join the paired room and only reviewed turns can be sent", async (t) => {
+test("the paired owner picks a session, reviews manual drafts and can retry automatic replies", async (t) => {
   const join = destination();
   let panel!: ReturnType<typeof inlinePanel>;
   let host!: AgentChannelHandlers;
@@ -128,8 +128,15 @@ test("only the chosen session can join the paired room and only reviewed turns c
         assert.equal(key, "chosen");
         return {
           title: "private session title",
-          async ask(text) {
+          async ask(text, _signal, automatic) {
             asks.push(text);
+            if (automatic)
+              return asks.length === 2
+                ? "bad reply"
+                : JSON.stringify({
+                    decision: "send",
+                    answer: "An automatic response.",
+                  });
             return "Two are active.";
           },
         };
@@ -230,6 +237,13 @@ test("only the chosen session can join the paired room and only reviewed turns c
   await assert.rejects(panel({ type: "automatic", enabled: 1 }));
   await panel({ type: "automatic", enabled: true });
   assert.equal((await state()).automatic, true);
+  host.question("turn-3", "Let's try a different idea.", "Sam");
+  await Promise.resolve();
+  const failed = (await state()).questions[0];
+  assert.ok(failed.liveError);
+  await panel({ type: "ask", id: failed.id, shareKey: failed.nativeShareKey });
+  assert.deepEqual((await state()).questions, []);
+  assert.deepEqual(released.at(-1), [failed.id, "An automatic response."]);
   assert.deepEqual(await panel({ type: "disconnect" }), {
     status: "disconnected",
     questions: [],

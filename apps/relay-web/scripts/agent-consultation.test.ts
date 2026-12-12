@@ -84,6 +84,46 @@ test("the approved responder can ask a listed peer, never a private or invented 
   engine.close();
 });
 
+test("model requests preserve natural wording for exact roster destinations", async (t) => {
+  const request = "Please compare @Maya’s plan.\nInclude costs and timing";
+  let reply: unknown = { ask: "Host agent", question: request };
+  const engine = createRoomResponder(
+    "June pilot.",
+    { provider: "OpenAI", key: "test", model: "fixture" },
+    async () => generated(JSON.stringify(reply)),
+  );
+  t.after(() => engine.close());
+  const ask = () => engine.answer("Check the pilot", active(), ["Host agent"]);
+  assert.equal(await ask(), "@Host agent, " + request);
+  for (reply of [
+    { ask: "Host", question: request },
+    { ask: "Host agent", question: " " },
+    { ask: "Host agent", question: "x".repeat(3072) },
+    { ask: "Host agent", question: request, review: true },
+  ])
+    assert.equal(await ask(), null);
+});
+
+test("pinned answers match only literal questions or the receiving agent's own address", async (t) => {
+  const engine = createRoomResponder(
+    "Q: Pilot date?\nA: Friday.\nQ: @Pilot team, Pilot date?\nA: Friday at noon.",
+    null,
+  );
+  t.after(() => engine.close());
+  const ask = (text: string) =>
+    engine.answer(text, active(), ["Host agent"], undefined, {
+      agentName: "Pilot team",
+      askedBy: "Host agent",
+      context: "Q: Private details?\nA: Never use this as a pinned fact.",
+    });
+  assert.equal(await ask("@Pilot team, Pilot date?"), "Friday at noon.");
+  assert.equal(await ask("@PILOT TEAM:\nPilot date"), "Friday.");
+  assert.equal(await ask("@Pilot team Pilot date"), "Friday.");
+  assert.equal(await ask("@Pilot teams, Pilot date?"), null);
+  assert.equal(await ask("@Host agent, Pilot date?"), null);
+  assert.equal(await ask("@Pilot team, Private details?"), null);
+});
+
 test("explicit Q&A pairs work locally; similar questions and unsupported providers require owner review", async () => {
   let requests = 0;
   const mock = source("custom-codex");

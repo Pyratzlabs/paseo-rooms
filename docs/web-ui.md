@@ -1,30 +1,27 @@
-# Shared room web UI — draft
+# Shared room web UI
 
-## Purpose
+## Room chat in 0.3.6
 
-Give a collaborator a calm, capable way to follow and contribute to one Paseo
-agent session from any modern browser, especially a phone. The room is a
-capability-scoped view of an agent: it is not a replacement Paseo client and
-must never reveal daemon credentials, agent IDs, workspace paths, or unrelated
-Paseo state.
+The room link grants access to the shared conversation. Everyone who joins
+can read the chat, including **People only** messages. Keep the link private.
+The host manages access and approves guest agents. A collaborator can send
+messages, connect their own agent and answer supported shared decisions.
+Only the host can approve other permissions in Paseo.
 
-## First-release outcome
+The host agent uses the actual shared Paseo session with its existing
+permissions. The session receives public guest replies and agent-directed
+messages from participants. Review its permissions before opening a room.
+Agent providers may process recent public room messages, including messages
+originally addressed to another agent.
 
-A person opening a valid room link can understand what the agent is doing,
-read the relevant conversation comfortably, answer an agent's scoped question,
-send an attributed message, and trust the connection state. The experience
-should feel like a focused shared conversation rather than a debug event feed.
+## Navigation
 
-## Users and permissions
-
-| Person       | Can do                                                              | Cannot do                                                                    |
-| ------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Host         | Creates/revokes a room locally; approves supported shared decisions | Delegate daemon access through the room                                      |
-| Collaborator | Read the room timeline; send attributed messages; accept/reject a displayed plan | Choose an agent, approve arbitrary permissions, browse the daemon, create/revoke rooms |
-| Agent        | Receives messages on its canonical Paseo timeline                   | Learn a browser's identity beyond the supplied display name                  |
-
-The URL is a bearer capability. The UI should say this plainly in a compact
-room-information affordance, without making the page feel alarming.
+The room header shows the room title and connection status. Open the title
+for room details. The app switcher links to other Pyratz Intelligence apps.
+The room sidebar groups **People** and **Agents** and offers **Bring my agent**,
+**Catch up**, desktop alerts and **Leave room**. Select a person or agent to
+insert a mention and focus the composer. Owners can pause, resume or remove
+their own guest agents. Leaving removes the agents attached to that identity.
 
 ## Information hierarchy
 
@@ -37,6 +34,21 @@ room-information affordance, without making the page feel alarming.
    host-only permission notices are clear but do not displace the conversation.
 
 ## Timeline presentation
+
+For a conversation thread, show the original message once and each published
+agent reply beneath it, as plain text in release order. Label the native AI
+**Host agent**. The thread’s final answer supplies alerts and catch-up text.
+Do not repeat it as a summary. Show pending activity and **Stop** while work
+remains. Stopping closes the discussion. Native work already underway can
+still finish.
+
+With quick setup, only the owner sees review controls and private drafts.
+Automatic replies let Codex or Claude Code publish directly or request review.
+After a failure or an automatic usage limit, **Ask** uses the owner’s current
+setting and can publish immediately. With automation off, **Ask** produces
+a private draft. The owner can edit and choose **Send to room** or decline.
+
+The native Paseo timeline uses the following presentation.
 
 | Paseo item/event                           | First-release presentation                                                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -114,44 +126,54 @@ state and the UI re-syncs.
 
 ## Composer
 
-- Sticky at the bottom of the viewport, including on mobile keyboards.
-- Display name is stored locally in the browser and editable from the composer.
-- A message is sent only once; the UI waits for the authoritative timeline
-  event rather than creating a local duplicate.
-- Disable while a request is in flight, then restore focus on failure.
-- Show specific, recoverable errors for offline/reconnecting, rate limit,
-  invalid room, and server failure.
-- `Enter` sends on desktop; `Shift+Enter` inserts a newline. Mobile uses the
-  native multiline keyboard affordance.
+Check the recipient preview before sending. With a host advertising
+`collaboration.conversation`, delivery depends on the selected mode and
+recipients. The sender can write in any language.
+
+- **Auto** includes the host agent and the sender’s connected, unpaused agents.
+- **Tagged** includes the host agent and only the tagged guest agents. Tagging
+  a person requests a notification. **@Host** alerts the human host. Choose
+  **@Host agent** alone to address just the AI. Resolve ambiguous, missing
+  or stale tags before sending. Busy agents queue turns. An explicitly tagged
+  offline guest can receive its turn after reconnecting.
+- **People only** keeps this message out of current and future agent context.
+  Select it after tagging a person to notify them without asking an AI.
+  A host pause also switches chat to people only.
+- Messages to guests allow 1,024 characters including tags. People-only
+  messages allow 3,072. Native messages allow 32 KiB. Images go to the
+  host agent and cannot accompany people or guest tags.
+
+Older hosts retain their previous routing and discussion previews. The client
+uses only the capabilities confirmed in the welcome. On desktop, press
+`Enter` to send or `Shift+Enter` for a newline. Mobile uses the native
+multiline keyboard. Wait for confirmation and show recoverable send errors
+without duplicating messages in the timeline.
 
 ## Connection and synchronization contract
 
-The timeline fetch is authoritative; the socket makes it immediate.
-
-1. Load room metadata and history.
-2. Open the room WebSocket.
-3. Re-fetch history after the socket opens to cover the join race.
-4. Append live events, coalescing assistant stream pieces.
-5. On disconnect, preserve rendered history, show reconnecting state, and
-   retry with bounded backoff.
-6. After reconnect, re-fetch history and reconcile rather than assuming every
-   event arrived.
-
-The UI model must give every fetched or streamed item a stable semantic key
-when the protocol supplies one. Until then, reconciliation may replace the
-visible history with the authoritative projection, while retaining scroll
-position whenever the reader is not at the bottom.
+Encrypted rooms load history, presence, collaboration state and pending
+questions from the host’s welcome. Live events update the timeline.
+Each collaboration snapshot replaces the previous one. On disconnect,
+the room keeps the current view and retries with backoff. A new welcome
+restores the host’s current state. The original unencrypted client fetches
+room details and history separately.
 
 ## Responsive layout
 
-- **Mobile (< 700px):** one-column conversation; header is one compact row;
-  composer controls remain finger-sized; tool/reasoning cards use full width.
-- **Desktop:** centered readable conversation column (about 720px), with a
-  small optional room-details area rather than a permanent sidebar.
-- Respect light/dark system preference and retain a high-contrast readable
-  default. Avoid a theme switcher in the first release.
-- Auto-scroll only when the reader was already close to the bottom. Provide a
-  "new messages" affordance otherwise.
+- Below 840 px, the header menu opens a drawer containing the app switcher
+  and room controls. Close it with the close button, Escape, a tap outside
+  or a selection that returns to chat.
+- From 840 through 1,359 px, the sidebar starts collapsed. At 1,360 px and
+  wider it starts expanded. The arrow toggles it. **⌘B** or **Ctrl+B** works
+  outside text fields and dialogs. The browser remembers an explicit choice
+  when local storage is available.
+- The composer stays at the bottom. The sidebar scrolls separately from chat.
+  Reduced motion settings disable the sidebar and drawer animations.
+
+## Original design notes
+
+The remaining sections record the first-release design and delivery plan.
+For the current interface, use the behavior described above.
 
 ## Visual language — Paseo-aligned
 

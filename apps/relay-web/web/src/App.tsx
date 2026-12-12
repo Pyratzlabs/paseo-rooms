@@ -33,7 +33,9 @@ import { InlineAgents, useRoomControls } from "./inline-agent";
 import { Composer } from "./components/Composer";
 import { useChatBriefAgent } from "./chat-brief-agent";
 import { NameGate } from "./components/NameGate";
-import { Participants, ParticipantsMenu } from "./components/Participants";
+import { Participants } from "./components/Participants";
+import { RoomNavigation } from "./components/RoomNavigation";
+import { NavigationIcon } from "./components/NavigationIcon";
 import type { RoomAgentCollaboration } from "../../shared/room-agents";
 import { AgentDirectory, AgentConversation } from "./components/RoomAgents";
 import { RoomHeader } from "./components/RoomHeader";
@@ -80,7 +82,7 @@ const messageErrors: Record<string, string> = {
   agent_paused: "That agent is paused. Choose another recipient.",
   agent_busy:
     "An agent is already answering. Wait for its reply or choose another recipient.",
-  invalid_question: "Add a question after the name and try again.",
+  invalid_question: "Check the message length and recipients, then try again.",
   submission_changed:
     "Check the chat for your previous message before sending this draft.",
 };
@@ -160,6 +162,7 @@ function JoinedRoom({
   token: string | null;
   finishLeave: (reason?: RoomExitReason) => void;
 }) {
+  const drawer = useRef<HTMLDialogElement>(null);
   const alerts = useRoomAlerts(token);
   const { attention, welcome: welcomeAlerts, returned, setReturned } = alerts;
   const briefAgent = useChatBriefAgent();
@@ -179,9 +182,10 @@ function JoinedRoom({
     token && participant ? token + "." + participant.id : "",
   );
   const departureRequested = useRef(leaving);
+  const clearRoomControls = controls.clear;
   useEffect(() => {
-    if (leaving) controls.clear();
-  }, [leaving, controls.clear]);
+    if (leaving) clearRoomControls();
+  }, [leaving, clearRoomControls]);
   const [removing, setRemoving] = useState<string | null>(
     identity.pendingRemoval ?? null,
   );
@@ -808,9 +812,7 @@ function JoinedRoom({
       </div>
     );
   function mentionPerson(person: RoomParticipant) {
-    document
-      .querySelector<HTMLElement>(".participants-popover:popover-open")
-      ?.hidePopover();
+    drawer.current?.close();
     setShowAgents(false);
     setMention({ name: person.name, id: person.id, kind: "person" });
   }
@@ -819,7 +821,12 @@ function JoinedRoom({
     alert?.destination === "exchange" &&
     collaboration?.routing &&
     collaboration.exchanges.some(
-      (x) => x.id === alert.itemId && !x.discussionId,
+      (x) =>
+        x.id === alert.itemId &&
+        (!x.discussionId ||
+          collaboration.threads?.some(
+            (t) => t.conversation && t.id === x.discussionId,
+          )),
     );
   const target = !alert
     ? ""
@@ -867,22 +874,25 @@ function JoinedRoom({
     <button
       type="button"
       className="agent-link catch-up-action"
+      title="Catch up"
       aria-haspopup="dialog"
       onClick={() => {
-        document
-          .querySelector<HTMLElement>(".participants-popover:popover-open")
-          ?.hidePopover();
+        drawer.current?.close();
         setRecap("recent");
         setMissed(undefined);
       }}
     >
-      Catch up
+      <NavigationIcon name="history" />
+      <span>Catch up</span>
     </button>
   );
   const alertSettings =
     alerts.permission === "denied" ? (
       <details className="alert-help">
-        <summary>Desktop alerts blocked</summary>
+        <summary title="Desktop alerts blocked">
+          <NavigationIcon name="alerts" />
+          <span>Desktop alerts blocked</span>
+        </summary>
         <p>
           Mentions and replies still appear here and on this tab. For desktop
           alerts, allow notifications for this site in a regular browser window.
@@ -892,11 +902,15 @@ function JoinedRoom({
       alerts.permission !== undefined && (
         <button
           className="room-alert-setting"
+          title={alerts.enabled ? "Desktop alerts on" : "Enable desktop alerts"}
           type="button"
           aria-pressed={alerts.enabled}
           onClick={() => void alerts.toggleDesktop()}
         >
-          {alerts.enabled ? "Desktop alerts on" : "Enable desktop alerts"}
+          <NavigationIcon name="alerts" />
+          <span>
+            {alerts.enabled ? "Desktop alerts on" : "Enable desktop alerts"}
+          </span>
         </button>
       )
     );
@@ -920,9 +934,7 @@ function JoinedRoom({
       online={Boolean(readySession)}
       removeError={removeError}
       open={(id) => {
-        document
-          .querySelector<HTMLElement>(".participants-popover:popover-open")
-          ?.hidePopover();
+        drawer.current?.close();
         if (id && collaboration.routing) {
           const agent =
             id === "host-agent"
@@ -941,8 +953,18 @@ function JoinedRoom({
   ) : null;
   const exitControl = (
     <div className="room-exit-control">
-      <button type="button" className="room-exit-button" onClick={leave}>
-        Leave room
+      <button
+        type="button"
+        className="room-exit-button"
+        title={
+          collaboration?.ownedAgents?.length
+            ? "Leave room with your agents"
+            : "Leave room"
+        }
+        onClick={leave}
+      >
+        <NavigationIcon name="leave" />
+        <span>Leave room</span>
       </button>
       {Boolean(collaboration?.ownedAgents?.length) && (
         <small>Your agents will leave with you.</small>
@@ -967,6 +989,21 @@ function JoinedRoom({
         <RoomHeader
           title={room?.label || "Shared session"}
           description={room?.description}
+          navigation={
+            <RoomNavigation drawer={drawer}>
+              <Participants
+                participants={participants}
+                selfId={participant?.id}
+                onMention={mentionPerson}
+              />
+              {directory}
+              <div className="sidebar-actions">
+                {catchUp}
+                {alertSettings}
+                {exitControl}
+              </div>
+            </RoomNavigation>
+          }
           notice={
             <>
               {identity.hostTicket && readySession && (
@@ -1000,28 +1037,8 @@ function JoinedRoom({
                 : liveText}
             </span>
           </span>
-          <ParticipantsMenu
-            participants={participants}
-            selfId={participant?.id}
-            onMention={mentionPerson}
-          >
-            {directory}
-            {catchUp}
-            {alertSettings}
-            {exitControl}
-          </ParticipantsMenu>
         </RoomHeader>
         <div className="room-body">
-          <Participants
-            participants={participants}
-            selfId={participant?.id}
-            onMention={mentionPerson}
-          >
-            {directory}
-            {catchUp}
-            {alertSettings}
-            {exitControl}
-          </Participants>
           {agentView && collaboration && secureInvite.current && (
             <AgentConversation
               roomName={room?.label || "Shared session"}
