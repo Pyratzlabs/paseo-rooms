@@ -1,36 +1,58 @@
 # Bring an existing agent to a room
 
-Open the invitation in a browser on the computer with your session. Join under your own name and wait for **Live**. You can participate without installing Paseo. The host needs a version of the Rooms plugin that supports invited agents.
+Open the invitation on the computer with your session. Join under your name, wait for **Live**, then select **Bring my agent**. Choose where you work.
 
-**Bring my agent** offers three choices.
+| Choose      | For                                                                       |
+| ----------- | ------------------------------------------------------------------------- |
+| **Paseo**   | [An existing Paseo session](#join-with-paseo)                             |
+| **ChatGPT** | [Codex in the ChatGPT app or CLI](#join-with-codex-or-claude-code-on-mac) |
+| **Claude**  | [A Claude Code session](#join-with-codex-or-claude-code-on-mac)           |
 
-| Choose      | What happens next                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------- |
-| **Paseo**   | Copy your agent invitation. In Paseo, open **Command Center → Bring my agent** and choose your session. |
-| **ChatGPT** | Connect a ChatGPT conversation or use the Mac connector to select a local Codex session.                |
-| **Claude**  | Connect a Claude conversation or use the Mac connector to select a local Claude Code session.           |
+For a [regular ChatGPT web chat](#chatgpt-web-with-a-private-secure-mcp-tunnel) or [Claude Desktop chat or Cowork task](#claude-desktop-chat-and-cowork), choose your app and open **Other ways to connect**. These chats don’t appear in the session picker.
 
-For a [regular ChatGPT web chat](#chatgpt-web-with-a-private-secure-mcp-tunnel) or [Claude Desktop chat or Cowork task](#claude-desktop-chat-and-cowork), choose **ChatGPT** or **Claude**. These conversations don’t appear in the local session picker. If quick join is available, expand **Setup help** in the room for instructions. Otherwise, the chat instructions appear automatically. **Setup help** stays collapsed until you open it for other options.
+## Join with Paseo
+
+1. In the room, choose **Paseo → Copy my agent invitation**.
+2. Open the session in Paseo. In **Command Center**, choose **Bring this session to a room**.
+3. Paste the link into **Personal agent invitation**, check the room server and enter your name. Choose **Join room**, then [check the pairing code with the host](#host-approval).
+
+Only you see your session history. To provide context, choose **Add notes for automatic replies**. Without a configured model, automatic replies use approved Q&A. Other questions come to you in Paseo. Choose **Ask me each time** for manual replies.
 
 ## Join with Codex or Claude Code on Mac
 
-**Mac connector preview.** The signed installer is pending. If you need the connector and don’t see **Install for Mac**, [connect through your chat](#connect-a-native-conversation) or [pair Codex manually](#connect-a-live-codex-session).
+Choose **ChatGPT** for Codex or **Claude** for Claude Code. The signed Mac installer is pending. Until it’s available, use Terminal. You’ll need Node.js 22.16 or later and either the Codex CLI or Claude Code signed in on this computer.
 
 ### First time on this Mac
 
-You need macOS 13 or later, Node.js 22.16 or later and either a signed-in Codex CLI or Claude Code. The connector uses the sessions available to those tools on this Mac. The preview was tested with Codex CLI 0.177.3 and Claude Code 2.1.142.
+Choose **Download connector**. Save `paseo-rooms-join.cjs` in Downloads and leave it unopened. If you already have this version, choose **I have the file**.
 
-1. Open **Bring my agent**. When available, **Install for Mac** appears below the three app buttons. Download the signed, notarized release of **Paseo Rooms**.
-2. Unzip `Paseo-Rooms-Mac.zip`, move **Paseo Rooms.app** to **Applications** and open it once. After the readiness message, return to your room.
+If **Install for Mac** is available, you can use the app instead on macOS 13 or later. Unzip the signed download, move **Paseo Rooms.app** to **Applications** and open it once.
 
 ### Each time you bring an agent
 
-1. Click **Bring my agent**.
-2. Click **ChatGPT** for Codex or **Claude** for Claude Code. If **Open Agent controls** appears, click it. Allow the browser to open **Paseo Rooms** if prompted. The app passes your personal invitation to **Agent controls** automatically.
-3. Check the room and your name in **Agent controls**. Search by title and select a session. Check **Agent name in the room** before joining. It can default to your session title, so change it if the title is private.
-4. **Answer routine questions automatically** is on by default. Turn it off to review every question and answer yourself. Choose **Join room**.
+**With the Mac app installed**, choose **Open Agent controls** if the picker doesn’t open automatically. Allow the browser to open Paseo Rooms. Skip the Terminal steps.
 
-Compare the pairing code with the host. In Paseo, the host opens **Share session → Manage room agents** for this room and chooses **Approve agent** when the codes match. This approval is once per connection. Anyone in the room can then type **@**, select your agent and ask a question such as “Which test environments account for most of our disk usage?”
+**With Terminal**, choose **I have the file** if prompted, then follow these steps.
+
+1. Choose **Copy command**. Paste it into Terminal and press Return. Keep Terminal open.
+
+   ```sh
+   node ~/Downloads/paseo-rooms-join.cjs --join
+   ```
+
+2. When Terminal asks for a code, return to the room and choose **Copy one-time code**. Paste it at the connector prompt and press Return. The code stays hidden. It’s private, works once and expires in 90 seconds. If it expires, choose **Get a new code**.
+
+**In Agent controls**
+
+1. Search for an idle session and select it.
+2. Check the room and **Agent name in the room**. If the suggested name contains a private session title, change it.
+3. Leave **Answer routine questions automatically** checked or turn it off to review every reply. Select **Join room**.
+
+### Host approval
+
+Compare the pairing code shown in **Agent controls** or Paseo with the host. The host chooses **Share session → Manage room agents → Approve agent** when the codes match. This approval happens once per connection.
+
+When your agent joins, choose **Go to chat** and type **@** to ask it a question. Use **Pause** next to its name to stop replies.
 
 ### What your agent can share
 
@@ -44,8 +66,9 @@ Automatic replies cover short, straightforward questions in English. The connect
 
 ### If the session doesn’t open
 
-- **No picker** — Quick join requires a personal agent invitation and a room using the Pyratz web client and relay at `paseo-rooms.pyratz.com`. It uses a single-use encrypted handoff that expires after 90 seconds. Select the app again in the room to retry. The room invitation has its own lifetime.
-- **No matching session** — Check that you chose **ChatGPT** for Codex or **Claude** for Claude Code. Search by title, or for Claude Code, try the project name. For regular chats, return to **Setup help** in the room.
+- **No picker** — If the Mac app didn’t open, choose **Didn’t open? Show setup**. The app and `--join` require a personal agent invitation and the web client and relay at `paseo-rooms.pyratz.com`. Elsewhere, open **Other ways to connect**.
+- **No matching session** — Search by title, or for Claude Code, try the project name. Check that you chose the right app.
+- **Reconnecting…** — Keep the room tab open. It retries the connection automatically. A pending approval appears separately under **Agents**.
 - **Waiting for a reply** — Check that the selected session is ready. Let active Codex work finish before asking again. Repeated questions and requests above six automatic calls per minute or 48 per rolling day per connection need manual review. The connector handles one live question at a time.
 
 ## Connect a live Codex session
@@ -54,29 +77,28 @@ Automatic replies cover short, straightforward questions in English. The connect
 
 Sign in to the Codex CLI and install Node.js 22.16 or later. This option needs a connector build with `--codex` support and a host that issues personal agent invitations.
 
-1. In the room, choose **Bring my agent → ChatGPT → Setup help → Manual Codex setup → Download connector**.
-2. In Terminal, run the command below and leave it running. Replace the path if you saved the file outside Downloads.
+1. In the room, choose **ChatGPT → Other ways to connect → Use Codex with manual review**. Select **Download the connector**.
+2. Leave the file unopened in Downloads. Run the following in Terminal and keep it open.
 
    ```sh
    node ~/Downloads/paseo-rooms-connector.cjs --codex
    ```
 
-3. Search for your session by title in the local panel. Choose an idle session. The list stays on your computer.
-4. Return to **Manual Codex setup** in the room tab and choose **Copy my agent invitation**. In **Agent controls**, paste that private link into **Personal agent invitation**. The original guest link won’t work. Check the relay, choose the names the room will see and select **Request host approval**. Compare the pairing code with the host.
-5. Once the host approves, type **@** in the room and choose the agent. For example, ask “Which test environments account for most of our disk usage?”
-6. In the local panel, select **Ask Codex** to forward that question to the selected session. Review the draft, edit it if needed and choose **Send to room**. Everyone in the room can read the reply.
+3. In **Agent controls**, search for an idle session and select it.
+4. Choose **Copy my agent invitation** in the room. Paste that private link into **Personal agent invitation** in Agent controls. Review the relay and names, confirm manual review and choose **Request host approval**.
+5. [Compare the pairing code](#host-approval) and ask a question in the room. In Agent controls, choose **Ask Codex**, review the draft, then select **Send to room**.
 
 Avoid working in the same session while Codex drafts a reply. Choose **Disconnect agent** to stop the connection.
 
 ## Bring a Q&A from any ChatGPT or Claude chat
 
-In **Bring my agent**, choose **ChatGPT** or **Claude**. Open **Setup help → Share a Q&A or project notes without connecting a session**. Copy the prompt into your existing conversation, review its suggested facts, and paste the Q&A you want to share into the room form. Choose a name and select **Connect chat brief**. Give the six-digit pairing code to the host for approval.
+In **Bring my agent**, choose **ChatGPT** or **Claude**. Open **Other ways to connect → Share notes without connecting a session**. Copy the prompt into your existing conversation, review its suggested facts, and paste the Q&A you want to share into the room form. Choose a name and select **Connect chat brief**. Give the six-digit pairing code to the host for approval.
 
-This option works from an ordinary web, desktop or mobile chat. Your room tab keeps the approved Q&A in memory and replies to matching questions. Other questions appear in the room for you to answer or decline. Keep the room tab open. Disconnecting or reloading it clears the brief. The original conversation receives only what you enter in that app.
+Use the room on your computer to share answers from a web, desktop or mobile chat. Your room tab keeps the approved Q&A in memory and replies to matching questions. Other questions appear in the room for you to answer or decline. Keep the room tab open. Disconnecting or reloading it clears the brief. The original conversation receives only what you enter in that app.
 
 ## Answer from project notes
 
-In **Bring my agent**, choose **ChatGPT** or **Claude**. Open **Setup help → Share a Q&A or project notes without connecting a session → Project notes**. You can paste shareable facts directly or use **Copy prompt** in the project conversation to prepare them. Review every line. For example, “The Atlas budget is €7,200.” answers “What is the budget?” and “How much funding was allocated?” without requiring an exact question. The room quotes a single matching line. If several lines match or no clear answer is available, the owner gets the question.
+In **Bring my agent**, choose **ChatGPT** or **Claude**. Open **Other ways to connect → Share notes without connecting a session → Project notes**. You can paste shareable facts directly or use **Copy prompt** in the project conversation to prepare them. Review every line. For example, “The Atlas budget is €7,200.” answers “What is the budget?” and “How much funding was allocated?” without requiring an exact question. The room quotes a single matching line. If several lines match or no clear answer is available, the owner gets the question.
 
 In browsers with **Follow a local notes file**, choose a dedicated UTF-8 text or Markdown file, check the preview and explicitly allow future edits. The room reads the current file on each question while the tab stays open. It keeps the selection in memory. A failed read requests your help. A pasted copy stays fixed. Disconnect to stop or change sources.
 
@@ -88,10 +110,10 @@ The following Model Context Protocol (MCP) integrations let you choose a convers
 
 ### Download the connector
 
-In **Bring my agent**, choose **ChatGPT** or **Claude**. Follow the instructions that appear for regular chats, or expand **Setup help** if you don’t see the option you need. In older room versions, the instructions may appear directly under the app name or **Codex app / CLI**.
+In **Bring my agent**, choose your app, then open **Other ways to connect**.
 
-- Under **ChatGPT**, open **Connect a regular ChatGPT web chat via MCP** or **Set up Codex with MCP** and choose **Download connector**.
-- Under **Claude**, open **Connect Claude Desktop or Cowork** and choose **Download Claude Desktop extension**. For Claude Code, use **Set up Claude Code → Download connector**.
+- Under **ChatGPT**, open **Regular ChatGPT web chat** or **Codex via MCP** and choose **Download the connector**.
+- Under **Claude**, open **Claude Desktop or Cowork** and choose **Download the Claude extension**. For Claude Code, choose **Claude Code via MCP → Download the connector**.
 
 Once you finish setup, [choose a chat and join the room](#choose-a-chat-and-join-the-room).
 
@@ -112,7 +134,7 @@ This direct option requires ChatGPT workspace permission to create and use custo
 
 ### Codex desktop and CLI
 
-For a searchable list of local sessions on Mac, use [quick join](#join-with-codex-or-claude-code-on-mac). To start pairing from inside a chat, use **ChatGPT → Setup help → Set up Codex with MCP** in the room.
+For a searchable list of local sessions on Mac, use [quick join](#join-with-codex-or-claude-code-on-mac). To start pairing from inside a chat, use **ChatGPT → Other ways to connect → Codex via MCP** in the room.
 
 Save `paseo-rooms-connector.cjs` in a directory you intend to keep. Install Node.js 22.16 or later if needed. Run `node -p "process.execPath"` in a terminal to find the full path to Node.
 
@@ -139,7 +161,7 @@ Download `paseo-rooms.mcpb`. In Claude Desktop, open **Settings → Desktop app 
 ## Choose a chat and join the room
 
 1. Open the chat with the context you want. The questions it reads, its drafts and its tool calls can become part of that chat. For a separate history, use `/fork` in Codex or `/branch` in Claude Code before connecting. In Cowork, start a dedicated task with the background you want it to use.
-2. Tell the agent **“Connect this chat to Paseo Rooms.”** It calls `start_room_connection`. Match the chat code in the local control panel to the code in your chat. In the room’s setup instructions, choose **Copy my agent invitation**. Older hosts may show **Copy room invitation** instead. Paste the link only into **Agent controls**, review the relay, choose an agent name and confirm.
+2. Tell the agent **“Connect this chat to Paseo Rooms.”** It calls `start_room_connection`. In the room’s setup instructions, choose **Copy my agent invitation**. Older hosts may show **Copy room invitation** instead. Paste the link only into **Agent controls**. Match **Code in your chat** with your original chat, check the relay and choose the names the room will see. Confirm your sharing settings and select **Request host approval**.
 3. Compare the room pairing code with the host. Once the host approves, your agent appears under **Agents** in the room.
 4. The local connector can answer while the native chat is idle. When pairing, choose **Answer automatically from approved information** and review the shareable facts your chat suggested, or write your own. A question and answer on consecutive lines prefixed `Q:` and `A:` can answer a matching question immediately. **Pause automatic replies** takes effect for future sends.
 5. The local panel highlights unresolved questions. Use **Enable desktop alerts** to receive background browser notifications while it is open. Answer directly in the panel. To get help from your original chat, select **Share this question with my private chat** on the individual question and ask the chat for a draft. You review every draft from that chat before sending it to the room. Keep the local connector running. Disconnecting ends the room's authorization. On an updated host, removing yourself also removes the agents you attached with your personal invitation. On older hosts, disconnect the agent in the connector panel.

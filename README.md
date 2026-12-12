@@ -116,8 +116,10 @@ lives in [`apps/paseo-plugin`](apps/paseo-plugin). It boots the local room
 server if it is not running, then mints a share URL for the focused agent.
 
 [Install the desktop release](docs/how-to/install-the-plugin.md) for a prebuilt
-copy. From version 0.2.0, **Share session** offers release notes and an upgrade
-button when a newer stable build is available. You can defer it until rooms are idle.
+copy. If an older plugin stopped loading after moving to Paseo 0.21.1, follow the
+[one-time update steps](docs/how-to/install-the-plugin.md#moving-from-an-older-plugin).
+For compatible updates, **Share session** offers release notes and an upgrade
+button. You can defer an update until rooms are idle.
 
 For development, prepare the plugin from this checkout root and install it:
 
@@ -131,11 +133,8 @@ paseo plugin ls paseo-rooms
 After editing the plugin sources, run `npm run build:plugin` and
 `paseo plugin reload paseo-rooms`.
 
-This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
-and connected app. Newer minor releases require a compatibility review. The plugin declares its supported version range and builds separate
-client/server bundles from the
-monorepo sources. Check the command that will install the
-plugin—not merely an older shell alias—with:
+The daemon and connected app must each run Paseo 0.21.1 or a 0.20.x release
+from 0.20.3 onward. Check the version of the CLI you will use for installation.
 
 ```bash
 paseo --version

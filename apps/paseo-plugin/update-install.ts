@@ -14,7 +14,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import installed from "./release.json";
 
-export const assetName = "paseo-rooms-plugin.json";
+// Existing 0.20.x installations need the original filename and exact range.
+export const assetName =
+  installed.paseo === ">=0.20.3 <0.21.0"
+    ? "paseo-rooms-plugin.json"
+    : "paseo-rooms-plugin-v2.json";
 const repo = "Pyratzlabs/paseo-rooms";
 const pluginId = "paseo-rooms";
 export type Release = {

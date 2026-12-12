@@ -26,7 +26,11 @@ test("the repository root is an installable Paseo Rooms plugin", () => {
     ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
     ["npm", "run", "verify:plugin-distribution"],
   ]);
-  assert.equal(manifest.requirements.paseo, ">=0.20.3 <0.21.0");
+  const release = JSON.parse(
+    fs.readFileSync(path.join(pluginRoot, "release.json"), "utf8"),
+  );
+  assert.equal(manifest.requirements.paseo, ">=0.20.3 <0.21.0 || 0.21.1");
+  assert.equal(release.paseo, manifest.requirements.paseo);
   assert.match(clientEntry, /\.\/client\/plugin.js/);
   assert.match(serverEntry, /\.\/server\/plugin.js/);
   assert.equal(fs.existsSync(path.join(repositoryRoot, "index.ts")), false);

@@ -563,7 +563,10 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
               const data = Buffer.from(frame.dataB64, "base64").toString(
                 "utf8",
               );
-              if (browser.protocol === 2 && !parseV2OuterRecord(data)) {
+              if (
+                browser.protocol === 2 &&
+                !parseV2OuterRecord(data, "registered-host")
+              ) {
                 browser.ws.close(1003, "invalid v2 record");
                 return;
               }

@@ -14,7 +14,7 @@ import {
   ticket,
 } from "../../relay-web/src/relay/connector-handoff.js";
 import { prepareLaunch } from "../../relay-web/web/src/launch-connector.js";
-import { readLaunchKey, receiveJoin } from "../src/join.js";
+import { promptJoin, readLaunchKey, receiveJoin } from "../src/join.js";
 
 const relay = "wss://paseo-rooms.pyratz.com";
 const invite = {
@@ -153,5 +153,75 @@ test("the launcher accepts only a single fixed-size key on stdin", async () => {
       readLaunchKey(Readable.from([Buffer.from(candidate)])),
       /Invalid/,
     );
+  }
+});
+
+function fakeTerminal(...input: string[]) {
+  return Object.assign(Readable.from(input.map((s) => Buffer.from(s))), {
+    isRaw: false,
+    setRawMode(enabled: boolean) {
+      this.isRaw = enabled;
+    },
+  });
+}
+
+test("Terminal hides the code and retries invalid, multiline and expired pastes", async () => {
+  const stale = launchKey();
+  const key = launchKey();
+  const input = fakeTerminal(
+    "x".repeat(8192),
+    "\r",
+    key + "\necho unexpected\n",
+    stale + "\n",
+    key.slice(0, 10),
+    key.slice(10),
+    "\r",
+  );
+  const attempts: string[] = [];
+  let status = "";
+  const room = {
+    room: "Room",
+    ownerName: "Alex",
+    provider: "claude" as const,
+    inviteUrl: "private-invitation",
+  };
+  const result = await promptJoin(
+    input,
+    (message) => {
+      if (message.includes("Paste the code")) assert.equal(input.isRaw, true);
+      status += message;
+    },
+    async (code) => {
+      attempts.push(code);
+      if (code === stale) throw new Error("Expired " + stale);
+      return room;
+    },
+  );
+  assert.deepEqual(attempts, [stale, key]);
+  assert.equal(result, room);
+  assert.equal(input.isRaw, false);
+  assert.match(status, /Invalid code/);
+  assert.match(status, /fresh one-time code/);
+  for (const secret of [key, stale, "echo unexpected", room.inviteUrl])
+    assert.ok(!status.includes(secret));
+});
+
+test("cancelling the hidden prompt restores the terminal without connecting", async () => {
+  for (const cancel of ["\x03", "\x04"]) {
+    const input = fakeTerminal(launchKey(), cancel);
+    let connected = false;
+    assert.equal(
+      await promptJoin(
+        input,
+        () => {},
+        async () => {
+          connected = true;
+          throw new Error("Unexpected connection");
+        },
+      ),
+      undefined,
+    );
+    assert.equal(connected, false);
+    assert.equal(input.isRaw, false);
   }
 });

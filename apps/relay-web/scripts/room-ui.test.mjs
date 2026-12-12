@@ -59,41 +59,41 @@ const relayOrigin = await readFile(
   "utf8",
 );
 
-test("the three app choices open the right local picker or Paseo and keep alternatives under Setup help", async () => {
+test("room setup starts with three apps and keeps alternate instructions collapsed", async () => {
   const link = await readFile(
     new URL("../web/src/components/RoomLink.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(link, /Install for Mac/);
   assert.match(link, /const apps = \["Paseo", "ChatGPT", "Claude"\] as const/);
   assert.match(link, /ChatGPT: \{ provider: "codex"/);
   assert.match(link, /Claude: \{ provider: "claude"/);
-  assert.match(link, /app === "Paseo"\) return;/);
-  assert.match(
-    link,
-    /if \(!macDownload && !installed\) return;[\s\S]*?prepareLaunch\(/,
-  );
-  assert.match(link, /selectApp\(selected, true\)[\s\S]*?Open Agent controls/);
-  assert.match(
-    link,
-    /!quick && \(\s*<DirectConnection app=\{selected\} invite=\{invite\} expanded/,
-  );
+  assert.match(link, /Bring this session to a room/);
+  assert.match(link, /Install for Mac/);
+  assert.match(link, /Open Agent controls/);
   assert.match(link, /sessions\[app\]\.provider/);
-  assert.match(link, /prepareLaunch\([\s\S]*?window\.location\.assign\(url\)/);
+  assert.match(link, /selectApp\(external, true\)/);
+  assert.match(link, /window\.location\.assign\(url\)/);
   assert.match(link, /<strong>Join room<\/strong>/);
-  assert.match(link, /<summary>Setup help<\/summary>[\s\S]+?<LiveCodex/);
-  assert.match(link, /Manual Codex setup<\/summary>\s*<LiveCodex/);
   assert.match(
     link,
-    /<details className="connector-install" key=\{[^}]+\}>\s*<summary>[^<]+<\/summary>\s*<ChatBriefForm/,
+    /<summary>Other ways to connect<\/summary>[\s\S]+?<DirectConnection[\s\S]+?<ManualCodex[\s\S]+?<ChatBriefForm/,
   );
-  assert.match(
-    link,
-    /const codexCommand = "node ~\/Downloads\/paseo-rooms-connector\.cjs --codex";/,
-  );
-  assert.match(link, /onClick=\{\(\) => void copy\(codexCommand\)\}/);
-  assert.match(link, /Regular ChatGPT chats won’t appear/);
+  assert.doesNotMatch(link, /<DirectConnection[^>]* expanded/);
+  assert.match(link, /Leave it\s+unopened/);
+  assert.match(link, /node ~\/Downloads\/paseo-rooms-join\.cjs --join"/);
+  assert.match(link, /Copy one-time code/);
   assert.match(link, /Ask Codex[\s\S]*?Send to room/);
+});
+
+test("reconnecting is distinct from approval and protects the unsent draft", async () => {
+  const composer = await readFile(
+    new URL("../web/src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(app, /Reconnecting…/);
+  assert.doesNotMatch(app, /Waiting for host/);
+  assert.match(composer, /Keep this tab open/);
+  assert.match(composer, /!connected/);
 });
 
 test("the public root is a responsive, accessible Paseo Rooms landing page", () => {

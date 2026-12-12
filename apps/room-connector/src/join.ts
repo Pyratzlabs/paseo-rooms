@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { parseAgentInvitation } from "../../relay-web/shared/agent-invitation.js";
@@ -78,4 +79,61 @@ export async function readLaunchKey(input: AsyncIterable<Buffer>) {
     if (/^[\w-]{43}\n$/.test(key)) return key.trim();
   }
   throw new Error("Invalid launch.");
+}
+
+type Terminal = Readable & {
+  isRaw: boolean;
+  setRawMode: (enabled: boolean) => void;
+};
+
+/** Only for interactive --join. The launcher uses the strict stdin frame above. */
+export async function promptJoin(
+  input: Terminal,
+  write: (status: string) => void,
+  connect = receiveJoin,
+) {
+  const raw = input.isRaw;
+  const prompt = "Paste the code here and press Return. Input is hidden. ";
+  try {
+    input.setRawMode(true);
+    write(
+      "Paseo Rooms · Select “Copy one-time code” in your room. Ctrl+C cancels.\n" +
+        prompt,
+    );
+    let line = "";
+    for await (const chunk of input.iterator({ destroyOnReturn: false })) {
+      const text = chunk.toString("utf8");
+      if (text === "\x03" || text === "\x04") {
+        write("\n");
+        return;
+      }
+      // Keep at most a key, CRLF and one overflow byte. Reject extra lines,
+      // control characters and oversized pastes without echoing any content.
+      line += text.slice(0, 46 - line.length);
+      if (!/[\r\n]/.test(text)) continue;
+      const code = /^([\w-]{43})(?:\r\n?|\n)$/.exec(line)?.[1];
+      line = "";
+      if (!code) {
+        write(
+          "\nInvalid code. Select “Copy one-time code” in the room.\n" + prompt,
+        );
+        continue;
+      }
+      write("\nConnecting…\n");
+      // Let the terminal handle Ctrl+C while waiting for the relay.
+      input.setRawMode(raw);
+      try {
+        return await connect(code);
+      } catch {
+        input.setRawMode(true);
+        write(
+          "Code expired or unavailable. Check your connection and copy a fresh one-time code.\n" +
+            prompt,
+        );
+      }
+    }
+  } finally {
+    input.pause();
+    input.setRawMode(raw);
+  }
 }

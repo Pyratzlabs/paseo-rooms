@@ -9,25 +9,45 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 // Bundle the workspace sources (including the matching room server) into those
 // runtime directories before Paseo compiles the root entries. Keep host-provided
 // modules external so hooks, RPCs, and schemas use Paseo's own runtime instances.
-export async function buildPlugin(outdir = root) {
+export async function buildPlugin(outdir = root, { legacy = false } = {}) {
+  const release = JSON.parse(
+    await readFile(root + "apps/paseo-plugin/release.json", "utf8"),
+  );
+  // Directory updates keep their original manifest. Give those hosts a
+  // separate build whose worker, server and marker all match that manifest.
+  const plugins = [];
+  if (legacy) {
+    const range = ">=0.20.3 <0.21.0";
+    if (!release.paseo.split(" || ").includes(range))
+      throw new Error("Legacy Paseo is no longer supported.");
+    release.paseo = range;
+    plugins.push({
+      name: "legacy-plugin-manifest",
+      setup(builder) {
+        builder.onLoad({ filter: /release\.json$/ }, ({ path }) => {
+          if (path === root + "apps/paseo-plugin/release.json")
+            return { contents: JSON.stringify(release), loader: "json" };
+        });
+      },
+    });
+  }
   // Keep the updater in the running, trusted bundle. The helper survives its
   // parent being reloaded and can restore the old files if activation fails.
   const worker = await build({
     absWorkingDir: root,
     entryPoints: ["apps/paseo-plugin/update-worker.ts"],
+    plugins,
     format: "cjs",
     bundle: true,
     platform: "node",
     target: "node20",
     write: false,
   });
-  const release = JSON.parse(
-    await readFile(root + "apps/paseo-plugin/release.json", "utf8"),
-  );
   const hashes = {};
   for (const runtime of ["client", "server"]) {
     await build({
       absWorkingDir: root,
+      plugins,
       entryPoints: [
         `apps/paseo-plugin/index.${runtime}.${runtime === "client" ? "tsx" : "ts"}`,
       ],

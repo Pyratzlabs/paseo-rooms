@@ -10,6 +10,7 @@ import {
   roomAgents,
 } from "../src/secure-room.js";
 import type { RoomSocket } from "../src/relay-client.js";
+import { MAX_V2_PAYLOAD_BYTES } from "../src/relay/protocol.js";
 import { RoomMembers } from "../src/room-members.js";
 import { RoomAgents } from "../src/room-agents.js";
 import { routeMessage } from "../src/room-routing.js";
@@ -488,6 +489,49 @@ test("secure room bounds an oversized welcome history without dropping the clien
     assert.ok(history.length > 0);
     assert.ok(history.length < originalHistory.length);
     assert.equal(serverSocket.closed, false);
+  } finally {
+    closeSecureRoom(room.token);
+    deleteRoom(room.token);
+  }
+});
+
+test("reconnecting trims only history that would exceed the encrypted relay limit", async () => {
+  const room = createRoom("agent", "Boundary room");
+  const { deps } = fakeDependencies();
+  const history = ["older", "newest"].map((text) => ({
+    item: { type: "message", text },
+    timestamp: "2026-08-31T00:00:00.000Z",
+  }));
+  deps.fetchFullHistory = async () => history;
+  const join = (secret?: string) =>
+    imageTestGuest(room, deps, "Alice", undefined, true, { secret });
+  const wireBytes = ({ channel, welcome }: Awaited<ReturnType<typeof join>>) =>
+    channel.outboundWireByteLength(
+      encoder.encode(JSON.stringify(welcome)).buffer,
+    );
+
+  try {
+    const first = await join();
+    const { secret } = first.welcome.payload.participant as { secret: string };
+    // Calibrate against the real welcome envelope and negotiated encryption.
+    history[0].item.text += "x".repeat(MAX_V2_PAYLOAD_BYTES - wireBytes(first));
+    first.browser.close();
+
+    const exact = await join(secret);
+    assert.equal(wireBytes(exact), MAX_V2_PAYLOAD_BYTES);
+    assert.equal(exact.welcome.payload.historyTruncated, undefined);
+    exact.browser.close();
+
+    history[0].item.text += "€"; // Still fits in plaintext, three bytes over on the wire.
+    const resumed = await join(secret);
+    assert.ok(wireBytes(resumed) <= MAX_V2_PAYLOAD_BYTES);
+    assert.equal(resumed.welcome.payload.historyTruncated, true);
+    assert.deepEqual(resumed.welcome.payload.history, history.slice(1));
+    assert.deepEqual(
+      resumed.welcome.payload.participant,
+      first.welcome.payload.participant,
+    );
+    assert.equal(resumed.server.closed, false);
   } finally {
     closeSecureRoom(room.token);
     deleteRoom(room.token);

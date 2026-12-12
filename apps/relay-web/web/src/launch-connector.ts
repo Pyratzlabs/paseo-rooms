@@ -54,5 +54,5 @@ export function prepareLaunch(
     });
     if (res.status !== 201) throw new Error("Room connection unavailable.");
   });
-  return { url: "paseorooms://join/" + key, ready };
+  return { url: "paseorooms://join/" + key, key, ready };
 }

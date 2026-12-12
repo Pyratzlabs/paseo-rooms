@@ -13,31 +13,28 @@ export const html = `
     <main>
       <header>
         <span class="mark" aria-hidden="true">P</span><strong>Paseo Rooms</strong
-        ><span class="local">Local agent controls</span>
+        ><span class="local">Agent controls</span>
       </header>
       <p id="alert" role="alert" hidden></p>
       <section class="card" id="connect" hidden>
         <p id="destination" class="status" hidden></p>
-        <h1 id="connect-title">Bring your chat</h1>
-        <p id="connect-help">
-          Choose what this chat can share with people in the room.
-        </p>
+        <h1 id="connect-title" tabindex="-1">Connect your chat</h1>
+        <p id="connect-help" hidden></p>
         <div id="session-picker" hidden>
-          <label for="session-search">Find a session</label>
           <input id="session-search" type="search" autocomplete="off" maxlength="100"
-            spellcheck="false" placeholder="Search by title" aria-controls="sessions" />
+            spellcheck="false" placeholder="Search by title" aria-label="Search sessions by title" aria-controls="sessions" />
           <div id="sessions" role="group" aria-label="Codex sessions"></div>
           <div id="session-status" role="status"></div>
           <button type="button" class="secondary" id="more-sessions" hidden>Show more</button>
         </div>
         <div id="selection" hidden>
           <div><small>Selected session</small><strong id="selected-title" dir="auto"></strong></div>
-          <button type="button" class="secondary" id="change-session">Change</button>
+          <button type="button" class="secondary" id="change-session" aria-label="Change session">Change</button>
         </div>
         <form id="connection" autocomplete="off">
           <div id="invite-entry">
           <label for="invite" id="invite-label">Room invitation</label>
-          <p id="invite-help">In the room tab, open <strong>Bring my agent</strong> and copy the invitation for your app. Paste it only here.</p>
+          <p id="invite-help">In the room, open <strong>Bring my agent</strong> and copy the invitation for your app. Paste it only here.</p>
           <input
             id="invite"
             aria-describedby="invite-help"
@@ -51,7 +48,7 @@ export const html = `
           <button type="submit" id="review">Review invitation</button>
           </div>
           <fieldset id="confirmation" hidden>
-            <legend id="settings-label">Connection details</legend>
+            <legend id="settings-label">Room details</legend>
             <dl id="connection-info">
               <div>
                 <dt>Relay</dt>
@@ -62,6 +59,7 @@ export const html = `
                 <dd class="code" id="session-code"></dd>
               </div>
             </dl>
+            <button type="button" class="secondary" id="change-invite" hidden>Change invitation</button>
             <div id="choose-owner"><label for="owner-name">Your name in the room</label
             ><input id="owner-name" maxlength="40" autocomplete="off" />
             </div><label for="agent-name">Agent name in the room</label
@@ -77,8 +75,8 @@ export const html = `
               <label id="model-option" class="consent" hidden><input type="checkbox" id="model" /><span id="model-label"></span></label>
             </div>
             <div id="quick-replies" hidden>
-              <label class="consent"><input type="checkbox" id="quick-auto" checked /><span><strong>Answer routine questions automatically</strong></span></label>
-              <p>Replies use this session’s context and your account’s usage allowance. Everyone in the room can see answers. Private details can slip through. Turn this off to review every reply.</p>
+              <label class="consent"><input type="checkbox" id="quick-auto" aria-describedby="quick-help" checked /><span><strong>Answer routine questions automatically</strong></span></label>
+              <p id="quick-help">Replies count toward your usage limit and can reveal private details to everyone in the room. Uncheck to review every reply.</p>
             </div>
             <label class="consent" id="manual-consent"
               ><input type="checkbox" id="consent" /><span id="consent-label"
@@ -90,13 +88,13 @@ export const html = `
         </form>
       </section>
       <section class="card" id="room" hidden>
-        <div class="status" id="status"></div>
+        <div class="status" id="status" role="status"></div>
         <h1 id="room-title" dir="auto"></h1>
         <p id="identity" dir="auto"></p>
         <p id="private-session" hidden><span id="session-label">Local Codex session</span> · <bdi id="session-title"></bdi></p>
         <div id="pairing" hidden>
-          <label>Host pairing code</label><output class="code" id="host-code"></output>
-          <p>Compare this code with the room host before they approve the connection.</p>
+          <label for="host-code">Pairing code</label><output class="code" id="host-code"></output>
+          <p>Compare this code with the host. If it matches, they can select <strong>Approve agent</strong> in Paseo.</p>
         </div>
         <p id="guidance"></p>
         <p id="attention" role="status" hidden></p>
@@ -107,7 +105,7 @@ export const html = `
       <section id="questions" hidden>
         <h2>Room questions</h2>
         <p id="empty">
-          Questions addressed to your agent will appear here.
+          In the room, type <strong>@</strong> and choose your agent to ask a question.
         </p>
         <div id="turns"></div>
       </section>
@@ -165,7 +163,7 @@ header {
   align-items: center;
   gap: 0.7rem;
   padding: 0.7rem 1rem;
-  margin-bottom: 1.75rem;
+  margin-bottom: 1rem;
 }
 .mark {
   background: var(--accent);
@@ -194,9 +192,9 @@ p {
   margin: 0 0 0.8rem;
 }
 h1 {
-  font-size: clamp(1.7rem, 5vw, 2.4rem);
-  line-height: 1.1;
-  letter-spacing: -0.04em;
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
 }
 h2 {
   font-size: 1.25rem;
@@ -352,10 +350,27 @@ dd {
 #selection strong {
   display: block;
 }
+#connection {
+  margin-top: 1rem;
+}
+#connect-title:focus {
+  outline: none;
+}
+#connect-help, #invite-help {
+  font-size: 0.94rem;
+}
+#change-invite {
+  margin: 0.25rem 0;
+  font-size: 0.875rem;
+}
+#review, #join {
+  width: 100%;
+  min-height: 2.9rem;
+  margin-right: 0;
+}
 #destination {max-width:100%; overflow-wrap:anywhere}
 #quick-replies p {font-size:0.875rem; margin-inline-start:1.75rem}
 #quick-replies label {margin-bottom:0.25rem}
-#quick-replies:not([hidden]) ~ #join {background:#773bc1; width:100%; min-height:2.9rem}
 #pause {background:var(--accent-ink);color:var(--background)}
 #questions {
   margin-top: 1.7rem;
@@ -390,6 +405,9 @@ article strong {
 }
 #pairing p {
   margin: 0.55rem 0 0;
+}
+#guidance:empty {
+  display: none;
 }
 button,
 textarea,
@@ -534,14 +552,40 @@ export const script = String.raw`
   }
   let sessionKey, sessionRequest = 0, cursor;
   const search = el("session-search"), results = el("sessions"), more = el("more-sessions");
+  function showSetupStep() {
+    const live = lastState?.liveCodex;
+    const quick = !!lastState?.destination;
+    const choosing = live && !sessionKey;
+    const ready = !choosing && (quick || !!reviewedRelay);
+    el("session-picker").hidden = !choosing;
+    el("selection").hidden = !live || choosing;
+    el("connection").hidden = !!choosing;
+    el("invite-entry").hidden = choosing || ready;
+    el("invite").required = !choosing && !ready;
+    el("review").disabled = !!choosing;
+    el("confirmation").hidden = !ready;
+    el("change-invite").hidden = !reviewedRelay;
+    el("owner-name").required = ready && !quick;
+    el("agent-name").required = ready;
+    const title = el("connect-title"), help = el("connect-help");
+    if (choosing) {
+      title.textContent = "Choose a " + providerName() + " session";
+      help.textContent = "Only you see this list. The session must be idle.";
+    } else if (!ready) {
+      title.textContent = live ? "Paste your agent invitation" : "Connect your chat";
+      help.textContent = "";
+    } else {
+      title.textContent = live ? "Join with " + providerName() : "Confirm your chat";
+      help.textContent = quick ? "Your agent uses a read-only copy. Your original session stays unchanged." : "";
+    }
+    help.hidden = !help.textContent;
+  }
   function chooseSession(session) {
     if (operating || lastState?.status !== "idle") return;
     ++sessionRequest;
     sessionKey = session?.key;
+    notify("");
     resetReview();
-    el("session-picker").hidden = !!session;
-    el("selection").hidden = !session;
-    el("review").disabled = !session;
     if (!session) {
       search.focus();
       void findSessions();
@@ -549,12 +593,10 @@ export const script = String.raw`
     }
     el("selected-title").textContent = session.title;
     const title = session.title.trim();
-    el("agent-name").value = title.length <= 40 && !/[\u0000-\u001f\u007f]/u.test(title) ? title : "";
+    el("agent-name").value = title && title.length <= 40 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(title)
+      ? title : providerName();
     if (lastState?.destination) {
-      el("confirmation").hidden = false;
-      el("agent-name").required = true;
-      if (!el("agent-name").value) el("agent-name").value = providerName();
-      el("agent-name").focus();
+      el("connect-title").focus();
       return;
     }
     el("invite").focus();
@@ -587,7 +629,10 @@ export const script = String.raw`
       cursor = nextCursor;
       more.textContent = "Show more";
       more.hidden = !cursor;
-      status.textContent = results.childElementCount ? "" : "No sessions found. Try a different title or check your " + providerName() + " sign-in.";
+      const count = results.childElementCount;
+      status.textContent = count
+        ? count + (count === 1 ? " session" : " sessions")
+        : search.value.trim() ? "No matches. Try another title." : "No sessions found. Check your " + providerName() + " sign-in.";
       if (after && rows.length) rows[0].focus();
     } catch {
       if (request !== sessionRequest) return;
@@ -609,30 +654,23 @@ export const script = String.raw`
     el(id).addEventListener("input", () => { el("consent").checked = false; });
   }
   function setupLiveCodex() {
-    el("connect-title").textContent = "Connect a Codex session";
-    el("connect-help").textContent = "Choose an idle session. This list stays on your computer. The room sees the names you choose and the replies you send.";
     el("invite-label").textContent = "Personal agent invitation";
-    el("invite-help").textContent = "In the room tab, open Bring my agent → ChatGPT → Setup help → Manual Codex setup. Click “Copy my agent invitation” and paste it here. The link you used to join the room won’t work.";
-    el("session-picker").hidden = false;
-    el("review").disabled = true;
+    el("invite-help").textContent = "In the room tab, open Bring my agent → ChatGPT and select “Copy my agent invitation”. Paste it only here.";
     el("chat-code").hidden = true;
     el("auto-choice").hidden = true;
-    el("consent-label").textContent = "Connect this session. Questions I forward and their drafts become part of this chat’s history. I’ll review each draft before sharing it.";
+    el("consent-label").textContent = "I’ll review replies before sharing. Forwarded questions and drafts stay in my original chat.";
     const destination = lastState.destination;
     if (destination) {
       el("destination").hidden = false;
       el("destination").textContent = destination.room + " · " + destination.ownerName;
-      el("connect-title").textContent = "Choose a " + providerName() + " session";
-      el("connect-help").textContent = "Only you see this list. Each reply uses a private, read-only copy of the session. Your original chat stays unchanged.";
       el("sessions").ariaLabel = providerName() + " sessions";
-      for (const id of ["invite-entry","connection-info","choose-owner","manual-consent"]) el(id).hidden = true;
-      el("invite").required = false;
+      for (const id of ["connection-info","choose-owner","manual-consent","settings-label"]) el(id).hidden = true;
       el("quick-replies").hidden = false;
       el("quick-auto").checked = true;
-      el("settings-label").textContent = "Sharing with " + destination.room;
       el("join").textContent = "Join room";
-      search.focus();
     }
+    showSetupStep();
+    search.focus();
     void findSessions();
   }
   function questionView(q, connected, live) {
@@ -732,13 +770,13 @@ export const script = String.raw`
       reviewedRelay = "";
       el("status").textContent = s.reconnecting ? "Reconnecting…" : {
         connecting: "Connecting",
-        pending: "Waiting for host",
+        pending: "Host approval needed",
         approved: "Connected",
         disconnected: "Disconnected",
       }[s.status];
       el("room-title").textContent = s.room || "Room connection";
       el("identity").textContent = [s.agentName, s.ownerName].filter(Boolean).join(" · ");
-      el("private-session").hidden = !s.sessionTitle || s.status === "disconnected";
+      el("private-session").hidden = !s.sessionTitle || s.sessionTitle === s.agentName || s.status === "disconnected";
       el("session-title").textContent = s.sessionTitle || "";
       el("session-label").textContent = "Local " + providerName() + " session";
       el("pairing").hidden = s.status !== "pending" || !s.pairingCode;
@@ -750,13 +788,17 @@ export const script = String.raw`
         disconnected: s.liveCodex ? "Run the Codex connector again to join a room." : "Start a new room connection from your chat to join again.",
       }[s.status];
       if (s.liveCodex && s.status === "approved")
-        el("guidance").textContent = "Choose Ask Codex to forward a question. Leave the session idle while Codex drafts. The draft stays private until you send it.";
+        el("guidance").textContent = s.questions.some(q => q.status === "pending")
+          ? "Leave the session idle while Codex drafts. Review each reply before sending."
+          : "Keep this tab open to review replies.";
       if (s.destination && s.status === "approved")
         el("guidance").textContent = s.automatic
-          ? "Routine questions get automatic replies. Sensitive questions and actions wait for your review here. Your agent can only answer in text."
-          : "Automatic replies are paused. You can review individual questions below.";
+          ? "Routine replies are automatic. Review sensitive requests here. Your agent can only reply in text."
+          : "Automatic replies are paused. Review each question here.";
       if (s.destination && s.status === "disconnected")
         el("guidance").textContent = "To reconnect, choose Bring my agent in the room.";
+      if (s.reconnecting)
+        el("guidance").textContent = "Keep this tab open. Your agent is reconnecting to the room.";
       el("leave").hidden = s.status === "disconnected";
       el("pause").hidden = s.status !== "approved" || !s.canAutomate;
       el("pause").textContent = s.automatic ? "Pause automatic replies" : "Resume automatic replies";
@@ -783,13 +825,17 @@ export const script = String.raw`
   }
   function resetReview() {
     reviewedRelay = "";
-    el("confirmation").hidden = true;
     resetSharingConsent();
-    el("review").hidden = false;
-    el("owner-name").required = false;
-    el("agent-name").required = false;
+    showSetupStep();
   }
   el("invite").addEventListener("input", resetReview);
+  el("change-invite").addEventListener("click", () => {
+    if (operating) return;
+    el("invite").value = "";
+    notify("");
+    resetReview();
+    el("invite").focus();
+  });
   // Pasting a complete invitation can go straight to its local review.
   el("invite").addEventListener("paste", () => setTimeout(() => {
     if (!operating && !reviewedRelay && !el("review").disabled && el("invite").value.includes("#"))
@@ -816,10 +862,7 @@ export const script = String.raw`
         if (el("invite").value.trim() !== inviteUrl) return;
         reviewedRelay = result.relay;
         el("relay").textContent = reviewedRelay;
-        el("confirmation").hidden = false;
-        el("review").hidden = true;
-        el("owner-name").required = true;
-        el("agent-name").required = true;
+        showSetupStep();
         refreshBrief();
         el("owner-name").focus();
       });

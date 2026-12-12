@@ -91,6 +91,128 @@ test("runtime bundles activate independently and keep room authority server-side
     });
     await clientCleanup();
 
+    // Exercise the supplied session shortcut with fake host hooks. Render
+    // through the screen and form to the actual field/action props.
+    let Screen;
+    const calls = [],
+      values = [];
+    let cursor = 0;
+    const cleanupGuest = await activate(
+      client,
+      {
+        addScreen: ({ Component }) => {
+          Screen = Component;
+        },
+        addChatFooterItem() {},
+        addAgentPanel() {},
+        addCommandCenterItem() {},
+      },
+      {
+        react: {
+          ...require("react"),
+          useState(initial) {
+            const index = cursor++;
+            if (!(index in values)) values[index] = initial;
+            return [
+              values[index],
+              (value) => {
+                values[index] =
+                  typeof value === "function" ? value(values[index]) : value;
+              },
+            ];
+          },
+        },
+        "react-native": {
+          ScrollView: "ScrollView",
+          Text: "Text",
+          View: "View",
+        },
+        "@getpaseo/plugin/client": { useRpc() {}, usePaseo() {} },
+        "@tanstack/react-query": {
+          useQuery: ({ queryKey }) => ({
+            data: {
+              "room-agent-directory": [
+                {
+                  title: "Private workspace",
+                  sessions: [
+                    { id: "guest", title: "Private prompt", provider: "codex" },
+                  ],
+                },
+              ],
+              "room-consultations": {
+                consultations: [],
+                defaultRelay: "wss://relay.example",
+              },
+              "room-source-model": { provider: "OpenAI" },
+            }[queryKey[0]],
+          }),
+          useMutation: () => ({ mutate: (input) => calls.push(input) }),
+        },
+      },
+    );
+    const field = (label) => {
+      cursor = 0;
+      const screen = Screen({
+        host: { id: "test" },
+        params: { agentId: "guest" },
+        layout: {},
+        theme: { colors: {} },
+      });
+      function find(node) {
+        if (Array.isArray(node)) return node.map(find).find(Boolean);
+        const props = node?.props;
+        if (props?.label === label) return props;
+        if (props?.updateDraft) return find(node.type(props));
+        if (props?.children) return find(props.children);
+      }
+      return find(screen.type(screen.props));
+    };
+    const invitation =
+      "https://room.example/r/" +
+      "a".repeat(43) +
+      "#v=2&i=" +
+      "b".repeat(43) +
+      "&hp=" +
+      "c".repeat(43) +
+      "=";
+    assert.ok(field("Personal agent invitation").secureTextEntry);
+    field("Personal agent invitation").onChangeText("invalid");
+    assert.equal(field("Join room"), undefined);
+    field("Personal agent invitation").onChangeText(invitation);
+    assert.ok(field("Join room").disabled);
+    field("Your name in the room").onChangeText("Jo");
+    assert.equal(field("Approved notes for this room"), undefined);
+    field("Add notes for automatic replies").onPress();
+    field("Approved notes for this room").onChangeText("A draft note");
+    field("Ask me each time").onPress();
+    assert.equal(field("Approved notes for this room"), undefined);
+    assert.deepEqual(calls, []);
+    field("Join room").onPress();
+    assert.deepEqual(calls, [
+      {
+        inviteUrl: invitation,
+        sourceAgentId: "guest",
+        ownerName: "Jo",
+        name: "Jo’s agent",
+        approvedNotes: "",
+        autoReply: false,
+        useModel: false,
+      },
+    ]);
+    field("Answer automatically").onPress();
+    assert.equal(field("Approved notes for this room").value, "A draft note");
+    field("Edit name").onPress();
+    field("Agent name in the room (optional)").onChangeText("Billing");
+    field("Join room").onPress();
+    assert.deepEqual(calls[1], {
+      ...calls[0],
+      name: "Billing",
+      approvedNotes: "A draft note",
+      autoReply: true,
+      useModel: true,
+    });
+    await cleanupGuest();
+
     // Render the actual panel with host hooks, including a saved empty relay.
     const previousStorage = Object.getOwnPropertyDescriptor(
       globalThis,

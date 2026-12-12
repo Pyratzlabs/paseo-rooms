@@ -12,6 +12,7 @@ import path from "node:path";
 import os from "node:os";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { buildPlugin } from "../build.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -133,6 +134,41 @@ async function fixture(t) {
     read: (name) => readFile(file(name), "utf8"),
   };
 }
+
+test("legacy and current update bundles keep the worker and installation marker on the same Paseo range", async (t) => {
+  const legacyRange = ">=0.20.3 <0.21.0";
+  assert.equal(assetName, "paseo-rooms-plugin-v2.json");
+  const { listing, read, run, calls } = await fixture(t);
+  for (const legacy of [true, false]) {
+    const paseo = legacy ? legacyRange : installed.paseo;
+    await buildPlugin(listing.path, { legacy });
+    const client = await read("client/plugin.js");
+    const server = await read("server/plugin.js");
+    const marker = JSON.parse(await read("server/rooms-install.json"));
+    assert.deepEqual(marker, {
+      version: installed.version,
+      paseo,
+      hashes: { client: sha(client), server: sha(server) },
+    });
+    // Both the server and its embedded, independently bundled worker import release.json.
+    const ranges = Array.from(
+      server.matchAll(/\bpaseo:\s*"([^"]+)"/g),
+      (match) => match[1],
+    );
+    assert.deepEqual(ranges, [paseo, paseo]);
+  }
+
+  const wrong = Buffer.from(JSON.stringify({ ...payload, paseo: legacyRange }));
+  await assert.rejects(
+    installRelease(
+      { ...release, digest: sha(wrong), size: wrong.length },
+      wrong,
+      run,
+    ),
+    /Incompatible Rooms release/,
+  );
+  assert.deepEqual(calls, []);
+});
 
 test("directory upgrades replace only the known bundles and confirm activation", async (t) => {
   const { run, read, calls } = await fixture(t);

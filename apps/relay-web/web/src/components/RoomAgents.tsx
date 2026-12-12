@@ -238,6 +238,8 @@ export function AgentConversation({
           online={enabled}
           invite={invite}
           participantName={participantName}
+          owned={data.ownedAgents ?? []}
+          back={back}
           briefAgent={briefAgent}
           expanded={!selected}
         />

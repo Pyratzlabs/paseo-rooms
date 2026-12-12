@@ -1,3 +1,5 @@
+import type { OwnedRoomAgent } from "../../../shared/room-agents";
+import { HANDOFF_TTL } from "../../../src/relay/connector-handoff";
 import { useEffect, useRef, useState } from "react";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import type { SecureInvite } from "../secure-room-client";
@@ -41,8 +43,10 @@ function useCopy() {
     try {
       await navigator.clipboard.writeText(value);
       setStatus("done");
+      return true;
     } catch {
       setStatus("manual");
+      return false;
     }
   }
   return { status, copy };
@@ -95,35 +99,236 @@ function AgentInvitation({ invite }: { invite: SecureInvite }) {
   );
 }
 
-function LiveCodex({ invite }: { invite: SecureInvite }) {
-  const { status, copy } = useCopy();
-  if (!invite.ownerKey)
-    return (
-      <p className="agent-context-note">
-        The live Codex session picker needs a personal agent invitation. Ask the
-        host to update Paseo Rooms or use the MCP setup below.
-      </p>
+type Launch = ReturnType<typeof prepareLaunch>;
+
+function TerminalSetup({
+  app,
+  launch,
+}: {
+  app: ExternalApp;
+  launch: () => Launch;
+}) {
+  const [step, setStep] = useState<"download" | "command" | "code" | "picker">(
+    "download",
+  );
+  const [pass, setPass] = useState<
+    { key: string; expires: number } | "loading" | "failed" | "expired"
+  >();
+  const attempt = useRef(0);
+  const command = useCopy();
+  const code = useCopy();
+  const provider = sessions[app].name;
+  // Use a distinct filename so Safari doesn't run a previous MCP-only download.
+  const start = "node ~/Downloads/paseo-rooms-join.cjs --join";
+  useEffect(() => {
+    if (typeof pass !== "object") return;
+    const timeout = window.setTimeout(
+      () => setPass("expired"),
+      Math.max(0, pass.expires - Date.now()),
     );
+    return () => window.clearTimeout(timeout);
+  }, [pass]);
+
+  async function prepareCode() {
+    const id = ++attempt.current;
+    setStep("code");
+    setPass("loading");
+    try {
+      const expires = Date.now() + HANDOFF_TTL;
+      const { key, ready } = launch();
+      await ready;
+      if (id === attempt.current) setPass({ key, expires });
+    } catch {
+      if (id === attempt.current) setPass("failed");
+    }
+  }
+
   return (
-    <section className="live-codex">
-      <h3>Connect a live Codex session</h3>
-      <p className="agent-context-note">
-        Choose a local session from the Codex CLI or the Codex section of the
-        ChatGPT desktop app. Regular ChatGPT chats won’t appear in this list.
+    <section className="setup-step" aria-label={provider + " setup"}>
+      {step === "download" ? (
+        <>
+          <small>1 of 3</small>
+          <h3>Get the connector for {provider}</h3>
+          <p>
+            Save <strong>paseo-rooms-join.cjs</strong> in Downloads. Leave it
+            unopened.
+            {app === "ChatGPT" &&
+              " For regular ChatGPT chats, see Other ways to connect."}
+          </p>
+          <div className="setup-actions">
+            <a
+              className="agent-primary"
+              href={stdioConnector}
+              download="paseo-rooms-join.cjs"
+              onClick={() => setStep("command")}
+            >
+              Download connector
+            </a>
+            <button
+              type="button"
+              className="agent-link"
+              onClick={() => setStep("command")}
+            >
+              I have the file
+            </button>
+          </div>
+          <p className="agent-context-note">
+            Requires Node.js 22.16+ and{" "}
+            {app === "ChatGPT" ? "the Codex CLI" : "Claude Code"} signed in on
+            this computer.
+          </p>
+        </>
+      ) : step === "picker" ? (
+        <>
+          <h3>Choose your {provider} session</h3>
+          <p role="status">
+            Paste the code at the connector prompt in Terminal and press Return.
+            In Agent controls, choose a session and select{" "}
+            <strong>Join room</strong>.
+          </p>
+          <button
+            type="button"
+            className="agent-link"
+            onClick={() => void prepareCode()}
+          >
+            Get a new code
+          </button>
+        </>
+      ) : (
+        <>
+          <small>{step === "command" ? "2 of 3" : "3 of 3"}</small>
+          <h3>
+            {step === "command" ? "Start the connector" : "Pair with this room"}
+          </h3>
+          {step === "command" ? (
+            <>
+              <p>
+                Paste this command in Terminal and press Return. Keep Terminal
+                open.
+              </p>
+              <code dir="ltr">{start}</code>
+              <button
+                type="button"
+                className="agent-primary"
+                onClick={async () => {
+                  if (await command.copy(start)) void prepareCode();
+                }}
+              >
+                Copy command
+              </button>
+              {command.status === "manual" && (
+                <p role="status">
+                  Select the command above and copy it manually.
+                </p>
+              )}
+              <button
+                type="button"
+                className="agent-link"
+                onClick={() => void prepareCode()}
+              >
+                Terminal is asking for a code
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                {command.status === "done" &&
+                  "Command copied. Paste it in Terminal and press Return. "}
+                When Terminal asks for a code, paste it there and press Return.
+              </p>
+              {typeof pass === "object" ? (
+                <>
+                  <button
+                    type="button"
+                    className="agent-primary"
+                    onClick={async () => {
+                      if (Date.now() >= pass.expires) {
+                        setPass("expired");
+                        return;
+                      }
+                      if (await code.copy(pass.key)) setStep("picker");
+                    }}
+                  >
+                    Copy one-time code
+                  </button>
+                  {code.status === "manual" && (
+                    <>
+                      <input
+                        readOnly
+                        aria-label="Private one-time code"
+                        value={pass.key}
+                        onFocus={(e) => e.target.select()}
+                      />
+                      <p role="status">
+                        Copy this code manually. After pairing, choose your
+                        session in Agent controls and select{" "}
+                        <strong>Join room</strong>.
+                      </p>
+                    </>
+                  )}
+                  <p className="agent-context-note">
+                    Keep this code private. It expires in 90 seconds.
+                  </p>
+                </>
+              ) : pass === "loading" ? (
+                <p role="status">Preparing your code…</p>
+              ) : (
+                <>
+                  <p role="status">
+                    {pass === "expired"
+                      ? "Your code expired."
+                      : "Couldn’t create a code. Check your connection."}
+                  </p>
+                  <button
+                    type="button"
+                    className="agent-primary"
+                    onClick={() => void prepareCode()}
+                  >
+                    Get a new code
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {step !== "download" && (
+        <button
+          type="button"
+          className="agent-link setup-back"
+          onClick={() => {
+            ++attempt.current;
+            setPass(undefined);
+            setStep(step === "command" ? "download" : "command");
+          }}
+        >
+          {step === "command" ? "Back to download" : "Show command again"}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function ManualCodex({ invite }: { invite: SecureInvite }) {
+  const { status, copy } = useCopy();
+  return (
+    <details className="connector-install">
+      <summary>Use Codex with manual review</summary>
+      <p>
+        Questions and drafts enter the original session. Review every reply
+        before sending.
       </p>
       <ol>
         <li>
-          <a
-            className="agent-link"
-            href={stdioConnector}
-            download="paseo-rooms-connector.cjs"
-          >
-            Download connector
+          <a href={stdioConnector} download="paseo-rooms-connector.cjs">
+            Download the connector
           </a>{" "}
-          on the computer with your session. Run this in Terminal and leave it
-          open.
+          and leave the file in Downloads.
+        </li>
+        <li>
+          Run this in Terminal and keep it open.
           <div className="connector-command">
-            <code dir="ltr">{codexCommand}</code>
+            <code>{codexCommand}</code>
             <button
               type="button"
               className="agent-secondary"
@@ -132,161 +337,134 @@ function LiveCodex({ invite }: { invite: SecureInvite }) {
               {status === "done" ? "Command copied" : "Copy command"}
             </button>
           </div>
-          {status === "manual" && (
-            <p role="status">Select and copy the command above manually.</p>
-          )}
-          <small className="agent-context-note">
-            Requires Node.js 22.16+ and a signed-in Codex CLI. Change the
-            Downloads path if you saved the file elsewhere.
-          </small>
         </li>
         <li>
-          Choose your session in the new <strong>Agent controls</strong> tab.
-          Come back here to copy your private link. Paste it into{" "}
-          <strong>Personal agent invitation</strong> in Agent controls.
+          Select your session in Agent controls. Paste your personal invitation
+          there and request host approval.
           <div className="connector-invite">
-            <AgentInvitation key={invite.ownerKey} invite={invite} />
+            <AgentInvitation invite={invite} />
           </div>
         </li>
-        <li>
-          Choose the names people will see, then select{" "}
-          <strong>Request host approval</strong>. Compare your code with the
-          host before they approve.
-        </li>
-        <li>
-          After approval, type <strong>@</strong> in the room to ask your agent
-          a question. In the local panel, select <strong>Ask Codex</strong>,
-          review the draft, then choose <strong>Send to room</strong>.
-        </li>
       </ol>
-      <p className="agent-context-note">
-        Questions you forward and drafts become part of the original session.
-        Wait for Codex to finish before using that session elsewhere.
+      <p>
+        For each question, select <strong>Ask Codex</strong>, review the draft,
+        then <strong>Send to room</strong>.
       </p>
-    </section>
+    </details>
   );
 }
 
 function DirectConnection({
   app,
   invite,
-  expanded = false,
 }: {
   app: ExternalApp | "Codex" | "Claude Code";
   invite: SecureInvite;
-  expanded?: boolean;
 }) {
+  const desktop = app === "Claude";
   return (
-    <details className="connector-install" open={expanded}>
+    <details className="connector-install">
       <summary>
-        {app === "ChatGPT"
-          ? "Connect a regular ChatGPT web chat via MCP"
-          : app === "Claude"
-            ? "Connect Claude Desktop or Cowork"
-            : app === "Codex"
-              ? "Set up Codex with MCP"
-              : "Set up " + app}
+        {desktop
+          ? "Claude Desktop or Cowork"
+          : app === "ChatGPT"
+            ? "Regular ChatGPT web chat"
+            : app + " via MCP"}
       </summary>
-      {app === "ChatGPT" ? (
-        <>
-          <p>
-            On ChatGPT web, use a workspace with permission to add custom MCP
-            servers. Run a private Secure MCP Tunnel on your own computer, with
-            this connector as its stdio command.
-          </p>
-          <pre>
-            <code>{'node "/absolute/path/to/paseo-rooms-connector.cjs"'}</code>
-          </pre>
-          <p>
-            In ChatGPT Plugins, add a custom MCP server, choose{" "}
-            <strong>Tunnel</strong>, select your personal tunnel and keep the
-            plugin private to you. Enable it in the conversation you want to
-            bring.{" "}
-            <a
-              href="https://developers.openai.com/api/docs/guides/secure-mcp-tunnels"
-              target="_blank"
-              rel="noreferrer"
-            >
-              OpenAI tunnel setup
-            </a>
-          </p>
-        </>
-      ) : app === "Claude" ? (
-        <p>
-          In Claude Desktop, open{" "}
-          <strong>
-            Settings → Desktop app → Extensions → Manage → Advanced settings →
-            Install Extension
-          </strong>{" "}
-          and select the downloaded extension. Enable Paseo Rooms in the
-          intended chat’s Connectors menu, or in your local Cowork task.
-        </p>
-      ) : app === "Codex" ? (
-        <>
-          <p>
-            In Codex, open <strong>Settings → MCP servers</strong> and add a
-            STDIO server with your Node executable and the downloaded file as
-            its argument. You can also register it from the CLI.
-          </p>
-          <pre>
-            <code>
-              {
-                'codex mcp add paseo-rooms -- node "/absolute/path/to/paseo-rooms-connector.cjs"'
-              }
-            </code>
-          </pre>
-        </>
-      ) : (
-        <>
-          <p>
-            Register the connector in the project containing your Claude Code
-            chat.
-          </p>
-          <pre>
-            <code>
-              {
-                'claude mcp add --transport stdio --scope local paseo-rooms -- node "/absolute/path/to/paseo-rooms-connector.cjs"'
-              }
-            </code>
-          </pre>
-        </>
-      )}
-      {app !== "Claude" && (
-        <small>
-          Requires Node.js 22.16 or newer on the connector computer.
-        </small>
-      )}
-      <p>
-        <a
-          className="agent-link"
-          href={app === "Claude" ? desktopExtension : stdioConnector}
-          download={
-            app === "Claude" ? "paseo-rooms.mcpb" : "paseo-rooms-connector.cjs"
-          }
-        >
-          {app === "Claude"
-            ? "Download Claude Desktop extension"
-            : "Download connector"}
-        </a>
-      </p>
-      <p>
-        Ask your chat to <strong>“Connect this chat to Paseo Rooms.”</strong>{" "}
-        Match the chat code with the one in the local panel, then paste the
-        copied invitation into that panel. Compare its room pairing code with
-        the host.
-      </p>
+      <ol>
+        <li>
+          {desktop ? (
+            <>
+              <a href={desktopExtension} download="paseo-rooms.mcpb">
+                Download the Claude extension
+              </a>
+              . In Claude Desktop, choose Settings → Desktop app → Extensions →
+              Manage → Advanced settings → Install Extension.
+            </>
+          ) : (
+            <>
+              <a href={stdioConnector} download="paseo-rooms-connector.cjs">
+                Download the connector
+              </a>
+              . Save it in Downloads and leave it unopened. Requires Node.js
+              22.16+.
+            </>
+          )}
+        </li>
+        {app === "ChatGPT" ? (
+          <>
+            <li>
+              Create a{" "}
+              <a
+                href="https://developers.openai.com/api/docs/guides/secure-mcp-tunnels"
+                target="_blank"
+                rel="noreferrer"
+              >
+                private Secure MCP Tunnel
+              </a>{" "}
+              using this command with the full file path.
+              <pre>
+                <code>
+                  {'node "/absolute/path/to/paseo-rooms-connector.cjs"'}
+                </code>
+              </pre>
+            </li>
+            <li>
+              In ChatGPT web, choose Plugins → Add custom MCP server →{" "}
+              <strong>Tunnel</strong>. Select your tunnel, keep the plugin
+              private and enable it in your chat.
+            </li>
+          </>
+        ) : desktop ? (
+          <li>
+            Enable Paseo Rooms in the chat’s Connectors menu or your local
+            Cowork task.
+          </li>
+        ) : (
+          <li>
+            In your project, register the downloaded file with {app}.
+            <pre>
+              <code>
+                {app === "Codex"
+                  ? "codex mcp add paseo-rooms -- node ~/Downloads/paseo-rooms-connector.cjs"
+                  : "claude mcp add --transport stdio --scope local paseo-rooms -- node ~/Downloads/paseo-rooms-connector.cjs"}
+              </code>
+            </pre>
+          </li>
+        )}
+        <li>
+          Ask your chat to <strong>“Connect this chat to Paseo Rooms.”</strong>{" "}
+          Check the chat code in Agent controls, then paste this invitation
+          there.
+        </li>
+      </ol>
+      <AgentInvitation invite={invite} />
       <p className="agent-context-note">
-        For automatic replies, approve a brief or set{" "}
-        <code>PASEO_ROOMS_CONTEXT_FILE</code> to a dedicated .txt or .md file in
-        the connector environment and choose Follow in local controls. Questions
-        you share with your private chat become part of its history.
+        Compare the pairing code with the host. Questions you share with your
+        chat enter its history.
       </p>
-      <AgentInvitation
-        key={invite.ownerKey ?? invite.inviteSecret}
-        invite={invite}
-      />
     </details>
   );
+}
+
+type SetupProps = {
+  roomName: string;
+  online: boolean;
+  invite: SecureInvite;
+  expanded: boolean;
+  participantName: string;
+  briefAgent: ChatBriefAgent;
+  owned: OwnedRoomAgent[];
+  back: () => void;
+};
+
+const launcherPreference = "paseo-rooms:mac-launcher";
+function hasLauncher() {
+  try {
+    return localStorage.getItem(launcherPreference) === "ready";
+  } catch {
+    return false;
+  }
 }
 
 export function RoomLink({
@@ -296,39 +474,54 @@ export function RoomLink({
   expanded,
   participantName,
   briefAgent,
-}: {
-  roomName: string;
-  online: boolean;
-  invite: SecureInvite;
-  expanded: boolean;
-  participantName: string;
-  briefAgent: ChatBriefAgent;
-}) {
+  owned,
+  back,
+}: SetupProps) {
   const [selected, setSelected] = useState<App | null>(null);
-  const [stage, setStage] = useState<"opening" | "sent" | "error" | null>(null);
+  const [stage, setStage] = useState<
+    "opening" | "sent" | "error" | "setup" | null
+  >(null);
+  const [before, setBefore] = useState<string[]>([]);
   const current = useRef(0);
   const relay = invite.relayOrigin ?? configuredRelayTarget();
-  const canLaunch =
-    !!invite.ownerKey &&
+  const trusted = !!invite.ownerKey && supportsLauncher(location.origin, relay);
+  const mac =
+    trusted &&
     /Macintosh/.test(navigator.userAgent) &&
-    navigator.maxTouchPoints < 2 &&
-    supportsLauncher(location.origin, relay);
-  const quick = canLaunch && (Boolean(macDownload) || stage !== null);
-  function selectApp(app: App, installed = false) {
+    navigator.maxTouchPoints < 2;
+  const mobile =
+    /Android|iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints >= 2);
+  const added = selected && owned.find((agent) => !before.includes(agent.id));
+  const pending = added && added.status === "pending";
+  useEffect(() => {
+    // Remember only a successful native setup, never a room, session or key.
+    if (added && stage === "sent") {
+      try {
+        localStorage.setItem(launcherPreference, "ready");
+      } catch {
+        /* Private browser */
+      }
+    }
+  }, [added, stage]);
+  function launch(app: ExternalApp) {
+    return prepareLaunch(
+      invite,
+      relay,
+      roomName,
+      participantName,
+      sessions[app].provider,
+    );
+  }
+  function selectApp(app: App, installed = hasLauncher()) {
     const id = ++current.current;
     setSelected(app);
+    setBefore(owned.map((agent) => agent.id));
     setStage(null);
-    if (!canLaunch || !online || app === "Paseo") return;
-    if (!macDownload && !installed) return;
+    if (!mac || !online || app === "Paseo" || !installed) return;
     setStage("opening");
     try {
-      const { url, ready } = prepareLaunch(
-        invite,
-        relay,
-        roomName,
-        participantName,
-        sessions[app].provider,
-      );
+      const { url, ready } = launch(app);
       void ready.then(
         () => {
           if (current.current === id) setStage("sent");
@@ -337,144 +530,230 @@ export function RoomLink({
           if (current.current === id) setStage("error");
         },
       );
-      // Keep navigation inside the click gesture so Safari can open the installed app.
       window.location.assign(url);
     } catch {
       ++current.current;
       setStage("error");
     }
   }
-  const connected = briefAgent.state.status !== "idle";
-  if (connected)
+  if (briefAgent.state.status !== "idle")
     return (
       <section className="agent-help" aria-label="My connected agent">
         <ConnectedBrief agent={briefAgent} />
       </section>
     );
+
+  const external = selected && selected !== "Paseo" ? selected : null;
   return (
     <details className="agent-help" open={expanded}>
       <summary>Bring my agent</summary>
-      <div
-        className="agent-apps"
-        role="group"
-        aria-label="Choose your agent app"
-      >
-        {apps.map((app) => (
-          <button
-            type="button"
-            key={app}
-            aria-pressed={selected === app}
-            disabled={!online || (stage === "opening" && selected === app)}
-            onClick={() => selectApp(app)}
-          >
-            {app}
-          </button>
-        ))}
-      </div>
-      {canLaunch &&
-        !macDownload &&
-        online &&
-        selected &&
-        selected !== "Paseo" && (
-          <div className="connector-intro">
-            <p>Already have the Mac connector for {sessions[selected].name}?</p>
-            <button
-              type="button"
-              className="agent-link"
-              disabled={stage === "opening"}
-              onClick={() => selectApp(selected, true)}
-            >
-              Open Agent controls
-            </button>
-          </div>
-        )}
-      {quick && selected !== "Paseo" && (
-        <div className="native-launch">
-          {selected && online && (
-            <p role="status">
-              {stage === "error" ? (
-                "Couldn’t open the session picker. Select " +
-                (macDownload ? selected : "Open Agent controls") +
-                " to try again."
-              ) : stage === "opening" ? (
-                "Opening Agent controls…"
-              ) : (
-                <>
-                  In Agent controls, find your {sessions[selected].name} session
-                  and click <strong>Join room</strong>. The host approves your
-                  agent once.
-                </>
-              )}
+      {!online && (
+        <p role="status">Reconnecting to the room. Keep this tab open.</p>
+      )}
+      <div hidden={!online}>
+        {added ? (
+          <div className="setup-step" role="status">
+            <h3>
+              <bdi>{added.name}</bdi>
+              {pending ? " needs host approval" : " joined the room"}
+            </h3>
+            <p>
+              {pending
+                ? "Compare the code in Agent controls or Paseo with the host. They can approve your agent in Share session → Manage room agents."
+                : "Type @ in chat to ask your agent a question. You can pause it in the sidebar."}
             </p>
-          )}
-          {macDownload && (
-            <div className="connector-intro">
-              <p>First time using ChatGPT or Claude here?</p>
-              <a
+            <div className="setup-actions">
+              <button className="agent-primary" type="button" onClick={back}>
+                Go to chat
+              </button>
+              <button
                 className="agent-link"
-                href={macDownload}
-                download="Paseo-Rooms-Mac.zip"
+                type="button"
+                onClick={() => {
+                  setSelected(null);
+                  setStage(null);
+                }}
               >
-                Install for Mac
-              </a>
+                Add another agent
+              </button>
             </div>
-          )}
-        </div>
-      )}
-      {!online && <p role="status">Reconnect to the room to bring an agent.</p>}
-      {selected === null ? null : selected === "Paseo" ? (
-        <>
-          <p>
-            Copy the invitation. In Paseo, open{" "}
-            <strong>Command Center → Bring my agent</strong> and choose your
-            session.
-          </p>
-          <AgentInvitation
-            key={invite.ownerKey ?? invite.inviteSecret}
-            invite={invite}
-          />
-        </>
-      ) : (
-        <div key={selected}>
-          {!quick && (
-            <DirectConnection app={selected} invite={invite} expanded />
-          )}
-          <details className="connector-install">
-            <summary>Setup help</summary>
-            {quick && (
-              <p className="agent-context-note">
-                {macDownload
-                  ? "Unzip the download, move Paseo Rooms to Applications and open it once. Then select " +
-                    selected +
-                    " again."
-                  : "If the Mac connector didn’t open, use the setup below."}{" "}
-                The picker uses local {sessions[selected].name} sessions. It
-                requires macOS 13+, Node.js 22.16+ and a signed-in{" "}
-                {selected === "ChatGPT" ? "Codex CLI" : "Claude Code"}.
-              </p>
+          </div>
+        ) : (
+          <>
+            {!selected && <p>Where is your session?</p>}
+            <div
+              className="agent-apps"
+              role="group"
+              aria-label="Choose your agent app"
+            >
+              {apps.map((app) => (
+                <button
+                  type="button"
+                  key={app}
+                  aria-pressed={selected === app}
+                  disabled={stage === "opening"}
+                  onClick={() => {
+                    if (selected !== app) selectApp(app);
+                  }}
+                >
+                  {app}
+                </button>
+              ))}
+            </div>
+            {selected === "Paseo" && (
+              <section className="setup-step">
+                <h3>Open the session in Paseo</h3>
+                <p>
+                  In Command Center, choose{" "}
+                  <strong>Bring this session to a room</strong>. Paste your
+                  invitation there, enter your name and select{" "}
+                  <strong>Join room</strong>.
+                </p>
+                <AgentInvitation invite={invite} />
+              </section>
             )}
-            {quick && <DirectConnection app={selected} invite={invite} />}
-            {selected === "ChatGPT" && (
-              <details className="connector-install">
-                <summary>Manual Codex setup</summary>
-                <LiveCodex invite={invite} />
-              </details>
+            {external && (
+              <div key={external}>
+                {mobile ? (
+                  <p>
+                    Open this room on the computer with your{" "}
+                    {sessions[external].name} session.
+                  </p>
+                ) : !trusted ? (
+                  <p>
+                    {invite.ownerKey
+                      ? "Quick join isn’t available on this relay. Choose a connection method below."
+                      : "Ask your host to update Paseo Rooms to enable the session picker."}
+                  </p>
+                ) : (
+                  <>
+                    {mac && (stage === "opening" || stage === "sent") ? (
+                      <div className="setup-step">
+                        <h3>{sessions[external].name} on this Mac</h3>
+                        <p role="status">
+                          {stage === "opening" ? (
+                            "Opening Agent controls…"
+                          ) : (
+                            <>
+                              In Agent controls, choose a session and click{" "}
+                              <strong>Join room</strong>.
+                            </>
+                          )}
+                        </p>
+                        {stage === "sent" && (
+                          <button
+                            className="agent-link"
+                            type="button"
+                            onClick={() => setStage("setup")}
+                          >
+                            Didn’t open? Show setup
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {stage === "error" && (
+                          <p role="alert">
+                            Couldn’t open Agent controls. Try again or use the
+                            setup below.
+                          </p>
+                        )}
+                        {mac && macDownload && (
+                          <div className="setup-step">
+                            <h3>{sessions[external].name} on this Mac</h3>
+                            <p>
+                              Choose your session in Agent controls, then click{" "}
+                              <strong>Join room</strong>.
+                            </p>
+                            <div className="setup-actions">
+                              <button
+                                type="button"
+                                className="agent-primary"
+                                onClick={() => selectApp(external, true)}
+                              >
+                                Open Agent controls
+                              </button>
+                              {macDownload && (
+                                <a
+                                  href={macDownload}
+                                  className="agent-link"
+                                  download="Paseo-Rooms-Mac.zip"
+                                  onClick={() => setStage("setup")}
+                                >
+                                  Install for Mac
+                                </a>
+                              )}
+                            </div>
+                            {macDownload && stage === "setup" && (
+                              <p>
+                                Unzip the download, move Paseo Rooms to
+                                Applications and open it once. Then open Agent
+                                controls above.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {mac && macDownload ? (
+                          <details className="connector-install">
+                            <summary>Use Terminal instead</summary>
+                            <TerminalSetup
+                              app={external}
+                              launch={() => launch(external)}
+                            />
+                          </details>
+                        ) : (
+                          <>
+                            <TerminalSetup
+                              app={external}
+                              launch={() => launch(external)}
+                            />
+                            {mac && (
+                              <p className="agent-context-note">
+                                Already installed the Mac app?{" "}
+                                <button
+                                  type="button"
+                                  className="agent-link"
+                                  onClick={() => selectApp(external, true)}
+                                >
+                                  Open Agent controls
+                                </button>
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+                {!mobile && (
+                  <details className="connector-install" open={!trusted}>
+                    <summary>Other ways to connect</summary>
+                    <DirectConnection app={external} invite={invite} />
+                    {external === "ChatGPT" && invite.ownerKey && (
+                      <ManualCodex invite={invite} />
+                    )}
+                    <DirectConnection
+                      app={sessions[external].name}
+                      invite={invite}
+                    />
+                    <details className="connector-install">
+                      <summary>
+                        Share notes without connecting a session
+                      </summary>
+                      <ChatBriefForm
+                        app={external}
+                        invite={invite}
+                        participantName={participantName}
+                        agent={briefAgent}
+                      />
+                    </details>
+                  </details>
+                )}
+              </div>
             )}
-            <DirectConnection app={sessions[selected].name} invite={invite} />
-            <details className="connector-install" key={"brief-" + selected}>
-              <summary>
-                Share a Q&amp;A or project notes without connecting a session
-              </summary>
-              <ChatBriefForm
-                app={selected}
-                invite={invite}
-                participantName={participantName}
-                agent={briefAgent}
-              />
-            </details>
-          </details>
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </details>
   );
 }

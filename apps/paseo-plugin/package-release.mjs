@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPlugin } from "./build.mjs";
 
@@ -28,7 +30,29 @@ const payload = {
 };
 if (git("status", "--porcelain") || git("rev-parse", "HEAD") !== commit)
   throw new Error("The checkout changed during packaging.");
-await writeFile(output, JSON.stringify(payload));
+const legacyRoot = await mkdtemp(path.join(tmpdir(), "rooms-legacy-"));
+try {
+  await buildPlugin(legacyRoot, { legacy: true });
+  const load = (file) => readFile(path.join(legacyRoot, file), "utf8");
+  const legacy = JSON.parse(await load("server/rooms-install.json"));
+  if (legacy.version !== version || legacy.paseo !== ">=0.20.3 <0.21.0")
+    throw new Error("Invalid legacy package.");
+  const update = {
+    ...payload,
+    paseo: legacy.paseo,
+    client: await load("client/plugin.js"),
+    server: await load("server/plugin.js"),
+  };
+  if (git("status", "--porcelain") || git("rev-parse", "HEAD") !== commit)
+    throw new Error("The checkout changed during packaging.");
+  await writeFile(output, JSON.stringify(update));
+  await writeFile(
+    path.join(path.dirname(output), "paseo-rooms-plugin-v2.json"),
+    JSON.stringify(payload),
+  );
+} finally {
+  await rm(legacyRoot, { recursive: true, force: true });
+}
 console.log(
-  `Publish rooms-v${version} targeting ${commit} with asset paseo-rooms-plugin.json`,
+  `Publish rooms-v${version} targeting ${commit} with both plugin assets`,
 );

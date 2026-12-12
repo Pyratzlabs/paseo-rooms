@@ -912,7 +912,7 @@ function JoinedRoom({
     state === "live"
       ? "Live"
       : state === "reconnecting"
-        ? "Waiting for host…"
+        ? "Reconnecting…"
         : "Connecting…";
   return (
     <div className="app live-room">
@@ -1004,8 +1004,8 @@ function JoinedRoom({
             <div className="conversation">
               {!room && state === "reconnecting" && (
                 <p className="working" role="status">
-                  Waiting for the host to reconnect. If the room has ended, ask
-                  the host for a new link.
+                  Retrying automatically. If this continues, ask the host to
+                  check that the room is still open in Paseo.
                 </p>
               )}
               <Timeline

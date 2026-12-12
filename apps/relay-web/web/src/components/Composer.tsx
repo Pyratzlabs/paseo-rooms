@@ -390,10 +390,20 @@ export function Composer({
         </div>
       </div>
       <p className="composer-help" id={helpId}>
-        {routing
-          ? "Everyone can read this chat · Tags choose who responds"
-          : "Enter to send · Shift + Enter for a new line"}
-        {images ? " · One image up to 2 MiB" : ""}
+        {!connected ? (
+          message || file ? (
+            "Keep this tab open. Your draft will stay here while we reconnect."
+          ) : (
+            "You can send messages once the room reconnects."
+          )
+        ) : (
+          <>
+            {routing
+              ? "Everyone can read this chat · Tags choose who responds"
+              : "Enter to send · Shift + Enter for a new line"}
+            {images ? " · One image up to 2 MiB" : ""}
+          </>
+        )}
       </p>
     </form>
   );

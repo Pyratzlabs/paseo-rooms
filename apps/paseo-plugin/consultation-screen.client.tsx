@@ -37,12 +37,19 @@ function invitationRelay(link: string, defaultRelay: string) {
   }
 }
 
+// Keep the room details while the guest changes sessions. Approved notes and
+// private excerpts stay scoped to the particular session in ConnectForm.
+const freshDraft = { invite: "", ownerName: "", name: "", autoReply: true };
+type JoinDraft = typeof freshDraft;
+
 function ConnectForm({
   colors,
   source,
   workspace,
   hostId,
   defaultRelay,
+  draft,
+  updateDraft,
   onChange,
   onConnected,
 }: {
@@ -51,18 +58,20 @@ function ConnectForm({
   workspace: SourceWorkspace;
   hostId: string;
   defaultRelay: string;
+  draft: JoinDraft;
+  updateDraft: (change: Partial<JoinDraft>) => void;
   onChange: () => void;
   onConnected: () => void;
 }) {
-  const [invite, setInvite] = useState("");
-  const [ownerName, setOwnerName] = useState("");
+  const { invite, ownerName, name, autoReply } = draft;
   // Session and workspace titles can contain a private prompt. Only suggest
   // a public name based on the name this guest has chosen to share.
-  const [name, setName] = useState("");
+  const [editingName, setEditingName] = useState(Boolean(name));
   const suggestedName = ownerName.trim()
     ? ownerName.trim().slice(0, 32) + "’s agent"
     : "Paseo agent";
   const [notes, setNotes] = useState("");
+  const [addingNotes, setAddingNotes] = useState(false);
   const modelFor = useRpc(consultationModelRpc);
   const model = useQuery({
     queryKey: ["room-source-model", hostId, source.id],
@@ -70,7 +79,6 @@ function ConnectForm({
     retry: false,
     gcTime: 0,
   });
-  const [autoReply, setAutoReply] = useState(true);
   const provider = model.data?.provider;
   const connect = useRpc(connectAgentRpc);
   const mutation = useMutation({
@@ -81,124 +89,176 @@ function ConnectForm({
   const relay = invitationRelay(invite, defaultRelay);
   return (
     <Card colors={colors}>
-      <Heading colors={colors}>{source.title}</Heading>
-      <Detail colors={colors}>
-        {workspace.project} · {workspace.title} · {source.provider}
-      </Detail>
-      <Action
-        colors={colors}
-        label="Choose a different session"
-        disabled={mutation.isPending}
-        onPress={onChange}
-      />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{ color: colors.foreground, fontWeight: "600" }}
+            numberOfLines={2}
+          >
+            {source.title}
+          </Text>
+          <Detail colors={colors}>
+            {workspace.project} · {workspace.title} · {source.provider}
+          </Detail>
+        </View>
+        <Action
+          colors={colors}
+          label="Change session"
+          disabled={mutation.isPending}
+          onPress={onChange}
+        />
+      </View>
       <Field
         colors={colors}
-        label="Room invitation"
-        placeholder="Paste the invitation copied from the room"
+        label="Personal agent invitation"
+        placeholder="Paste the link from your room"
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
         maxLength={4096}
         value={invite}
-        onChangeText={setInvite}
+        onChangeText={(invite) => updateDraft({ invite })}
       />
-      {Boolean(invite.trim()) &&
-        (relay ? (
-          <Detail colors={colors}>Connect to relay {relay}</Detail>
-        ) : (
-          <Detail colors={colors} error>
-            Paste the complete encrypted invitation, including the part after #.
-          </Detail>
-        ))}
-      <Field
-        colors={colors}
-        label="Your name in the room"
-        autoCapitalize="words"
-        maxLength={40}
-        value={ownerName}
-        onChangeText={setOwnerName}
-      />
-      <Field
-        colors={colors}
-        label="Agent name in the room"
-        placeholder={suggestedName}
-        maxLength={40}
-        value={name}
-        onChangeText={setName}
-      />
-      <Field
-        colors={colors}
-        label="Approved notes for this room"
-        multiline
-        maxLength={6000}
-        value={notes}
-        onChangeText={setNotes}
-        placeholder="Write the facts this room agent may use and share."
-      />
-      <Detail colors={colors}>
-        Add a Q: line followed by an A: line for an exact, preapproved answer.
-      </Detail>
-      <ExcerptPicker
-        colors={colors}
-        value={notes}
-        onChange={setNotes}
-        id={source.id}
-        hostId={hostId}
-        limit={6000}
-        label="Add to approved notes"
-      />
-      <Heading colors={colors}>Replies in this room</Heading>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        <Action
-          colors={colors}
-          label="Answer automatically"
-          primary={autoReply}
-          onPress={() => setAutoReply(true)}
-        />
-        <Action
-          colors={colors}
-          label="Ask me each time"
-          primary={!autoReply}
-          onPress={() => setAutoReply(false)}
-        />
-      </View>
-      <Detail colors={colors}>
-        {autoReply
-          ? provider
-            ? `${provider} can use the notes above to answer addressed questions in this room. Model calls use your configured API account. Questions needing your input appear in your Paseo chat.`
-            : "Your agent shares matching Q&A answers automatically. Other questions appear in your Paseo chat."
-          : "Addressed questions appear in your own Paseo chat, where you can reply directly."}
-      </Detail>
-      <Action
-        colors={colors}
-        primary
-        disabled={
-          !relay || !ownerName.trim() || mutation.isPending
-        }
-        label={
-          mutation.isPending
-            ? "Requesting…"
-            : autoReply
-              ? "Bring agent with automatic replies"
-              : "Bring agent with manual replies"
-        }
-        onPress={() =>
-          mutation.mutate({
-            inviteUrl: invite.trim(),
-            sourceAgentId: source.id,
-            ownerName: ownerName.trim(),
-            name: name.trim() || suggestedName,
-            approvedNotes: notes,
-            autoReply,
-            useModel: autoReply && Boolean(provider),
-          })
-        }
-      />
-      {mutation.error && (
-        <Detail colors={colors} error>
-          {mutation.error.message}
+      {!relay ? (
+        <Detail colors={colors} error={Boolean(invite.trim())}>
+          {invite.trim()
+            ? "Invalid invitation. Copy the full link again from the room."
+            : "In your room, choose Bring my agent → Paseo → Copy my agent invitation."}
         </Detail>
+      ) : (
+        <>
+          <Detail colors={colors}>Room server · {relay}</Detail>
+          <Field
+            colors={colors}
+            label="Your name in the room"
+            autoCapitalize="words"
+            maxLength={40}
+            value={ownerName}
+            onChangeText={(ownerName) => updateDraft({ ownerName })}
+          />
+          {editingName ? (
+            <Field
+              colors={colors}
+              label="Agent name in the room (optional)"
+              placeholder={suggestedName}
+              maxLength={40}
+              value={name}
+              onChangeText={(name) => updateDraft({ name })}
+            />
+          ) : (
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
+            >
+              <View style={{ flex: 1 }}>
+                <Detail colors={colors}>Agent name in the room</Detail>
+                <Text style={{ color: colors.foreground, fontWeight: "600" }}>
+                  {suggestedName}
+                </Text>
+              </View>
+              <Action
+                colors={colors}
+                label="Edit name"
+                onPress={() => setEditingName(true)}
+              />
+            </View>
+          )}
+          <View
+            style={{
+              gap: 8,
+              paddingTop: 12,
+              borderTopColor: colors.border,
+              borderTopWidth: 1,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+              }}
+            >
+              <Heading colors={colors}>
+                {autoReply ? "Automatic replies" : "Manual replies"}
+              </Heading>
+              <Action
+                colors={colors}
+                label={autoReply ? "Ask me each time" : "Answer automatically"}
+                onPress={() => updateDraft({ autoReply: !autoReply })}
+              />
+            </View>
+            <Detail colors={colors}>
+              {autoReply
+                ? provider
+                  ? `Replies use approved notes and past room replies. Calls use your ${provider} API account. Other questions come to you in Paseo.`
+                  : "Your agent answers from approved Q&A only. Other questions come to you in Paseo."
+                : "You’ll answer in Paseo. No notes will be shared."}
+            </Detail>
+            {autoReply &&
+              (addingNotes ? (
+                <>
+                  <Field
+                    colors={colors}
+                    label="Approved notes for this room"
+                    multiline
+                    maxLength={6000}
+                    value={notes}
+                    onChangeText={setNotes}
+                    placeholder={
+                      provider
+                        ? "Only include facts the room may see."
+                        : "Q: When does the pilot start?\nA: June 8."
+                    }
+                  />
+                  <Detail colors={colors}>
+                    To give an exact answer, put Q: and A: on separate lines.
+                  </Detail>
+                  <ExcerptPicker
+                    colors={colors}
+                    value={notes}
+                    onChange={setNotes}
+                    id={source.id}
+                    hostId={hostId}
+                    limit={6000}
+                    label="Add to approved notes"
+                  />
+                </>
+              ) : (
+                <Action
+                  colors={colors}
+                  label="Add notes for automatic replies"
+                  onPress={() => setAddingNotes(true)}
+                />
+              ))}
+          </View>
+          <Detail colors={colors}>
+            The host will need to approve your agent.
+          </Detail>
+          <Action
+            colors={colors}
+            primary
+            disabled={!ownerName.trim() || mutation.isPending}
+            label={mutation.isPending ? "Requesting approval…" : "Join room"}
+            onPress={() =>
+              mutation.mutate({
+                inviteUrl: invite.trim(),
+                sourceAgentId: source.id,
+                ownerName: ownerName.trim(),
+                name: name.trim() || suggestedName,
+                approvedNotes: autoReply ? notes : "",
+                autoReply,
+                useModel: autoReply && Boolean(provider),
+              })
+            }
+          />
+          {mutation.error && (
+            <Detail colors={colors} error>
+              {mutation.error.message}
+            </Detail>
+          )}
+        </>
       )}
     </Card>
   );
@@ -210,6 +270,7 @@ function RoomAgents({ layout, theme, host, params }: PluginScreenProps) {
   const list = useRpc(consultationsRpc);
   const [selected, setSelected] = useState<string | undefined>(params?.agentId);
   const [adding, setAdding] = useState(true);
+  const [draft, setDraft] = useState(freshDraft);
   const directory = useQuery({
     queryKey: ["room-agent-directory", host.id],
     queryFn: () => sessionDirectory(paseo),
@@ -291,8 +352,13 @@ function RoomAgents({ layout, theme, host, params }: PluginScreenProps) {
           defaultRelay={connections.data?.defaultRelay ?? ""}
           source={selectedSession}
           workspace={selectedWorkspace}
+          draft={draft}
+          updateDraft={(change) =>
+            setDraft((current) => ({ ...current, ...change }))
+          }
           onChange={() => setSelected(undefined)}
           onConnected={() => {
+            setDraft(freshDraft);
             setAdding(false);
             setSelected(undefined);
             void connections.refetch();
@@ -302,8 +368,7 @@ function RoomAgents({ layout, theme, host, params }: PluginScreenProps) {
         <Card colors={colors}>
           <Heading colors={colors}>Choose a session</Heading>
           <Detail colors={colors}>
-            Your workspace list stays in Paseo. Choose a session to contribute
-            context to a separate room conversation.
+            Only you see this list. Your session history stays private.
           </Detail>
           {directory.isLoading ? (
             <Detail colors={colors}>Loading your workspaces…</Detail>
