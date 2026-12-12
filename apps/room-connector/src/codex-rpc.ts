@@ -4,6 +4,24 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { unref } from "../../relay-web/src/room-timers.js";
 
+// Only an explicit rejection of this exact resume is safe to retry. Never
+// classify an ambiguous injection response or pass a provider error to a peer.
+export class CodexWriterBusy extends Error {}
+
+export function isWriterBusy(method: string, params: object, error: unknown) {
+  return (
+    method === "thread/resume" &&
+    "threadId" in params &&
+    typeof params.threadId === "string" &&
+    !!error &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === -32600 &&
+    "message" in error &&
+    error.message === `thread ${params.threadId} already has an active writer`
+  );
+}
+
 export interface CodexClient {
   request(method: string, params: object): Promise<unknown>;
   trackTurn(turn?: { threadId: string; turnId: string }): void;
@@ -118,6 +136,8 @@ export async function withCodex<T>(
       for (;;) {
         const msg = await read();
         if (msg.id === id) {
+          if (isWriterBusy(method, params, msg.error))
+            throw new CodexWriterBusy();
           if (msg.error) throw new Error("Codex could not complete " + method);
           return msg.result;
         }

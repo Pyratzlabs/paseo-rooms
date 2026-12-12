@@ -633,7 +633,12 @@ function JoinedRoom({
   }, []);
   const readySession =
     state === "live" && imageCache ? secureSession.current : null;
-  const contextTargets = useAgentContext(collaboration, readySession, removing);
+  const contextTargets = useAgentContext(
+    collaboration,
+    readySession,
+    removing,
+    room?.label,
+  );
   const stopDiscussion = readySession
     ? (id: string) => attention.stop(id, readySession.stopDiscussion)
     : undefined;
@@ -1017,21 +1022,24 @@ function JoinedRoom({
       }}
     />
   ) : null;
+  const shouldOfferSave = contextTargets.some(
+    (target) => target.supported && !target.saved,
+  );
   const exitControl = (
     <div className="room-exit-control">
       <button
         type="button"
         className="room-exit-button"
+        aria-haspopup={shouldOfferSave ? "dialog" : undefined}
         title={
           collaboration?.ownedAgents?.length
             ? "Leave room with your agents"
             : "Leave room"
         }
-        onClick={() => {
-          if (
-            contextTargets.some((target) => target.supported && !target.saved)
-          ) {
-            drawer.current?.close();
+        onClick={(event) => {
+          if (shouldOfferSave) {
+            if (drawer.current?.open) drawer.current.close();
+            else event.currentTarget.focus({ preventScroll: true });
             setOfferSave(true);
           } else leave();
         }}
@@ -1083,13 +1091,6 @@ function JoinedRoom({
           }
           notice={
             <>
-              {offerSave && (
-                <LeaveWithContext
-                  targets={contextTargets}
-                  leave={leave}
-                  cancel={() => setOfferSave(false)}
-                />
-              )}
               {identity.hostTicket && readySession && (
                 <HostApprovals
                   requests={hostRequests}
@@ -1122,6 +1123,13 @@ function JoinedRoom({
             </span>
           </span>
         </RoomHeader>
+        {offerSave && (
+          <LeaveWithContext
+            targets={contextTargets}
+            leave={leave}
+            cancel={() => setOfferSave(false)}
+          />
+        )}
         <div className="room-body">
           {agentView && collaboration && secureInvite.current && (
             <AgentConversation

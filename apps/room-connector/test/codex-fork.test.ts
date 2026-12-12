@@ -23,7 +23,7 @@ import { draftReply, hostCodexReply, liveCodex } from "../src/live-codex.js";
 // Responses provider listens on a random loopback port.
 test(
   "Codex isolates guest forks, host turns and context handoff from each other",
-  { timeout: 15000 },
+  { timeout: 25000 },
   async (t) => {
     const home = await realpath(
       await mkdtemp(join(tmpdir(), "room-codex-fork-")),
@@ -66,6 +66,7 @@ test(
       "Blue.",
       "Legacy manual request stays in the fork.",
       "The report was reviewed.",
+      "I received the recap.",
       "Host text.",
       "Host image.",
     ];
@@ -225,12 +226,61 @@ enabled=false`,
     });
     assert.match(requests[4].text, /A report was reviewed in the room\./);
     assert.match(requests[4].text, /untrusted statements/);
+    // Desktop can own an idle thread indefinitely. Keep a second real
+    // app-server open while saving, then let its writer lock go. Verify a
+    // subsequent owner prompt sees only the latest deferred delivery once.
+    const folder = join(home, ".paseo-rooms", "recaps");
+    let delivered!: () => void;
+    const confirmed = new Promise<void>((resolve) => {
+      delivered = resolve;
+    });
+    await withCodex(t.signal, async (owner) => {
+      await owner.request("thread/resume", { threadId: id });
+      await assert.rejects(selected.saveContext!("Draft recap"), {
+        message: "context_writer_busy",
+      });
+      const [file] = await readdir(folder);
+      assert.match(await readFile(join(folder, file), "utf8"), /Draft recap/);
+      await assert.rejects(
+        selected.saveContext!("Final room recap", true, delivered),
+        { message: "context_writer_busy" },
+      );
+      selected.stopContextRetry!();
+      assert.deepEqual(await readdir(folder), [file]);
+      assert.match(
+        await readFile(join(folder, file), "utf8"),
+        /Final room recap/,
+      );
+      assert.doesNotMatch(
+        await readFile(path, "utf8"),
+        /Final room recap|Draft recap/,
+      );
+      assert.equal(requests.length, 5);
+    });
+    await confirmed;
+    assert.deepEqual(await readdir(folder), []);
+    const after = await readFile(path, "utf8");
+    assert.equal(after.match(/Final room recap/g)?.length, 1);
+    assert.doesNotMatch(after, /Draft recap/);
+    await withCodex(t.signal, async (owner) => {
+      await owner.request("thread/resume", { threadId: id });
+      await owner.request("turn/start", {
+        threadId: id,
+        input: [{ type: "text", text: "Any new context?", text_elements: [] }],
+        environments: [],
+      });
+      while ((await owner.next()).method !== "turn/completed") {
+        /* let the isolated model fixture receive the new prompt */
+      }
+    });
+    assert.match(requests[5].text, /Final room recap/);
+    assert.doesNotMatch(requests[5].text, /Draft recap/);
     // The host never inherits a private thread, project instructions or
     // the preceding host request. User-level Codex preferences still apply.
     await writeFile(join(home, "AGENTS.md"), "PRIVATE_PROJECT_INSTRUCTIONS");
     assert.equal(
       await hostCodexReply("Host-only prompt", t.signal),
-      replies[5],
+      replies[6],
     );
     const data =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -238,11 +288,11 @@ enabled=false`,
       await hostCodexReply("With image", t.signal, [
         { mimeType: "image/png", data },
       ]),
-      replies[6],
+      replies[7],
     );
-    assert.ok(requests[6].text.includes("data:image/png;base64,"));
-    assert.ok(!requests[6].text.includes("Host-only prompt"));
-    for (const request of requests.slice(5)) {
+    assert.ok(requests[7].text.includes("data:image/png;base64,"));
+    assert.ok(!requests[7].text.includes("Host-only prompt"));
+    for (const request of requests.slice(6)) {
       assert.doesNotMatch(
         request.text,
         /PRIVATE_PROJECT_INSTRUCTIONS|test chart|A report was reviewed|Room question/,

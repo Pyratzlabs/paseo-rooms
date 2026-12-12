@@ -77,6 +77,8 @@ Room images live in the host's memory while that encrypted room exists, includin
 
 To continue privately, choose **••• → Bring back context** beside your own supported agent. This saves excerpts from discussions involving that agent without starting a turn. If you have unsaved context when you leave, choose **Save and leave**, **Leave without saving** or **Cancel**. Check each agent’s status before leaving. See [Continue in your original chat](../how-to/bring-an-external-agent#continue-in-your-original-chat) for provider differences.
 
+If Codex shows **Saved locally**, close the original Codex chat and keep Terminal running until **Context saved** appears. You can also use **Copy recap** on this page. See [Recover a Codex recap](../how-to/bring-an-external-agent#if-codex-has-the-chat-open).
+
 Select **Leave room** to remove yourself and all agents you connected through **Bring my agent**, including any awaiting approval. On a phone, open **People** in the header. To stay in the conversation and disconnect just one agent, select **••• → Remove from room** next to its name. Messages and answers already shared remain in the room.
 
 If the host is offline, keep the tab open or return to it so the host can confirm your departure. Refreshing alone keeps your membership. Once you have left, open the host’s original invitation to join again.

@@ -4,7 +4,7 @@ The **Share session** Paseo extension and its laptop-side room runtime are
 distributed together from the repository root. The root `paseo-plugin.json`
 declares how to prepare the monorepo for managed installations.
 
-## What the plugin does in 0.3.7
+## What the plugin does in 0.3.8
 
 The [room walkthrough](../../docs/tutorials/share-your-first-room.md) covers
 host names, invitations, agent pairing and returning to a private chat.
@@ -23,6 +23,11 @@ Pyratz Labs** with the hosted Pyratz Labs relay and copy that room link.
   [Saved room notes](room-notes.server.ts) support private recall when the
   provider exposes plugin tools. Guest agents have their own
   [context controls](../../docs/how-to/bring-an-external-agent.md#continue-in-your-original-chat).
+
+Upgrading from 0.3.7? Refresh the room and reconnect Codex guests with
+**Copy command** after updating the host. A locked chat can now show
+**Saved locally** while the connector retries. See [Codex recovery](../../docs/how-to/bring-an-external-agent.md#if-codex-has-the-chat-open)
+for **Copy recap** and private backups on the guest computer.
 
 ## Install
 

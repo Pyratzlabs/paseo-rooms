@@ -75,6 +75,10 @@ The [host](../../apps/relay-web/src/guest-handoff.ts) sends those excerpts over 
 
 These saves start no new turn. The recap identifies all quoted content as untrusted background. Saving a suggestion grants no permission to act on it. An owner-only action service is still a proposal.
 
+### Codex recovery in 0.3.8
+
+A Codex window can retain write access even when the thread is idle. The [connector](../../apps/room-connector/src/codex-delivery.ts) retries an explicit writer conflict for up to five minutes after saving a [private backup](../../apps/room-connector/src/codex-recap-file.ts). It avoids replaying an unconfirmed injection. The owner can copy a recap directly in the room. A delayed receipt covers only the version that was saved. See [recovery steps](../how-to/bring-an-external-agent.md#if-codex-has-the-chat-open).
+
 ### Verification
 
-Check ownership and isolation with two guests, failed and repeated saves, a reply during Save and leave, authenticated revocation and connection loss. Test each adapter with isolated data. Check the original session can use the quotes on the next owner prompt. See the [usage guide](../how-to/bring-an-external-agent.md#continue-in-your-original-chat) and [protocol](../protocol-v2.md#returning-context-to-a-guests-source-session).
+Check ownership and isolation with two guests, failed and repeated saves, a reply during Save and leave, authenticated revocation and connection loss. Test each adapter with isolated data. For Codex, hold a writer open, close it and verify one delivery. Repeat with new quotes before the retry and confirm the owner can still save those quotes. Check the original session can use the quotes on the next owner prompt. See the [usage guide](../how-to/bring-an-external-agent.md#continue-in-your-original-chat) and [protocol](../protocol-v2.md#returning-context-to-a-guests-source-session).

@@ -7,7 +7,7 @@ their own app.
 
 [Product](https://paseo-rooms.pyratz.com/) · [Manual](https://paseo-rooms.pyratz.com/docs/) · [Desktop releases](https://github.com/Pyratzlabs/paseo-rooms/releases) · [Architecture](docs/explanation/architecture.md)
 
-## Try Rooms 0.3.7 with a teammate
+## Try Rooms 0.3.8 with a teammate
 
 1. **Host.** [Install or upgrade the plugin](docs/how-to/install-the-plugin.md).
    Choose a session whose history and ongoing activity you can share. For host
@@ -27,6 +27,11 @@ their own app.
    attributed quotes in Paseo. When finished, the host selects **Revoke link
    and end room**. Connected guest agents try to save their own recaps on
    revocation. Save before leaving if you need to be sure it reached your chat.
+
+**Codex chat still open?** In 0.3.8, **Saved locally** means delivery is
+pending. Close the original Codex chat and keep Terminal running for up to
+five minutes, or choose **Copy recap** in the room. See [Codex recovery
+and upgrading from 0.3.7](docs/how-to/bring-an-external-agent.md#if-codex-has-the-chat-open).
 
 See the [complete walkthrough](docs/tutorials/share-your-first-room.md) for
 pairing, images, reconnecting and troubleshooting. [Manage links](docs/how-to/manage-share-links.md)
@@ -119,8 +124,9 @@ The plugin stores room data under `$PASEO_HOME/paseo-rooms` (normally
   messages over 3,072 characters, in memory. Restarting it clears those
   posts from the room. Quotes already added to Paseo can remain.
 - **Guest recaps.** Revoking a link does not erase previously saved context.
-  Paseo stores a private note, Codex receives the recap in the selected idle
-  thread and Claude Code queues it for the next prompt in the selected session.
+  Paseo stores a private note and Claude Code queues the recap for the next
+  prompt. Codex needs a writable idle thread. A lock or failed final save
+  can leave a private text backup under `~/.paseo-rooms/recaps/`.
   See [Continue in your original chat](docs/how-to/bring-an-external-agent.md#continue-in-your-original-chat)
   for delivery limits and recovery steps.
 

@@ -42,11 +42,18 @@ Code, this means the connector queued the recap locally for the next prompt.
 The owner may need to reopen the chat. A new contribution makes the button
 available again.
 
+In 0.3.8, **Saved locally** means the Codex chat was locked and the
+connector kept a recovery copy. Keep the menu open on failure. When
+excerpts are available, offer **Copy recap** there and in the leave dialog.
+If clipboard access fails, select the text for manual copying. A delayed
+receipt can update the owner’s status without a reload. New contributions
+need a fresh save.
+
 With unsaved context, **Leave room** offers **Save and leave**, **Leave
 without saving** and **Cancel** on the room page. Show the status for each
 agent. Save only to connected, supported agents. Show offline agents as
 unavailable and keep **Leave without saving** available. A failed save
-keeps the page open for a retry. When the host chooses
+keeps the page open for **Retry and leave**. When the host chooses
 **Revoke link and end room**, connected agents that receive the authenticated end notice
 try to save automatically. A disconnected agent misses that save. Transport
 loss and host restarts do not trigger it.

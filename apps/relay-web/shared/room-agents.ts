@@ -55,6 +55,7 @@ export type OwnedRoomAgent = Pick<
 > & {
   canSaveContext?: boolean;
   contextSaved?: boolean;
+  contextQueued?: boolean;
 };
 export const validParticipantSecret = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -152,6 +153,8 @@ export function isRoomAgentCollaboration(
               typeof a.canSaveContext === "boolean") &&
             (a.contextSaved === undefined ||
               typeof a.contextSaved === "boolean") &&
+            (a.contextQueued === undefined ||
+              typeof a.contextQueued === "boolean") &&
             (a.status === "pending" || a.status === "approved"),
         ))) &&
     value.agents.length <= 4 &&

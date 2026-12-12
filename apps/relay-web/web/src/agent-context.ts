@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { GuestRecapText, guestQuotes } from "../../shared/guest-recap";
 import type { RoomAgentCollaboration } from "../../shared/room-agents";
 import type { SecureRoomSession } from "./secure-room-client";
 
 type SaveResult = "saved" | "empty" | "failed";
-type Progress = "saving" | "empty" | "unavailable" | "failed";
+type Progress = "saving" | "empty" | "unavailable" | "writer" | "failed";
 type Session = Pick<SecureRoomSession, "saveAgentContext">;
 
 // A sidebar save and a subsequent Save and leave can overlap. Share the
@@ -31,7 +32,9 @@ export function createContextSaver(
               ? "empty"
               : code === "context_unavailable"
                 ? "unavailable"
-                : "failed",
+                : code === "context_writer_busy"
+                  ? "writer"
+                  : "failed",
           );
           return code === "context_empty" ? "empty" : "failed";
         },
@@ -48,19 +51,42 @@ export function contextTargets(
   removing: string | null,
   updates: Record<string, Progress | undefined>,
   save: ReturnType<typeof createContextSaver>,
+  roomName = "Shared session",
 ) {
   return (room?.ownedAgents ?? [])
     .filter((agent) => agent.status === "approved" && agent.id !== removing)
-    .map(({ id, name, canSaveContext, contextSaved }) => {
+    .map(({ id, name, canSaveContext, contextSaved, contextQueued }) => {
       const agent = room?.agents.find((entry) => entry.id === id);
       const online = session && agent && !agent.offline;
-      const progress = updates[id];
+      const reported = updates[id];
+      const progress =
+        reported === "saving"
+          ? reported
+          : contextQueued
+            ? "writer"
+            : reported === "writer" && contextQueued === false
+              ? undefined
+              : reported;
       const saved = !!contextSaved;
       const saving = progress === "saving";
+      const failed =
+        !saved &&
+        (progress === "writer" ||
+          progress === "failed" ||
+          progress === "unavailable");
+      let recap: string | undefined;
+      if (failed && canSaveContext && room?.exchanges) {
+        const preview = new GuestRecapText(roomName.slice(0, 200));
+        preview.add(guestQuotes(room, id));
+        recap = preview.text()?.replaceAll("<", "\\u003c");
+      }
       let status: string | undefined;
       if (!canSaveContext) status = "This agent doesn’t support saving.";
       else if (saved) status = "Saved for your next prompt.";
       else if (saving) status = "Saving…";
+      else if (progress === "writer")
+        status =
+          "Saved locally. Codex has the chat open. Close it and retry, or copy the recap now.";
       else if (!online) status = "Offline. Reconnect to save.";
       else if (progress === "empty") status = "No discussion to save yet.";
       else if (progress === "unavailable")
@@ -73,6 +99,8 @@ export function contextTargets(
         supported: !!canSaveContext,
         canAutoSave: !!canSaveContext && !!online,
         saved,
+        failed,
+        recap,
         saving,
         save:
           canSaveContext && !saved && online
@@ -97,6 +125,7 @@ export function useAgentContext(
   room: RoomAgentCollaboration | undefined,
   session: Session | null,
   removing: string | null,
+  roomName?: string,
 ) {
   const [updates, setUpdates] = useState<Record<string, Progress | undefined>>(
     {},
@@ -106,5 +135,5 @@ export function useAgentContext(
       setUpdates((previous) => ({ ...previous, [id]: progress })),
     ),
   );
-  return contextTargets(room, session, removing, updates, save);
+  return contextTargets(room, session, removing, updates, save, roomName);
 }

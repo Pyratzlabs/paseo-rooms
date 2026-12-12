@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Paseo Rooms protocol v2 — pairwise encrypted shared rooms
 
-**Status:** implemented in Rooms 0.3.7, wire version `2`
+**Status:** implemented in Rooms 0.3.8, wire version `2`
 **Audience:** implementers and security reviewers
 **Supersedes:** the _Relay protocol v1_ section of `docs/plan.md` for new,
 encrypted rooms only. Legacy v1 rooms remain read-only during migration.
@@ -293,9 +293,13 @@ On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentI
 
 The guest advertises `capabilities.returnContext` in `join_agent` and the host confirms `returnContext: true` in `agent_welcome`. On approval, the host sends encrypted `agent_context` records with `quotes` drawn from the bounded room history. Each quote carries `id`, `speaker`, `text` and `own`. The guest keeps recent excerpts from discussions involving that agent and its answered direct questions. This excludes people-only chat, private drafts, native history, tool events and attachments. Each excerpt is at most 2,000 characters. The guest keeps up to 10,000 characters of serialized quotes and skips repeat saves of an unchanged recap.
 
-The owner’s private `ownedAgents` entries can include `canSaveContext` and `contextSaved`. Only that membership can send `save_agent_context` with `{requestId,agentId}` for its approved agent. The host checks ownership and sends `agent_save_context` with a separate request ID to the connected agent. The connector uses the original locally selected destination and returns `agent_context_result` with `{requestId,ok}`. The browser receives a response with success or `context_empty`, `context_unavailable` or `context_failed`. Further contributions make a new save available. For **Save and leave**, the browser requests saves before sending `leave_room`.
+The owner’s private `ownedAgents` entries can include `canSaveContext`, `contextSaved` and, from 0.3.8, `contextQueued`. Only that membership can send `save_agent_context` with `{requestId,agentId}` for its approved agent. The host checks ownership and sends `agent_save_context` with a separate request ID to the connected agent. The connector uses the original locally selected destination and returns `agent_context_result` with `{requestId,ok}`. The browser receives success or a code such as `context_empty`, `context_unavailable` or `context_failed`. Further contributions make a new save available. For **Save and leave**, the browser requests saves before sending `leave_room`.
 
-An approved, connected agent that receives authenticated `room_revoked` also attempts to save its pending recap locally. This last save is best effort. There is no final delivery to disconnected agents. A restart, transport loss, agent removal or owner departure alone does not trigger it. The recap contains quoted background only. Delivery starts no model turn and grants no authority.
+In 0.3.8, when Codex refuses to resume a locked thread and the connector has saved a local backup, it returns `{requestId,ok:false,code:"context_writer_busy"}`. Only that error code can pass through to the requesting owner. Unknown connector errors map to `context_failed`. Older hosts can report the generic failure. Local paths, thread IDs and provider errors stay on the guest computer.
+
+The host marks only the requested version as queued. A successful retry can send `{requestId,ok:true}` on the same approved connection. A matching receipt updates the owner's `contextSaved` without polling. A newer request supersedes the old receipt. New quotes clear both flags for the current version. The browser builds **Copy recap** from its own available discussion excerpts.
+
+An approved, connected agent that receives authenticated `room_revoked` also attempts to save its pending recap locally. This last save is best effort. A locked Codex thread can still receive [local retries](how-to/bring-an-external-agent.md#if-codex-has-the-chat-open) after the channel closes. There is no final delivery to disconnected agents. A restart, transport loss, agent removal or owner departure alone does not trigger it. The recap contains quoted background only. Delivery starts no model turn and grants no authority.
 
 ### Pairing a local connector in the room tab
 

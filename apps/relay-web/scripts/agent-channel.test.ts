@@ -230,9 +230,70 @@ test("Save and leave waits for replies published during a save and ignores stale
   assert.equal(await saving, "saved");
   assert.equal(handoff.upToDate, true);
   answer("Three");
+  const failed = handoff.request();
+  handoff.confirm(requests[2], false, "arbitrary connector error");
+  assert.equal(await failed, "context_failed");
+  assert.equal(handoff.upToDate, false);
   const interrupted = handoff.request();
   handoff.cancel();
   assert.equal(await interrupted, "context_unavailable");
+
+  async function queueRetry() {
+    const request = handoff.request();
+    const id = requests.at(-1)!;
+    handoff.confirm(id, false, "context_writer_busy");
+    assert.equal(await request, "context_writer_busy");
+    assert.equal(handoff.queued, true);
+    return id;
+  }
+  const stale = await queueRetry();
+  answer("Four");
+  assert.equal(handoff.queued, false);
+  assert.equal(handoff.confirm(stale, true), false);
+  assert.equal(handoff.upToDate, false);
+  const superseded = await queueRetry();
+  const newer = handoff.request();
+  assert.equal(handoff.queued, false);
+  assert.equal(handoff.confirm(superseded, true), false);
+  assert.equal(handoff.upToDate, false);
+  assert.equal(handoff.request(), newer);
+  handoff.cancel();
+  assert.equal(await newer, "context_unavailable");
+  const current = await queueRetry();
+  assert.equal(handoff.confirm(current, true), true);
+  assert.equal(handoff.queued, false);
+  assert.equal(handoff.upToDate, true);
+  assert.equal(handoff.confirm(current, true), false);
+});
+
+test("a delayed retry remembers its own recap and cannot undo a later successful save", async () => {
+  const retries: Array<() => void> = [];
+  const writes: string[] = [];
+  const recap = new GuestRecap("Planning", async (text, _, delivered) => {
+    writes.push(text);
+    if (delivered) {
+      retries.push(delivered);
+      throw new Error("context_writer_busy");
+    }
+  });
+  let receipts = 0;
+  const notify = () => receipts++;
+  const add = (text: string) =>
+    recap.add([{ id: text, speaker: "Sam", text, own: false }]);
+  add("First decision");
+  await assert.rejects(recap.deliver(false, notify), /context_writer_busy/);
+  add("Correction");
+  retries[0]();
+  retries[0]();
+  assert.equal(receipts, 1);
+  await assert.rejects(recap.deliver(false, notify), /context_writer_busy/);
+  add("Final decision");
+  await recap.deliver();
+  retries[1]();
+  await recap.deliver(true);
+  assert.equal(receipts, 1);
+  assert.equal(writes.length, 3);
+  assert.match(writes[2], /Final decision/);
 });
 
 test("a terminal save waits for the manual save, keeps the newest quotes, and handles replay", async () => {
@@ -291,6 +352,9 @@ test(
     const finalAnswer = deferred<void>();
     async function guest(name: string) {
       const owner = deferred<string>();
+      const savedNotice = deferred<string>();
+      const queuedIds = new Set<string>();
+      const completeRetry = deferred<() => void>();
       const browser = await connectSecureRoom(
         {
           routeId: room.token,
@@ -304,6 +368,14 @@ test(
             owner.resolve(w.participant!.agentKey);
           },
           onEvent(e) {
+            if (e.type === "collaboration") {
+              for (const agent of e.collaboration.ownedAgents ?? [])
+                if (agent.contextQueued) queuedIds.add(agent.id);
+              const saved = e.collaboration.ownedAgents?.find(
+                (a) => a.contextSaved,
+              );
+              if (saved) savedNotice.resolve(saved.id);
+            }
             if (
               e.type === "collaboration" &&
               e.collaboration.exchanges.some(
@@ -324,8 +396,9 @@ test(
         approved = deferred<void>(),
         ended = deferred<void>();
       const saved: string[] = [];
+      const finalSaves: boolean[] = [];
       let asked = deferred<string>();
-      let fail = false;
+      let saveError: string | undefined;
       const peer = await connectAgentChannel(
         { ...invite, ownerKey, secret: ownerKey },
         name + " agent",
@@ -335,9 +408,16 @@ test(
           approve: () => approved.resolve(),
           question: (id) => asked.resolve(id),
           cancel() {},
-          async saveContext(text) {
-            if (fail) throw new Error("local destination unavailable");
+          async saveContext(text, final = false, delivered) {
+            if (saveError === "context_writer_busy" && delivered)
+              completeRetry.resolve(() => {
+                saved.push(text);
+                finalSaves.push(final);
+                delivered();
+              });
+            if (saveError) throw new Error(saveError);
             saved.push(text);
+            finalSaves.push(final);
           },
           disconnect: () => ended.resolve(),
         },
@@ -350,9 +430,13 @@ test(
         browser,
         id,
         saved,
+        finalSaves,
+        savedNotice: savedNotice.promise,
+        queuedIds,
+        completeRetry: completeRetry.promise,
         ended: ended.promise,
-        setFail(value: boolean) {
-          fail = value;
+        setSaveError(message?: string) {
+          saveError = message;
         },
         async answer(text: string) {
           const question = await asked.promise;
@@ -381,17 +465,22 @@ test(
     );
     await sam.answer("My recommendation");
     await finalAnswer.promise;
-    await assert.rejects(
-      jo.browser.saveAgentContext(sam.id),
-      /context_unavailable/,
-    );
+    sam.setSaveError("context_writer_busy: private session details");
+    await assert.rejects(sam.browser.saveAgentContext(sam.id), {
+      message: "context_failed",
+    });
+    sam.setSaveError("context_writer_busy");
+    await assert.rejects(jo.browser.saveAgentContext(sam.id), {
+      message: "context_unavailable",
+    });
+    await assert.rejects(sam.browser.saveAgentContext(sam.id), {
+      message: "context_writer_busy",
+    });
+    assert.deepEqual([...sam.queuedIds], [sam.id]);
     assert.deepEqual(sam.saved, []);
-    sam.setFail(true);
-    await assert.rejects(
-      sam.browser.saveAgentContext(sam.id),
-      /context_failed/,
-    );
-    sam.setFail(false);
+    sam.setSaveError();
+    (await sam.completeRetry)();
+    assert.equal(await sam.savedNotice, sam.id);
     await sam.browser.saveAgentContext(sam.id);
     await sam.browser.saveAgentContext(sam.id);
     assert.equal(sam.saved.length, 1);
@@ -403,12 +492,15 @@ test(
     assert.match(sam.saved[0], /Final host correction/);
     agents.ask(jo.id, "Jo's topic?", "Host");
     await jo.answer("Jo's answer");
+    assert.equal(jo.queuedIds.size, 0);
     agents.ask(sam.id, "Any update?", "Host");
     await sam.answer("Latest decision");
     assert.equal(jo.saved.length, 0);
     deleteRoom(room.token);
     await closeSecureRoom(room.token, room, "revoked");
     await Promise.all([sam.ended, jo.ended]);
+    assert.deepEqual(sam.finalSaves, [false, true]);
+    assert.deepEqual(jo.finalSaves, [true]);
     assert.equal(sam.saved.length, 2);
     assert.match(sam.saved[1], /Latest decision/);
     assert.doesNotMatch(sam.saved.join(""), /People only|Jo's/);
