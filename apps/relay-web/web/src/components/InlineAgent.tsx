@@ -41,6 +41,7 @@ function SessionPicker({ agent }: { agent: PrivateAgent }) {
             setPage({
               sessions: [...(previous?.sessions ?? []), ...response.sessions],
               nextCursor: response.nextCursor,
+              canReturnContext: response.canReturnContext === true,
             });
         } catch {
           if (current) setPage(null);
@@ -148,6 +149,7 @@ function SessionPicker({ agent }: { agent: PrivateAgent }) {
     );
 
   const agentName = name.trim();
+  const canReturnContext = (page ?? search.previous)?.canReturnContext === true;
   return (
     <>
       <div className="setup-actions">
@@ -198,6 +200,14 @@ function SessionPicker({ agent }: { agent: PrivateAgent }) {
           ? "Your agent can publish directly or ask you to review a draft."
           : "You’ll review every reply before sending."}
       </p>
+      {canReturnContext && (
+        <p className="agent-context-note">
+          When the host ends the room, connected agents queue a recap for your
+          next prompt in this chat.{" "}
+          {agent.provider === "claude" &&
+            "Joining lets Rooms add a temporary hook to your Claude Code user settings when saving. It runs on prompts across your chats, delivers the recap only to this chat, then removes itself. You may need to reopen this chat."}
+        </p>
+      )}
       {error && (
         <p role="alert">
           Couldn’t join. Check that the session is idle or choose another one.
@@ -217,6 +227,7 @@ function SessionPicker({ agent }: { agent: PrivateAgent }) {
               agentName,
               automatic,
               consent: true,
+              ...(canReturnContext && { returnContext: true }),
             });
           } catch {
             setError(true);

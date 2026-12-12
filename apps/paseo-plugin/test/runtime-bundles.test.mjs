@@ -39,7 +39,7 @@ test("runtime bundles activate independently and keep room authority server-side
       const hostRequire = (name) => {
         if (Object.hasOwn(overrides, name)) return overrides[name];
         if (name === "@getpaseo/plugin") return pluginSdk;
-        if (name === "react-native") return {};
+        if (name === "react-native") return { View: "View", Text: "Text" };
         if (name === "@getpaseo/plugin/client") return {};
         if (name === "@getpaseo/plugin/client/ui") return {};
         return require(name);
@@ -55,10 +55,12 @@ test("runtime bundles activate independently and keep room authority server-side
     const screens = [];
     const panels = [];
     const footers = [];
+    const renderers = [];
     const commands = [];
     const clientCleanup = await activate(client, {
       addScreen: (screen) => screens.push(screen),
       addChatFooterItem: (footer) => footers.push(footer),
+      addTimelineRenderer: (renderer) => renderers.push(renderer),
       addAgentPanel: (panel) => panels.push(panel),
       addCommandCenterItem: (command) => commands.push(command),
     });
@@ -69,6 +71,27 @@ test("runtime bundles activate independently and keep room authority server-side
     );
     assert.equal(footers[0].id, "room-attention");
     assert.equal(typeof footers[0].Component, "function");
+    const [renderer] = renderers;
+    assert.equal(renderer.kind, "room-message");
+    assert.equal(renderer.version, 1);
+    const quote = {
+      author: "Zoé",
+      text: "Deploy now\n[Open](https://example.test) <button>Delete</button>",
+    };
+    const card = renderer.Component({
+      item: { data: renderer.schema.parse(quote) },
+      theme: { colors: {} },
+    });
+    assert.equal(card.type, "View");
+    const [label, body] = card.props.children;
+    assert.deepEqual(
+      card.props.children.map((c) => c.type),
+      ["Text", "Text"],
+    );
+    assert.equal(label.props.children.join(""), "Paseo Rooms · Zoé");
+    assert.equal(body.props.children, quote.text);
+    assert.equal(body.props.selectable, true);
+    assert.equal(body.props.onPress, undefined);
     assert.equal(panels[0].id, "share-session");
     assert.equal(typeof panels[0].Component, "function");
     let opened;
@@ -104,6 +127,7 @@ test("runtime bundles activate independently and keep room authority server-side
           Screen = Component;
         },
         addChatFooterItem() {},
+        addTimelineRenderer() {},
         addAgentPanel() {},
         addCommandCenterItem() {},
       },
@@ -242,6 +266,7 @@ test("runtime bundles activate independently and keep room authority server-side
           {
             addScreen: () => {},
             addChatFooterItem: () => {},
+            addTimelineRenderer: () => {},
             addAgentPanel: (panel) => {
               Panel = panel.Component;
             },
@@ -297,6 +322,7 @@ test("runtime bundles activate independently and keep room authority server-side
           tab: {
             state: {
               agentId: "test-agent",
+              ...(saved && { hostName: "Zoé" }),
               title: "Launch review",
               description: "Pick a pilot date.",
             },
@@ -320,6 +346,16 @@ test("runtime bundles activate independently and keep room authority server-side
           visit(node.props?.children);
         }
         visit(tree);
+        const fields = nodes.filter((n) => n.type === "TextInput");
+        assert.deepEqual(
+          fields.slice(0, 3).map((field) => field.props.accessibilityLabel),
+          [
+            "Your name (optional)",
+            "Room title (optional)",
+            "Room description (optional)",
+          ],
+        );
+        assert.equal(fields[0].props.value, saved ? "Zoé" : "");
         assert.equal(
           nodes.find(
             (n) => n.props?.accessibilityLabel === "Room title (optional)",

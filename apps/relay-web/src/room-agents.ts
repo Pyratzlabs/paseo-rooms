@@ -28,6 +28,7 @@ import {
 
 type Connector = {
   ownerId?: string;
+  canSaveContext?: boolean;
   // Only the encrypted connector ever receives the bearer capability. The
   // host retains only a verifier, including in its private checkpoint.
   grant?: {
@@ -324,11 +325,21 @@ export class RoomAgents {
   ownedBy(ownerId: string): OwnedRoomAgent[] {
     return [...this.connectors.values()]
       .filter((c) => c.ownerId === ownerId)
-      .map(({ registration: { id, name, status } }) => ({ id, name, status }));
+      .map(({ registration: { id, name, status }, canSaveContext }) => ({
+        id,
+        name,
+        status,
+        ...(status === "approved" &&
+          canSaveContext && { canSaveContext: true }),
+      }));
   }
 
   removeOwned(id: string, ownerId: string): boolean {
     return this.connectors.get(id)?.ownerId === ownerId && this.remove(id);
+  }
+
+  conversationContext() {
+    return this.conversations.context();
   }
 
   snapshot(routing = false): RoomAgentCollaboration {
@@ -646,6 +657,7 @@ export class RoomAgents {
     close: Connector["close"],
     ownerId?: string,
     grant?: { key: string; link: object },
+    canSaveContext = false,
   ): RoomAgentRegistration {
     if (this.connectors.size >= 4) throw new Error("agent_limit");
     const registration: RoomAgentRegistration = {
@@ -666,6 +678,7 @@ export class RoomAgents {
       close,
       approvalTimer,
       ownerId,
+      canSaveContext,
       grant: grant && { hash: verifier(grant.key), link: grant.link },
     });
     this.admission?.(registration, true);
@@ -750,6 +763,7 @@ export class RoomAgents {
     link: object,
     send: Connector["send"],
     close: Connector["close"],
+    canSaveContext = false,
   ) {
     const c = this.connectors.get(id);
     if (!c?.grant || !this.canResume(id, key))
@@ -761,6 +775,7 @@ export class RoomAgents {
     delete c.registration.offline;
     c.send = send;
     c.close = close;
+    c.canSaveContext = canSaveContext;
     // Invalidate the previous transport before accepting any more replies.
     // Its asynchronous close event must not evict the replacement.
     old();

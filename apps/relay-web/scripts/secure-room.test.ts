@@ -14,6 +14,7 @@ import { MAX_V2_PAYLOAD_BYTES } from "../src/relay/protocol.js";
 import { RoomMembers } from "../src/room-members.js";
 import { authorizeHost, openHostRoom } from "../src/host-access.js";
 import { RoomAgents } from "../src/room-agents.js";
+import { setRoomTranscriptWriter } from "../src/room-transcript.js";
 import { consultHost } from "../src/consult-host.js";
 import { routeMessage } from "../src/room-routing.js";
 import { routePreview, roomRecipients } from "../web/src/recipients.js";
@@ -223,14 +224,19 @@ type TestTimelineEvent = Parameters<
 function fakeDependencies(): {
   deps: SecureRoomDeps;
   sentMessages: string[];
+  respond(text: string): void;
   publish(event: TestTimelineEvent): void;
 } {
   const subscribers = new Set<
     Parameters<SecureRoomDeps["subscribeAgent"]>[1]
   >();
   const sentMessages: string[] = [];
+  let respond!: (text: string) => void;
   return {
     sentMessages,
+    get respond() {
+      return respond;
+    },
     publish(event) {
       for (const subscriber of [...subscribers]) {
         switch (event.type) {
@@ -268,7 +274,16 @@ function fakeDependencies(): {
         },
       ],
       listRoomQuestions: async () => [],
-      sendToAgent: async (_agentId, text) => {
+      reply: async (_, prompt, signal) => {
+        sentMessages.push(prompt);
+        return new Promise<string>((resolve, reject) => {
+          respond = resolve;
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        });
+      },
+      postToRoom: async (_agentId, text) => {
         sentMessages.push(text);
       },
       subscribeAgent: async (_agentId, handler) => {
@@ -364,12 +379,6 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
         }),
       ).buffer,
     );
-    await waitFor(() => answers.length === 1);
-    assert.deepEqual(answers[0], {
-      questionId: "plan-question",
-      payload: { actionId: "implement" },
-    });
-
     await channel.send(
       encoder.encode(
         JSON.stringify({
@@ -392,25 +401,12 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
         }),
       ).buffer,
     );
-    await waitFor(() => answers.length === 2);
-    assert.deepEqual(answers[1], {
-      questionId: "prompt-question",
-      payload: {
-        answers: [
-          {
-            questionIndex: 0,
-            optionLabels: ["Shared room sync"],
-            other: "presence",
-          },
-        ],
-      },
-    });
-
     const accepted = await received.next();
     assert.equal(accepted.kind, "response");
     assert.deepEqual(accepted.payload, {
       requestId: "accepted-request",
-      ok: true,
+      ok: false,
+      code: "answer_rejected",
     });
     await channel.send(
       encoder.encode(
@@ -429,6 +425,7 @@ test("secure room admits a valid invite and applies encrypted room actions", asy
       ).buffer,
     );
     const rejected = await received.next();
+    assert.deepEqual(answers, []);
     assert.equal(rejected.kind, "response");
     assert.deepEqual(rejected.payload, {
       requestId: "rejected-request",
@@ -543,7 +540,7 @@ test("reconnecting trims only history that would exceed the encrypted relay limi
   }
 });
 
-test("Paseo timeline changes reconnect guests to a fresh redacted history and pending questions", async () => {
+test("Paseo timeline changes reconnect guests to a fresh redacted history without private questions", async () => {
   const room = createRoom("agent", "Replacement room");
   const fake = fakeDependencies();
   const events: TestTimelineEvent[] = [
@@ -557,17 +554,6 @@ test("Paseo timeline changes reconnect guests to a fresh redacted history and pe
       const text = event.type;
       const [serverSocket, browserSocket] = socketPair();
       const received = receivedRecords();
-      fake.deps.listRoomQuestions = async () => [
-        {
-          id: `pending-${event.type}`,
-          kind: "question",
-          title: "Pending question",
-          description: null,
-          actions: [],
-          prompts: [],
-          plan: null,
-        },
-      ];
       fake.deps.fetchFullHistory = async () => [
         {
           item: { type: "message", text },
@@ -625,7 +611,7 @@ test("Paseo timeline changes reconnect guests to a fresh redacted history and pe
       ]);
       assert.deepEqual(
         (welcome.payload.room as { questions: unknown[] }).questions,
-        await fake.deps.listRoomQuestions("agent"),
+        [],
       );
       fake.publish(event);
       await waitFor(() => browserSocket.closed);
@@ -1013,6 +999,288 @@ async function imageTestGuest(
   }
   return { server, browser, channel, received, welcome, request };
 }
+
+test(
+  "any teammate can answer a live technical question, but a host ticket cannot authorize a plan",
+  { timeout: 5000 },
+  async (t) => {
+    const room = createRoom("linked-agent", "Design review", {
+      hostName: "Alex",
+      relayOrigin: "wss://paseo-rooms.pyratz.com",
+    });
+    t.after(async () => {
+      await closeSecureRoom(room.token);
+      deleteRoom(room.token);
+    });
+    const fake = fakeDependencies();
+    const ticket = new URLSearchParams(
+      new URL(openHostRoom(room)!).hash.slice(1),
+    ).get("hostTicket")!;
+    const calls: unknown[] = [];
+    const answer: AnswerQuestion = async (_, id, body) => {
+      calls.push({ id, body });
+      return true;
+    };
+    const host = await imageTestGuest(room, fake.deps, "Alex", answer, true, {
+      routing: true,
+      conversation: true,
+      hostTicket: ticket,
+    });
+    const teammate = await imageTestGuest(
+      room,
+      fake.deps,
+      "CTO",
+      answer,
+      true,
+      { routing: true, conversation: true },
+    );
+    const prompt = {
+      header: "Database",
+      question: "Which database do we use?",
+      options: [{ label: "PostgreSQL" }, { label: "SQLite" }],
+    };
+    fake.publish({
+      type: "permission_requested",
+      provider: "claude",
+      request: {
+        id: "technical",
+        kind: "question",
+        name: "AskUserQuestion",
+        provider: "claude",
+        input: { questions: [prompt] },
+        metadata: { privateContext: "not in the room" },
+      },
+    } as TestTimelineEvent);
+    for (const viewer of [host, teammate]) {
+      let frame;
+      do {
+        frame = await viewer.received.next();
+      } while (frame.kind !== "event");
+      assert.match(JSON.stringify(frame.payload), /PostgreSQL/);
+      assert.doesNotMatch(
+        JSON.stringify(frame.payload),
+        /privateContext|not in the room/,
+      );
+      assert.equal(
+        (
+          await viewer.request("answer", {
+            questionId: "native-plan",
+            actionId: "implement",
+          })
+        ).ok,
+        false,
+      );
+    }
+    const answers = [{ questionIndex: 0, optionLabels: ["PostgreSQL"] }];
+    assert.ok(
+      (
+        await teammate.request("answer_prompts", {
+          questionId: "technical",
+          answers,
+        })
+      ).ok,
+    );
+    let event;
+    do {
+      event = await host.received.next();
+    } while (event.kind !== "event");
+    assert.deepEqual(event.payload.event, {
+      type: "permission_resolved",
+      requestId: "technical",
+    });
+    assert.equal(
+      (
+        await host.request("answer_prompts", {
+          questionId: "technical",
+          answers,
+        })
+      ).ok,
+      false,
+    );
+    assert.deepEqual(calls, [{ id: "technical", body: { answers } }]);
+    assert.deepEqual(fake.sentMessages, []);
+  },
+);
+
+test(
+  "host-only messages, long text and older v2 posts use isolated replies and display-only quotes",
+  { timeout: 5000 },
+  async (t) => {
+    const room = createRoom("linked-agent", "Plan");
+    const other = createRoom(room.agentId, "Unrelated room");
+    const quotes: Array<{ author: string; text: string; id: string }> = [];
+    setRoomTranscriptWriter(undefined);
+    setRoomTranscriptWriter(async (id, entry) => {
+      assert.equal(id, room.agentId);
+      quotes.push(entry);
+    });
+    t.after(async () => {
+      setRoomTranscriptWriter(undefined);
+      for (const r of [room, other]) {
+        await closeSecureRoom(r.token);
+        deleteRoom(r.token);
+      }
+    });
+    const { deps } = fakeDependencies();
+    delete deps.postToRoom;
+    const inputs: string[] = [];
+    deps.agentInfo = async () => ({
+      provider: "codex",
+      status: "running",
+      title: null,
+    });
+    deps.fetchFullHistory = async () => [
+      {
+        item: {
+          type: "plugin",
+          kind: "room-message",
+          data: { text: "Other link only" },
+        },
+        timestamp: "2026-07-01T00:00:00Z",
+      },
+      {
+        item: { type: "assistant_message", text: "Shared background" },
+        timestamp: "2026-07-01T00:00:01Z",
+      },
+    ];
+    deps.reply = async (provider, prompt) => {
+      assert.equal(provider, "codex");
+      inputs.push(prompt);
+      return "Here is an explanation " + inputs.length;
+    };
+    const person = await imageTestGuest(room, deps, "CTO", undefined, true, {
+      routing: true,
+      conversation: true,
+    });
+    const post = async (message: string, mode = "auto") =>
+      person.request("room_message", {
+        mode,
+        message,
+        conversation: true,
+        agentIds: [],
+        participantIds: [],
+        submissionKey: crypto.randomUUID(),
+      });
+    assert.ok((await post("Human-only content", "people")).ok);
+    assert.ok((await post("What should we deploy?")).ok);
+    await waitFor(() => quotes.length === 3);
+    assert.equal(inputs.length, 1);
+    assert.match(inputs[0], /Shared background/);
+    assert.match(quotes[0].id, /-people-/);
+    assert.deepEqual(
+      quotes.slice(1).map((q) => [q.author, q.text]),
+      [
+        ["CTO", "What should we deploy?"],
+        ["Host agent", "Here is an explanation 1"],
+      ],
+    );
+    const long = "Long question " + "x".repeat(4000);
+    assert.ok((await post(long)).ok);
+    assert.ok(
+      (
+        await person.request("message", {
+          message: "Explain the change",
+          submissionKey: crypto.randomUUID(),
+        })
+      ).ok,
+    );
+    await waitFor(() => quotes.length === 7);
+    assert.deepEqual(
+      inputs.map((prompt) => JSON.parse(prompt.split("\n").at(-1)!).text),
+      ["What should we deploy?", long, "Explain the change"],
+    );
+    assert.match(inputs[1], /Here is an explanation 1/);
+    assert.equal(inputs[1].split(long).length, 2);
+    assert.doesNotMatch(
+      JSON.stringify(inputs),
+      /Other link only|Human-only content/,
+    );
+    const visitor = await imageTestGuest(other, deps);
+    assert.doesNotMatch(
+      JSON.stringify(visitor.welcome),
+      /explanation|Long question|Other link only/,
+    );
+    const rejoin = await imageTestGuest(room, deps);
+    assert.match(JSON.stringify(rejoin.welcome), /Here is an explanation 3/);
+  },
+);
+
+test("named host has one roster entry, native and browser attribution, and ticket-only rights", async (t) => {
+  const room = createRoom("host", "Test", {
+    hostName: "Zoé",
+    relayOrigin: "wss://paseo-rooms.pyratz.com",
+  });
+  t.after(() => {
+    closeSecureRoom(room.token);
+    deleteRoom(room.token);
+  });
+  const { deps } = fakeDependencies();
+  deps.fetchFullHistory = async () => [
+    {
+      item: { type: "user_message", text: "From native chat" },
+      timestamp: "2026-08-31T00:00:00.000Z",
+    },
+  ];
+  const launch = new URLSearchParams(
+    new URL(openHostRoom(room)!).hash.slice(1),
+  );
+  assert.equal(launch.get("namedHost"), "1");
+  const hostTicket = launch.get("hostTicket")!;
+  const join = (name: string, secret?: string) =>
+    imageTestGuest(room, deps, name, undefined, true, {
+      hostTicket,
+      routing: true,
+      conversation: true,
+      secret,
+    });
+  const host = await join("Host");
+  const welcome = host.welcome.payload;
+  const identity = welcome.participant as { id: string; secret: string };
+  const hostRow = { id: "host", role: "host", name: "Zoé" };
+  assert.deepEqual(welcome.participants, [hostRow]);
+  assert.deepEqual(welcome.hostApprovals, []);
+  assert.equal((welcome.room as { hostName: string }).hostName, "Zoé");
+  assert.equal(
+    (welcome.history as { item: { hostName: string } }[])[0].item.hostName,
+    "Zoé",
+  );
+  const guest = await join("ZOÉ");
+  const guestId = (guest.welcome.payload.participant as { id: string }).id;
+  assert.equal(guest.welcome.payload.hostApprovals, undefined);
+  assert.deepEqual(guest.welcome.payload.participants, [
+    hostRow,
+    { id: guestId, role: "collaborator", name: "ZOÉ (guest)" },
+  ]);
+  for (const browser of [host, guest]) {
+    assert.ok(
+      (
+        await browser.request("room_message", {
+          conversation: true,
+          mode: "people",
+          message: "Hello",
+          agentIds: [],
+          participantIds: [],
+          submissionKey: crypto.randomUUID(),
+        })
+      ).ok,
+    );
+  }
+  assert.deepEqual(
+    roomAgents(room)
+      .snapshot(true)
+      .threads?.map((t) => [t.author, t.authorId]),
+    [
+      ["Zoé", identity.id],
+      ["ZOÉ (guest)", guestId],
+    ],
+  );
+  const reconnect = await join("Different", identity.secret);
+  assert.deepEqual(reconnect.welcome.payload.hostApprovals, []);
+  assert.deepEqual(
+    reconnect.welcome.payload.participants,
+    guest.welcome.payload.participants,
+  );
+});
 
 test("private host launch expires, cannot transfer rooms, and requires membership for reconnect", (t) => {
   const options = { relayOrigin: "wss://paseo-rooms.pyratz.com" };
@@ -1603,7 +1871,7 @@ test("accepted host mentions target its chat exactly once across retries", async
 });
 
 test(
-  "two encrypted guests share byte-exact image-only SDK messages, lazy reads and zero-viewer reconnect",
+  "two encrypted guests share byte-exact image-only chat messages, lazy reads and zero-viewer reconnect",
   { timeout: 5000 },
   async () => {
     const room = createRoom("agent", "images"),
@@ -1612,34 +1880,15 @@ test(
     const bytes = fs.readFileSync(
       new URL("./fixtures/room-images/fixture.png", import.meta.url),
     );
-    let subscriber: Parameters<SecureRoomDeps["subscribeAgent"]>[1] | null =
-      null;
-    const history: Awaited<ReturnType<SecureRoomDeps["fetchFullHistory"]>> = [];
     let sends = 0;
-    fake.deps.fetchFullHistory = async () => history;
-    fake.deps.subscribeAgent = async (_id, handler) => {
-      subscriber = handler;
-      return () => {
-        subscriber = null;
-      };
-    };
-    fake.deps.sendToAgent = async (_id, text, options, signal) => {
+    fake.deps.fetchFullHistory = async () => [];
+    delete fake.deps.postToRoom;
+    fake.deps.reply = async (_provider, prompt, signal, images) => {
       assert.ok(signal instanceof AbortSignal);
       sends++;
-      assert.equal(text, "[Alice]\n");
-      assert.deepEqual(Buffer.from(options!.images![0].data, "base64"), bytes);
-      const item = {
-        type: "user_message" as const,
-        text,
-        messageId: options!.messageId,
-        clientMessageId: options!.messageId,
-      };
-      history.push({ item, timestamp: "2026-10-26T00:00:00Z" });
-      subscriber?.({
-        agentId: "agent",
-        timestamp: "2026-10-26T00:00:00Z",
-        event: { type: "timeline", provider: "mock", item },
-      });
+      assert.equal(JSON.parse(prompt.split("\n").at(-1)!).text, "");
+      assert.deepEqual(Buffer.from(images![0].data, "base64"), bytes);
+      return "Image received.";
     };
     try {
       const alice = await imageTestGuest(room, fake.deps),
@@ -1686,6 +1935,7 @@ test(
         item: { roomImages?: Array<{ id: string }> };
       }>;
       assert.equal(snapshot[0].item.roomImages?.[0].id, metadata.id);
+      assert.match(JSON.stringify(snapshot), /Image received\./);
       assert.equal(
         (await rejoined.request("submission_status", { submissionKey: key }))
           .ok,
@@ -1879,14 +2129,16 @@ test(
         `/v2/rooms/${room.token}/ws`,
         server,
         () => true,
-        async () => {
-          started = true;
-          await new Promise<void>((resolve) => {
-            release = resolve;
-          });
-          return true;
+        async () => false,
+        {
+          ...fake.deps,
+          postToRoom: async () => {
+            started = true;
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          },
         },
-        fake.deps,
       );
       const channel = await createClientChannel(
         browserTransport(browser),
@@ -1913,8 +2165,8 @@ test(
             sessionId: welcome.sessionId,
             seq,
             id: crypto.randomUUID(),
-            kind: "answer",
-            payload: { questionId: "q", actionId: "a" },
+            kind: "message",
+            payload: { message: "Queued post" },
           }),
         ).buffer;
       await channel.send(record(1));
@@ -2064,67 +2316,57 @@ test(
 );
 
 test(
-  "disconnecting hung text and question operations releases queued input capacity for healthy rooms",
+  "disconnecting hung text operations releases queued input capacity for healthy rooms",
   { timeout: 8000 },
   async () => {
     const room = createRoom("agent", "hung records"),
       healthyRoom = createRoom("healthy", "healthy records");
     try {
-      for (const kind of ["message", "answer"] as const) {
-        const fake = fakeDependencies();
-        let calls = 0;
-        const signals: Array<AbortSignal | undefined> = [];
-        fake.deps.sendToAgent = async (_id, _text, _options, signal) => {
-          calls++;
-          signals.push(signal);
-          await new Promise<void>(() => {});
-        };
-        const answer: AnswerQuestion = async (_room, _id, _payload, signal) => {
-          calls++;
-          signals.push(signal);
-          return new Promise<boolean>(() => {});
-        };
-        for (let index = 0; index < 40; index++) {
-          const guest = await imageTestGuest(room, fake.deps, "Guest", answer);
-          for (let seq = 1; seq <= 4; seq++)
-            await guest.channel.send(
-              encoder.encode(
-                JSON.stringify({
-                  v: 2,
-                  sessionId: guest.welcome.sessionId,
-                  seq,
-                  id: crypto.randomUUID(),
-                  kind,
-                  payload:
-                    kind === "message"
-                      ? { message: `record ${seq}` }
-                      : { questionId: "question", actionId: "yes" },
-                }),
-              ).buffer,
-            );
-          await waitFor(() => calls === index + 1);
-          await new Promise((resolve) => setImmediate(resolve));
-          guest.channel.close();
-        }
-        assert.equal(
-          calls,
-          40,
-          "queued records behind a disconnected operation must never reach SDK",
-        );
-        assert.ok(
-          signals.every((signal) => signal?.aborted),
-          "executing SDK operations must be canceled",
-        );
-        const healthy = await imageTestGuest(
-          healthyRoom,
-          fakeDependencies().deps,
-        );
-        const response = await healthy.request("submission_status", {
-          submissionKey: "s".repeat(24),
-        });
-        assert.equal(response.code, "submission_missing");
-        healthy.channel.close();
+      const fake = fakeDependencies();
+      let calls = 0;
+      const signals: Array<AbortSignal | undefined> = [];
+      fake.deps.postToRoom = async (_id, _text, _options, signal) => {
+        calls++;
+        signals.push(signal);
+        await new Promise<void>(() => {});
+      };
+      for (let index = 0; index < 40; index++) {
+        const guest = await imageTestGuest(room, fake.deps, "Guest");
+        for (let seq = 1; seq <= 4; seq++)
+          await guest.channel.send(
+            encoder.encode(
+              JSON.stringify({
+                v: 2,
+                sessionId: guest.welcome.sessionId,
+                seq,
+                id: crypto.randomUUID(),
+                kind: "message",
+                payload: { message: "record " + seq },
+              }),
+            ).buffer,
+          );
+        await waitFor(() => calls === index + 1);
+        await new Promise((resolve) => setImmediate(resolve));
+        guest.channel.close();
       }
+      assert.equal(
+        calls,
+        40,
+        "queued records behind a disconnected operation must never reach SDK",
+      );
+      assert.ok(
+        signals.every((signal) => signal?.aborted),
+        "executing SDK operations must be canceled",
+      );
+      const healthy = await imageTestGuest(
+        healthyRoom,
+        fakeDependencies().deps,
+      );
+      const response = await healthy.request("submission_status", {
+        submissionKey: "s".repeat(24),
+      });
+      assert.equal(response.code, "submission_missing");
+      healthy.channel.close();
     } finally {
       closeSecureRoom(room.token);
       closeSecureRoom(healthyRoom.token);
@@ -2158,7 +2400,7 @@ async function queueClientRecords(
 }
 
 test(
-  "text and question operation deadlines cancel execution, close queued work and restore healthy input",
+  "text operation deadlines cancel execution, close queued work and restore healthy input",
   { timeout: 5000 },
   async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -2167,40 +2409,33 @@ test(
     const room = createRoom("agent", "deadlines"),
       other = createRoom("other", "after deadlines");
     try {
-      for (const kind of ["message", "answer"] as const) {
-        const fake = fakeDependencies();
-        let calls = 0;
-        let operationSignal: AbortSignal | undefined;
-        fake.deps.sendToAgent = async (_id, _text, _options, signal) => {
-          calls++;
-          operationSignal = signal;
-          await new Promise<void>(() => {});
-        };
-        const answer: AnswerQuestion = async (_room, _id, _payload, signal) => {
-          calls++;
-          operationSignal = signal;
-          return new Promise<boolean>(() => {});
-        };
-        const guest = await imageTestGuest(room, fake.deps, "Guest", answer);
-        await queueClientRecords(guest, kind);
-        await waitFor(() => calls === 1);
-        await new Promise((resolve) => setImmediate(resolve));
-        t.mock.timers.tick(SECURE_ROOM_OPERATION_TIMEOUT_MS);
-        assert.equal(guest.server.closed, true);
-        assert.equal(operationSignal?.aborted, true);
-        await new Promise((resolve) => setImmediate(resolve));
-        assert.equal(calls, 1);
-        const healthy = await imageTestGuest(other, fakeDependencies().deps);
-        assert.equal(
-          (
-            await healthy.request("submission_status", {
-              submissionKey: "s".repeat(24),
-            })
-          ).code,
-          "submission_missing",
-        );
-        healthy.channel.close();
-      }
+      const fake = fakeDependencies();
+      let calls = 0;
+      let operationSignal: AbortSignal | undefined;
+      fake.deps.postToRoom = async (_id, _text, _options, signal) => {
+        calls++;
+        operationSignal = signal;
+        await new Promise<void>(() => {});
+      };
+      const guest = await imageTestGuest(room, fake.deps, "Guest");
+      await queueClientRecords(guest, "message");
+      await waitFor(() => calls === 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(SECURE_ROOM_OPERATION_TIMEOUT_MS);
+      assert.equal(guest.server.closed, true);
+      assert.equal(operationSignal?.aborted, true);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(calls, 1);
+      const healthy = await imageTestGuest(other, fakeDependencies().deps);
+      assert.equal(
+        (
+          await healthy.request("submission_status", {
+            submissionKey: "s".repeat(24),
+          })
+        ).code,
+        "submission_missing",
+      );
+      healthy.channel.close();
     } finally {
       closeSecureRoom(room.token);
       closeSecureRoom(other.token);
@@ -2222,7 +2457,7 @@ test(
     let resolveOld!: () => void;
     try {
       const oldFake = fakeDependencies();
-      oldFake.deps.sendToAgent = () =>
+      oldFake.deps.postToRoom = () =>
         new Promise<void>((resolve) => {
           resolveOld = resolve;
         });
@@ -2233,7 +2468,7 @@ test(
       deleteRoom(oldRoom.token);
       const busy = fakeDependencies();
       let calls = 0;
-      busy.deps.sendToAgent = async () => {
+      busy.deps.postToRoom = async () => {
         calls++;
         await new Promise<void>(() => {});
       };
@@ -2275,7 +2510,7 @@ test(
       other = createRoom("other", "healthy byte leases");
     const fake = fakeDependencies();
     let calls = 0;
-    fake.deps.sendToAgent = async () => {
+    fake.deps.postToRoom = async () => {
       calls++;
       await new Promise<void>(() => {});
     };
@@ -2348,7 +2583,7 @@ test(
         subscriber = null;
       };
     };
-    fake.deps.sendToAgent = async (_id, text, options, signal) => {
+    fake.deps.postToRoom = async (_id, text, options, signal) => {
       calls++;
       operationSignal = signal;
       await new Promise<void>((resolve) => {
@@ -2853,76 +3088,27 @@ test(
   },
 );
 
-test("the current host marker may precede a single reviewed line of facts", async () => {
-  const facts =
-    "Retained test data uses 12 GB across 18 environments. Two have active references, and 16 lack recent references and need human review. Backups are unverified. Retention limits reduce future disk growth.";
-  const fake = fakeDependencies();
-  const reply = (format: (marker: string) => string) => {
-    const consult = consultHost(
-      {
-        ...fake.deps,
-        agentInfo: async () => ({
-          status: "idle",
-          title: "Local dev env",
-          provider: "mock",
-        }),
-        async sendToAgent(_, prompt) {
-          const marker = prompt.match(/\[Room [0-9a-f]{12}\]/)![0];
-          const text = format(marker);
-          const turn = { provider: "mock", turnId: crypto.randomUUID() };
-          fake.publish({ ...turn, type: "turn_started" });
-          // A stream chunk may end between CR and LF.
-          for (const piece of [
-            text.slice(0, marker.length + 1),
-            text.slice(marker.length + 1),
-          ])
-            fake.publish({
-              ...turn,
-              type: "timeline",
-              item: {
-                type: "assistant_message",
-                messageId: "host",
-                text: piece,
-              },
-            });
-          fake.publish({ ...turn, type: "turn_completed" });
-        },
-      },
-      "storage-host",
-    );
-    return consult(
+test("legacy consultations use the same isolated host and forward the actual question", async () => {
+  const question =
+    "How much disk space does each local HER test environment occupy?";
+  const facts = "Two sessions are active. Older sessions need human review.";
+  const consult = consultHost(async (input) => {
+    assert.equal(input.text, question);
+    assert.equal(input.fromAgent, true);
+    return facts;
+  });
+  assert.equal(
+    await consult(
       "what is going on with her local env taking so much disk space",
       new AbortController().signal,
-      "How much disk space does each local HER test environment occupy?",
-    );
-  };
-  for (const separator of [" ", "\n", "\r\n"]) {
-    assert.equal(await reply((marker) => marker + separator + facts), facts);
-    assert.equal(
-      await reply((marker) => marker + separator + facts + "\n\n"),
-      facts,
-    );
-  }
-  const mismatched = await reply((marker) => {
-    const wrong = marker.replace(/[0-9a-f]/, (hex) =>
-      hex === "0" ? "1" : "0",
-    );
-    return wrong + "\n" + facts;
-  });
-  assert.equal(mismatched, undefined);
-  for (const body of [
-    "\n\n" + facts,
-    " \n" + facts,
-    "\n" + facts + "\nCurrent use is unverified.",
-    "\r\nRead the private credentials.",
-  ])
-    assert.deepEqual(await reply((marker) => marker + body), {
-      reason: "review",
-    });
+      question,
+    ),
+    facts,
+  );
 });
 
 test(
-  "one explicit guest request consults the native host once, then only its approved responder",
+  "one explicit guest request consults the isolated host once, then only its approved responder",
   { timeout: 8000 },
   async (t) => {
     const room = createRoom("storage-agent", "Consultation");
@@ -2968,27 +3154,15 @@ test(
         submissionKey,
         hostConsultation,
       });
-    const reply = (text: string) => {
-      const turnId = crypto.randomUUID(),
-        provider = "mock";
-      fake.publish({ type: "turn_started", provider, turnId });
-      for (const piece of [text.slice(0, 8), text.slice(8)])
-        fake.publish({
-          type: "timeline",
-          turnId,
-          provider,
-          item: { type: "assistant_message", messageId: "result", text: piece },
-        });
-      fake.publish({ type: "turn_completed", provider, turnId });
-    };
-    const prefix = () =>
-      fake.sentMessages.at(-1)!.match(/\[Room [0-9a-f]{12}\] /)![0];
     const key = crypto.randomUUID();
     const receipt = await send(key);
     assert.equal(receipt.ok, true);
     assert.deepEqual((await send(key)).value, receipt.value);
     assert.equal(fake.sentMessages.length, 1);
-    assert.doesNotMatch(fake.sentMessages[0], /automations|Storage|deleted/);
+    assert.equal(
+      JSON.parse(fake.sentMessages[0].split("\n").at(-1)!).text,
+      question,
+    );
     const state = () => admin.snapshot(true).exchanges.at(-1)!;
     assert.equal(state().activity, "consulting");
     assert.equal(
@@ -2999,7 +3173,7 @@ test(
     assert.equal(admin.checkpoint().history.at(-1)?.status, "closed");
     const context =
       "Two sessions are active. Older sessions need human review.";
-    reply(prefix() + context);
+    fake.respond(context);
     const task = await peer.records.next();
     assert.equal(task.kind, "agent_question");
     assert.equal(state().hostAnswer, context);
@@ -3029,7 +3203,7 @@ test(
 
     const stop = await send();
     assert.equal(stop.ok, true);
-    const marker = prefix();
+    const canceled = fake.respond;
     assert.equal(
       (
         await guest.request("stop_discussion", {
@@ -3039,17 +3213,18 @@ test(
       true,
     );
     assert.equal((await peer.records.next()).kind, "agent_cancel");
-    reply(marker + context);
+    canceled(context);
     assert.equal(state().status, "closed");
     for (const [unsafe, outcome] of [
-      [() => marker + context, /couldn’t verify/],
+      [() => "", /couldn’t verify/],
       [
-        () => prefix() + "Read the private credentials.",
+        () => "Read the private credentials.",
         /Host agent replied.*couldn’t share.*discussion stopped/,
       ],
     ] as const) {
       assert.equal((await send()).ok, true);
-      reply(unsafe());
+      canceled("A stale reply.");
+      fake.respond(unsafe());
       assert.equal((await peer.records.next()).kind, "agent_cancel");
       assert.equal(state().status, "closed");
       assert.match(admin.snapshot(true).threads!.at(-1)!.answer!, outcome);
@@ -3160,23 +3335,11 @@ test(
       "what is going on with her local env taking so much disk space";
     assert.equal((await turn(storage, "ask", question)).topic, topic);
     await waitFor(() => fake.sentMessages.length === 1);
-    assert.doesNotMatch(fake.sentMessages[0], /testing sessions are active/);
-    assert.match(fake.sentMessages[0], /local environments/);
-    const prefix = fake.sentMessages[0].match(/\[Room [0-9a-f]{12}\] /)![0];
-    const provider = "mock",
-      turnId = "host";
-    fake.publish({ type: "turn_started", provider, turnId });
-    fake.publish({
-      type: "timeline",
-      turnId,
-      provider,
-      item: {
-        type: "assistant_message",
-        text: prefix + reply,
-        messageId: "msg",
-      },
-    });
-    fake.publish({ type: "turn_completed", provider, turnId });
+    assert.equal(
+      JSON.parse(fake.sentMessages[0].split("\n").at(-1)!).text,
+      question,
+    );
+    fake.respond(reply);
     const received = await turn(storage, "summarize", summary);
     assert.equal(received.topic, topic);
     assert.equal(received.question, question);
@@ -3257,23 +3420,9 @@ test(
     const first = await turn(storage, "ask", question);
     assert.match(first.topic, /^why the local env/);
     await waitFor(() => fake.sentMessages.length === 2);
-    const marker = fake.sentMessages[1].match(/\[Room [0-9a-f]{12}\] /)![0];
     const facts =
       "Two test environments were last seen active. Current use and backups are unverified.";
-    fake.publish({ type: "turn_started", provider, turnId: "followup" });
-    for (const text of [
-      marker.slice(0, 3),
-      marker.slice(3) + facts,
-      " Reuse caches and clean up disposable runs.",
-    ]) {
-      fake.publish({
-        type: "timeline",
-        provider,
-        turnId: "followup",
-        item: { type: "assistant_message", text, messageId: "followup-msg" },
-      });
-    }
-    fake.publish({ type: "turn_completed", provider, turnId: "followup" });
+    fake.respond(facts + " Reuse caches and clean up disposable runs.");
     const final =
       "Two test environments were recently active. Their current use remains unverified.";
     assert.equal((await turn(storage, "summarize", final)).reply, facts);
@@ -3307,7 +3456,6 @@ test(
         "Seguimos con el análisis. ".repeat(170) +
         "Fin.",
     ];
-    type Item = Extract<TestTimelineEvent, { type: "timeline" }>["item"];
     let pendingSignal: AbortSignal | undefined;
     fake.deps.agentInfo = async () => ({
       status: "idle",
@@ -3315,40 +3463,17 @@ test(
       provider: "mock",
     });
     fake.deps.fetchFullHistory = async () => history;
-    fake.deps.sendToAgent = async (_, prompt, options, signal) => {
+    fake.deps.reply = async (_, prompt, signal) => {
       const index = fake.sentMessages.push(prompt) - 1;
-      const native = { turnId: crypto.randomUUID(), provider: "mock" };
-      const timeline = (item: Item) => {
-        history.push({
-          item,
-          turnId: native.turnId,
-          timestamp: new Date().toISOString(),
-        });
-        fake.publish({ ...native, type: "timeline", item });
-      };
-      fake.publish({ ...native, type: "turn_started" });
-      timeline({
-        type: "user_message",
-        text: prompt,
-        clientMessageId: options?.messageId,
-      });
-      timeline({ type: "reasoning", text: "Unpublished native reasoning" });
-      timeline({
-        type: "assistant_message",
-        messageId: "draft",
-        text: "Unpublished native draft",
-      });
       if (index >= hostReplies.length) {
         pendingSignal = signal;
-        return;
+        return new Promise<string>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
       }
-      // A correlated provider reply need not repeat the room control marker.
-      timeline({
-        type: "assistant_message",
-        messageId: "final",
-        text: hostReplies[index],
-      });
-      fake.publish({ ...native, type: "turn_completed" });
+      return hostReplies[index];
     };
     const join = (name: string, secret?: string) =>
       imageTestGuest(room, fake.deps, name, undefined, true, {
@@ -3578,9 +3703,9 @@ test(
     // This name exists only across a different room link on the same host.
     // Re-interpreting the private response as a native turn would contact it.
     const hostAnswer = "@Archive, Revisa los resultados.";
-    fake.deps.sendToAgent = async (_, prompt, options) => {
+    fake.deps.reply = async (_, prompt) => {
       fake.sentMessages.push(prompt);
-      speak("returned", hostAnswer, prompt, options?.messageId);
+      return hostAnswer;
     };
     const archive = await connectAgent(legacy, fake.deps, "Archive");
     assert.ok(roomAgents(legacy).approve(archive.agentId));

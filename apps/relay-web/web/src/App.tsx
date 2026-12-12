@@ -16,6 +16,7 @@ import {
 } from "./api";
 import {
   appendLiveItem,
+  isRoomQuestion,
   projectStream,
   projectTimeline,
   type DisplayItem,
@@ -37,7 +38,10 @@ import { Participants } from "./components/Participants";
 import { RoomNavigation } from "./components/RoomNavigation";
 import { NavigationIcon } from "./components/NavigationIcon";
 import type { RoomAgentCollaboration } from "../../shared/room-agents";
-import { AgentDirectory, AgentConversation } from "./components/RoomAgents";
+import { AgentDirectory } from "./components/AgentDirectory";
+import { AgentConversation } from "./components/RoomAgents";
+import { useAgentContext } from "./agent-context";
+import { LeaveWithContext } from "./components/GuestContext";
 import { RoomHeader } from "./components/RoomHeader";
 import { HostApprovals } from "./components/HostApprovals";
 import type { HostRequest } from "../../shared/host-approvals";
@@ -100,9 +104,12 @@ function isParticipant(value: unknown): value is RoomParticipant {
 export default function App() {
   const token = tokenFromPath(location.pathname, import.meta.env.BASE_URL);
   const [identity, setIdentity] = useState(() => readSecureRoomIdentity(token));
+  const [savedAgents, setSavedAgents] = useState(0);
+  const [autoRecap, setAutoRecap] = useState(false);
   const finishLeave = useCallback(
-    (exitReason: RoomExitReason = "left") => {
+    (exitReason: RoomExitReason = "left", hasGuest = false) => {
       if (token) forgetRoomIdentity(token, exitReason);
+      setAutoRecap(hasGuest);
       setIdentity({
         invite: null,
         name: null,
@@ -127,6 +134,13 @@ export default function App() {
         {identity.exitReason === "revoked" ? (
           <>
             <h1>The host ended this room</h1>
+            {autoRecap && (
+              <p>
+                Connected agents try to save the discussion automatically.
+                Continue in your original chat. Offline agents may miss this
+                update.
+              </p>
+            )}
             <p>
               This invitation is no longer active. Ask the host for a new link.
             </p>
@@ -143,13 +157,27 @@ export default function App() {
         ) : (
           <>
             <h1>You’ve left the room</h1>
+            {savedAgents > 0 && (
+              <p>
+                Context saved for {savedAgents}{" "}
+                {savedAgents === 1 ? "agent" : "agents"}. Continue with your
+                next prompt in{" "}
+                {savedAgents === 1 ? "the original chat" : "each original chat"}
+                .
+              </p>
+            )}
             <p>Open the original invitation if you want to join again.</p>
           </>
         )}
       </main>
     );
   return (
-    <JoinedRoom identity={identity} token={token} finishLeave={finishLeave} />
+    <JoinedRoom
+      identity={identity}
+      token={token}
+      finishLeave={finishLeave}
+      onContextSaved={setSavedAgents}
+    />
   );
 }
 
@@ -157,10 +185,12 @@ function JoinedRoom({
   identity,
   token,
   finishLeave,
+  onContextSaved,
 }: {
   identity: ReturnType<typeof readSecureRoomIdentity>;
   token: string | null;
-  finishLeave: (reason?: RoomExitReason) => void;
+  finishLeave: (reason?: RoomExitReason, hasGuest?: boolean) => void;
+  onContextSaved: (count: number) => void;
 }) {
   const drawer = useRef<HTMLDialogElement>(null);
   const alerts = useRoomAlerts(token);
@@ -178,6 +208,7 @@ function JoinedRoom({
   const hostTicket = useRef(identity.hostTicket);
   const [hostRequests, setHostRequests] = useState<HostRequest[]>();
   const [leaving, setLeaving] = useState(identity.leaving === true);
+  const [offerSave, setOfferSave] = useState(false);
   const controls = useRoomControls(
     token && participant ? token + "." + participant.id : "",
   );
@@ -208,6 +239,7 @@ function JoinedRoom({
     { id: "host", name: "Host", role: "host" },
   ]);
   const [name, setName] = useState<string | null>(identity.name);
+  const selfId = room?.hostName && hostRequests ? "host" : participant?.id;
   const [state, setState] = useState<"connecting" | "live" | "reconnecting">(
     "connecting",
   );
@@ -321,12 +353,19 @@ function JoinedRoom({
         setWorking(false);
         continueAssistant.current = false;
       }
-      if (event.type === "permission_requested" && event.request)
+      if (event.type === "permission_requested") {
+        const question = event.request;
+        if (
+          (event.kind !== undefined && event.kind !== "question") ||
+          !isRoomQuestion(question)
+        )
+          return;
         setQuestions((current) =>
-          current.some((question) => question.id === event.request!.id)
+          current.some((item) => item.id === question.id)
             ? current
-            : [...current, event.request!],
+            : [...current, question],
         );
+      }
       if (event.type === "permission_resolved" && event.requestId)
         setQuestions((current) =>
           current.filter((question) => question.id !== event.requestId),
@@ -379,7 +418,7 @@ function JoinedRoom({
       api.history(token),
     ]);
     setRoom(nextRoom);
-    setQuestions(nextRoom.questions ?? []);
+    setQuestions(nextRoom.questions?.filter(isRoomQuestion) ?? []);
     setItems(projectTimeline(entries));
     setWorking(nextRoom.agent?.status === "running");
     continueAssistant.current = false;
@@ -421,6 +460,7 @@ function JoinedRoom({
       if (disposed || !name) return;
       if (secureInvite.current) {
         const invite = secureInvite.current;
+        let owned: RoomAgentCollaboration["ownedAgents"];
         const attempt = new AbortController();
         activeAttempt = attempt;
         const isCurrent = () => !disposed && activeAttempt === attempt;
@@ -449,7 +489,20 @@ function JoinedRoom({
               resumeSecret.current = welcome.participant?.secret;
               setParticipant(welcome.participant);
               setHostRequests(welcome.hostApprovals);
-              persistSecureRoomIdentity(invite, name, resumeSecret.current);
+              // The private host shares the native host's roster entry.
+              // Keep the browser membership id for owned agents and replies.
+              attention.presenceId =
+                welcome.room.hostName && welcome.hostApprovals
+                  ? "host"
+                  : welcome.participant?.id;
+              attention.name =
+                welcome.participants.find((p) => p.id === attention.presenceId)
+                  ?.name ?? name;
+              persistSecureRoomIdentity(
+                invite,
+                attention.name,
+                resumeSecret.current,
+              );
               retryDelay = 1000;
               setState("live");
               if (departureRequested.current) {
@@ -469,9 +522,12 @@ function JoinedRoom({
                   current === messageErrors.agent_busy ? null : current,
                 );
               }
-              welcome.room.questions?.forEach((q) => attention.question(q));
+              const pendingQuestions =
+                welcome.room.questions?.filter(isRoomQuestion) ?? [];
+              pendingQuestions.forEach((q) => attention.question(q));
               setCollaboration(welcome.collaboration);
-              setQuestions(welcome.room.questions ?? []);
+              owned = welcome.collaboration?.ownedAgents;
+              setQuestions(pendingQuestions);
               setParticipants(welcome.participants.filter(isParticipant));
               setItems(projectTimeline(welcome.history));
               setWorking(welcome.working);
@@ -480,10 +536,15 @@ function JoinedRoom({
             },
             onEvent(frame) {
               if (!isCurrent()) return;
+              if (frame.type === "collaboration")
+                owned = frame.collaboration.ownedAgents;
               if (frame.type === "room_revoked") {
                 activeAttempt = null;
                 window.clearTimeout(welcomeTimer);
-                finishLeave("revoked");
+                finishLeave(
+                  "revoked",
+                  owned?.some((agent) => agent.canSaveContext),
+                );
               } else if (frame.type === "participant_left") finishLeave();
               else if (!departureRequested.current) applyLiveFrame(frame);
             },
@@ -572,6 +633,7 @@ function JoinedRoom({
   }, []);
   const readySession =
     state === "live" && imageCache ? secureSession.current : null;
+  const contextTargets = useAgentContext(collaboration, readySession, removing);
   const stopDiscussion = readySession
     ? (id: string) => attention.stop(id, readySession.stopDiscussion)
     : undefined;
@@ -593,9 +655,12 @@ function JoinedRoom({
     };
   }, [leaving, readySession, participant, finishLeave]);
 
-  function leave() {
+  function leave(newSaves = 0) {
     if (departureRequested.current) return;
     departureRequested.current = true;
+    onContextSaved(
+      newSaves + contextTargets.filter((target) => target.saved).length,
+    );
     briefAgent.disconnect();
     if (!resumeSecret.current || !token) {
       finishLeave();
@@ -920,6 +985,7 @@ function JoinedRoom({
       exchanges={collaboration.exchanges}
       agents={collaboration.agents}
       owned={collaboration.ownedAgents ?? []}
+      contextTargets={contextTargets}
       paused={collaboration.paused}
       pause={
         collaboration.routing
@@ -961,13 +1027,24 @@ function JoinedRoom({
             ? "Leave room with your agents"
             : "Leave room"
         }
-        onClick={leave}
+        onClick={() => {
+          if (
+            contextTargets.some((target) => target.supported && !target.saved)
+          ) {
+            drawer.current?.close();
+            setOfferSave(true);
+          } else leave();
+        }}
       >
         <NavigationIcon name="leave" />
         <span>Leave room</span>
       </button>
       {Boolean(collaboration?.ownedAgents?.length) && (
-        <small>Your agents will leave with you.</small>
+        <small>
+          Your agents will leave with you.
+          {contextTargets.some((target) => target.canAutoSave) &&
+            " Connected agents can save context automatically when the host ends the room."}
+        </small>
       )}
       {collaboration && !participant && state === "live" && (
         <small>On this older host, disconnect your agent in its app.</small>
@@ -993,7 +1070,7 @@ function JoinedRoom({
             <RoomNavigation drawer={drawer}>
               <Participants
                 participants={participants}
-                selfId={participant?.id}
+                selfId={selfId}
                 onMention={mentionPerson}
               />
               {directory}
@@ -1006,6 +1083,13 @@ function JoinedRoom({
           }
           notice={
             <>
+              {offerSave && (
+                <LeaveWithContext
+                  targets={contextTargets}
+                  leave={leave}
+                  cancel={() => setOfferSave(false)}
+                />
+              )}
               {identity.hostTicket && readySession && (
                 <HostApprovals
                   requests={hostRequests}
@@ -1047,7 +1131,9 @@ function JoinedRoom({
                 ...secureInvite.current,
                 ownerKey: collaboration.agentKey ?? participant?.agentKey,
               }}
-              participantName={name}
+              participantName={
+                participants.find((p) => p.id === selfId)?.name ?? name
+              }
               briefAgent={briefAgent}
               selected={recipient}
               onSelect={setRecipient}
@@ -1115,7 +1201,7 @@ function JoinedRoom({
                       recipients: roomRecipients(
                         participants,
                         collaboration,
-                        participant?.id,
+                        selfId,
                       ),
                     }
                   : undefined

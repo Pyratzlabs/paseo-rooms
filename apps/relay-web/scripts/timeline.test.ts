@@ -12,6 +12,16 @@ import {
   type RoomAgentExchange,
 } from "../shared/room-agents.js";
 
+test("an older host's hidden request does not prompt guests to leave the room", () => {
+  assert.equal(
+    projectStream(
+      { type: "permission_requested", kind: "plan", request: null },
+      1,
+    ),
+    null,
+  );
+});
+
 test("neither legacy consultation subjects nor new internal events appear as room participants", () => {
   for (const item of [
     { type: "room_consultation" },
@@ -73,6 +83,18 @@ test("live timeline projection ignores malformed optional daemon fields", () => 
     { id: "1:assistant_message:", kind: "assistant", text: "" },
     { id: "2:todo:", kind: "todo", label: "Plan", todos: [] },
   ]);
+});
+
+test("the configured host name labels native messages and preserves guest authors", () => {
+  const native = { type: "user_message", text: "Hello", hostName: "Zoé" };
+  const [host, guest] = projectTimeline([
+    { item: native },
+    { item: { ...native, text: "[Vic]\nHi" } },
+  ]);
+  assert.ok(host.kind === "user" && host.author === "Zoé");
+  assert.ok(guest.kind === "user" && guest.author === "Vic");
+  const live = projectStream({ type: "timeline", item: native }, 0);
+  assert.ok(live?.kind === "user" && live.author === "Zoé");
 });
 
 test("unprefixed timeline messages are attributed to the host", () => {

@@ -7,6 +7,7 @@ export interface SavedRoomNote {
   id: string;
   text: string;
   savedAt: string;
+  kind?: "recap";
 }
 
 /** Filter before display or model access; other plugins own the remainder of this agent's metadata. */
@@ -35,7 +36,13 @@ export function listSavedRoomNotes(
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.savedAt)
     )
       continue;
-    notes.push({ id, text: value.text, savedAt: value.savedAt });
+    notes.push({
+      id,
+      text: value.text,
+      savedAt: value.savedAt,
+      ...("kind" in value &&
+        value.kind === "recap" && { kind: "recap" as const }),
+    });
   }
   return notes
     .sort(

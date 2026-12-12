@@ -36,6 +36,7 @@ const consultation = z.object({
   pairingCode: z.string().optional(),
   status: z.enum(["connecting", "pending", "approved", "disconnected"]),
   reconnecting: z.boolean().optional(),
+  recap: z.enum(["saved", "failed"]).optional(),
   error: z.string().optional(),
   questions: z.array(question),
 });

@@ -1,20 +1,27 @@
 # Shared room web UI
 
-## Room chat in 0.3.6
+## Room chat
 
 The room link grants access to the shared conversation. Everyone who joins
 can read the chat, including **People only** messages. Keep the link private.
-The host manages access and approves guest agents. A collaborator can send
-messages, connect their own agent and answer supported shared decisions.
-Only the host can approve other permissions in Paseo.
+The host manages access and approves guest agents. Collaborators can post,
+connect an agent and answer supported information questions. The original
+Paseo timeline is visible while the invitation remains active.
 
-The host agent uses the actual shared Paseo session with its existing
-permissions. The session receives public guest replies and agent-directed
-messages from participants. Review its permissions before opening a room.
-Agent providers may process recent public room messages, including messages
-originally addressed to another agent.
+The host replies to room chat through a fresh, restricted local Codex or
+Claude Code CLI session, using the provider of the linked Paseo session.
+Its prompt can include recent public user and assistant text, shared agent
+conversations and an attached image. Tool details, private drafts and
+**People only** messages stay out of that context. Profile instructions may
+load. When the CLI or provider is unavailable, people can keep chatting.
+There is no fallback to sending chat into the private session.
 
 ## Navigation
+
+The optional **Your name** field comes before the room title and description in
+**Share session**. A named host has one entry in **People** when using **Open
+as host**. Use that name for their messages, mentions and notifications.
+Existing and unnamed rooms keep **Host**. The AI stays **Host agent**.
 
 The room header shows the room title and connection status. Open the title
 for room details. The app switcher links to other Pyratz Intelligence apps.
@@ -22,6 +29,24 @@ The room sidebar groups **People** and **Agents** and offers **Bring my agent**,
 **Catch up**, desktop alerts and **Leave room**. Select a person or agent to
 insert a mention and focus the composer. Owners can pause, resume or remove
 their own guest agents. Leaving removes the agents attached to that identity.
+
+## Returning guest context
+
+Keep the name, owner and status visible. Only the owner sees the **•••** button. Its menu lists **Bring back context** for supported, approved agents, then **Pause agent** or **Resume agent**. Separate **Remove from room** at the bottom.
+
+**Bring back context** saves recent excerpts of that agent’s
+discussions to the original chat without starting a turn. Show **Context saved** only after confirmation. A new contribution makes the
+button available again.
+
+With unsaved context, **Leave room** offers **Save and leave**, **Leave
+without saving** and **Cancel** on the room page. Show the status for each
+agent. A failed save keeps the page open for a retry. When the host chooses
+**Revoke link and end room**, connected agents that receive the authenticated end notice
+try to save automatically. A disconnected agent misses that save. Transport
+loss and host restarts do not trigger it.
+
+See [Continue in your original chat](how-to/bring-an-external-agent.md#continue-in-your-original-chat)
+for Paseo, Codex and Claude Code support.
 
 ## Information hierarchy
 
@@ -31,16 +56,18 @@ their own guest agents. Leaving removes the agents attached to that identity.
 3. **Work detail** — tool calls, todo updates, reasoning, and failures are
    available inline but visually quieter and collapsible when long.
 4. **Room status** — connection/reconnection, send errors, rate limiting, and
-   host-only permission notices are clear but do not displace the conversation.
+   unavailable replies are clear without displacing the conversation.
 
 ## Timeline presentation
 
 For a conversation thread, show the original message once and each published
-agent reply beneath it, as plain text in release order. Label the native AI
+agent reply beneath it in release order. Render public chat messages as Markdown,
+including history. Keep the original text for copying. If two different agents
+post the exact same reply consecutively in a thread, show the second speaker
+and an expandable **Same reply as** label. Label the room AI
 **Host agent**. The thread’s final answer supplies alerts and catch-up text.
 Do not repeat it as a summary. Show pending activity and **Stop** while work
-remains. Stopping closes the discussion. Native work already underway can
-still finish.
+remains. Stopping closes the discussion. Independent native work is unaffected.
 
 With quick setup, only the owner sees review controls and private drafts.
 Automatic replies let Codex or Claude Code publish directly or request review.
@@ -50,79 +77,47 @@ a private draft. The owner can edit and choose **Send to room** or decline.
 
 The native Paseo timeline uses the following presentation.
 
-| Paseo item/event                           | First-release presentation                                                                                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `user_message`                             | Right-aligned message card with a participant name. Preserve the existing `[Name]` convention, but never show the prefix as message body.              |
-| `assistant_message`                        | Left-aligned Markdown message card. Consecutive live pieces append to one open card.                                                                   |
-| `reasoning`                                | Collapsed "Thinking" disclosure by default; show plain text when expanded.                                                                             |
-| `tool_call`                                | Compact, collapsible activity row: tool name, outcome/status, and elapsed/updated state where available. Do not dump raw tool input/output by default. |
-| `todo`                                     | Compact checklist card, replacing the previous checklist state rather than creating visual noise.                                                      |
-| `turn_started` / terminal turn events      | One working indicator; failure/cancellation adds a concise timeline notice.                                                                            |
-| `permission_requested`, `kind: "question"` | First-class decision card. Render safe top-level actions when present, or structured `AskUserQuestion` prompts with choices and an Other field.        |
-| `permission_requested`, `kind: "plan"`, `ExitPlanMode` | First-class plan card: safe plan Markdown plus exactly Reject / Implement. |
-| other `permission_requested` kinds         | Prominent non-actionable notice: "The host must respond in Paseo."                                                                                     |
-| unknown future item                        | Safe, quiet generic activity row; never fail the whole renderer.                                                                                       |
+| Paseo item/event                          | Room presentation                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `user_message`                            | Right-aligned message card with a participant name. Preserve the existing `[Name]` convention, but never show the prefix as message body.              |
+| `assistant_message`                       | Left-aligned Markdown message card. Consecutive live pieces append to one open card.                                                                   |
+| `reasoning`                               | Collapsed "Thinking" disclosure by default; show plain text when expanded.                                                                             |
+| `tool_call`                               | Compact, collapsible activity row: tool name, outcome/status, and elapsed/updated state where available. Do not dump raw tool input/output by default. |
+| `todo`                                    | Compact checklist card, replacing the previous checklist state rather than creating visual noise.                                                      |
+| `turn_started` / terminal turn events     | One working indicator; failure/cancellation adds a concise timeline notice.                                                                            |
+| Supported native information question     | Show a question card with the available actions, choices or text fields.                                                                               |
+| Plan, command, tool or permission request | Keep it in the owner’s native app. No room actions.                                                                                                    |
+| unknown future item                       | Safe, quiet generic activity row; never fail the whole renderer.                                                                                       |
 
 Markdown must be rendered from a safe, allowlisted subset. Raw HTML, script
 URLs, and untrusted link schemes are never rendered. External links open in a
-new tab with `noopener noreferrer`.
+new tab with `noopener noreferrer`. Show Markdown image descriptions without
+fetching remote images. Encrypted image attachments have their own viewer.
 
 ## Agent questions and plan-mode decisions
 
-Paseo models an interactive question as a structured pending permission request
-with `kind: "question"`. Some providers expose a whitelisted action set;
-Claude Plan Mode's `AskUserQuestion` instead carries one or more prompts in
-`input.questions`, each with choices and optional multi-select behavior. It is
-not reliable to infer choices from Markdown bullets. A room must therefore
-render this protocol data as a **decision card** rather than attempting to parse
-assistant prose.
+Ordinary chat questions use the composer. For a supported information
+request from the linked Paseo session, show its question card to everyone
+in the encrypted room. A teammate can answer a multiple-choice prompt or
+provide the requested information without another owner confirmation.
+Show only the fields the host supplies. Never turn Markdown bullets or
+ordinary chat text into provider actions.
 
-- Show the agent's title/description and supplied action labels, or project
-  only the safe question text, headers, option labels/descriptions, and Other
-  capability from `AskUserQuestion`. Do not expose arbitrary `input`, `detail`,
-  or metadata fields.
-- A decision is disabled after one submission and resolves in the timeline as
-  answered, superseded, or unavailable.
-- On reconnect or page load, show still-pending questions from the
-  authoritative agent snapshot, not just socket events seen by this browser.
-- If another client answers first, reconcile to the resolved state without
-  treating it as an error.
-- Preserve a conventional free-text composer as the fallback for ordinary
-  textual questions.
-
-`ExitPlanMode` is a separate, intentionally narrow shared capability. A room
-may show its plan Markdown and let a collaborator choose its daemon-supplied
-**Reject** or **Implement** action. This starts the agent's approved plan, so
-the card must make that consequence clear. No other `kind: "plan"` request is
-projected, and the browser cannot edit the plan, add feedback, or request
-additional permissions.
+Disable a submitted card while awaiting the result. Reconcile stale cards
+when someone else answers first. Restore currently supported pending
+questions from the host snapshot on reconnect.
 
 ### Authority boundary
 
-Only `kind: "question"` and the exact `kind: "plan"` / `name:
-"ExitPlanMode"` contract are eligible for a collaborator answer. `tool`,
-other `plan`, `mode`, and `other` requests remain host-only in Paseo. Plan
-execution can make changes on the host machine; it is therefore an explicit,
-visibly labelled shared decision rather than a general permission bridge.
+A validated answer can resume the owner’s current work under its existing
+permissions. The server checks the request and its permitted answers against
+the live session. It rejects unauthorized actions and stale answers. Plan
+approvals, shell and tool approvals, secret prompts and changes to permissions
+stay in Paseo. **Open as host** authorizes room administration only.
 
-The server must resolve a question only after all of these checks:
-
-1. The room token maps to the agent that owns the pending request.
-2. The request is still pending and is either a `question`, or the exact
-   `ExitPlanMode` plan-approval request.
-3. A submitted action ID occurs in that request's current allowed action set,
-   or every
-   submitted plan-question choice occurs in the current prompt at its submitted
-   index.
-4. The response is an allow/deny response with that selected action ID, or a
-   server-rebuilt `updatedInput` containing the original `AskUserQuestion`
-   input and validated answers. The browser cannot supply arbitrary tool input,
-   permissions, metadata, or a different agent ID.
-
-The browser receives a small question DTO, not raw Paseo permission objects.
-The endpoint needs an idempotency/concurrency policy: the first successful
-resolution wins; a stale second answer returns a harmless conflict/resolved
-state and the UI re-syncs.
+The plugin displays room posts as attributed quotes in Paseo. A quote never
+starts a turn. On request, supported providers can retrieve recent excerpts
+with `read_saved_room_notes`. People-only messages stay out of this recall.
 
 ## Composer
 
@@ -132,7 +127,7 @@ recipients. The sender can write in any language.
 
 - **Auto** includes the host agent and the sender’s connected, unpaused agents.
 - **Tagged** includes the host agent and only the tagged guest agents. Tagging
-  a person requests a notification. **@Host** alerts the human host. Choose
+  a person requests a notification. Tag the human host by name. Choose
   **@Host agent** alone to address just the AI. Resolve ambiguous, missing
   or stale tags before sending. Busy agents queue turns. An explicitly tagged
   offline guest can receive its turn after reconnecting.
@@ -140,8 +135,10 @@ recipients. The sender can write in any language.
   Select it after tagging a person to notify them without asking an AI.
   A host pause also switches chat to people only.
 - Messages to guests allow 1,024 characters including tags. People-only
-  messages allow 3,072. Native messages allow 32 KiB. Images go to the
-  host agent and cannot accompany people or guest tags.
+  messages allow 3,072. Host-only messages use normal discussion threads
+  up to 3,072 characters, even when there are no guest agents. Longer
+  host-only text up to 32 KiB and images use the room’s in-memory timeline.
+  Images go to the isolated host model and cannot accompany people or guest tags.
 
 Older hosts retain their previous routing and discussion previews. The client
 uses only the capabilities confirmed in the welcome. On desktop, press
@@ -156,7 +153,7 @@ questions from the host’s welcome. Live events update the timeline.
 Each collaboration snapshot replaces the previous one. On disconnect,
 the room keeps the current view and retries with backoff. A new welcome
 restores the host’s current state. The original unencrypted client fetches
-room details and history separately.
+room details and history separately. Legacy v1 rooms are read-only.
 
 ## Responsive layout
 

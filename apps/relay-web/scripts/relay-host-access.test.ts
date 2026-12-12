@@ -115,7 +115,7 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
   const built = await build({
     stdin: {
       contents:
-        'export * from "./server.ts"; export { listRooms } from "./rooms.ts";',
+        'export * from "./server.ts"; export { createLegacyRoom, listRooms } from "./rooms.ts";',
       resolveDir: (await import("node:url")).fileURLToPath(
         new URL("../src", import.meta.url),
       ),
@@ -135,7 +135,19 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
             namespace: "fake",
           }));
           builder.onLoad({ filter: /.*/, namespace: "fake" }, () => ({
-            contents: `export const getAgentHandle = async () => { throw new Error("unexpected agent consultation"); }; export const isConnected = () => true; export const agentInfo = async () => ({title: 'Fixture'}); export const closePaseoConnections = async () => {}; export const ensureConnected = async () => {}; export const fetchFullHistory = async () => []; export const listRoomQuestions = async () => []; export const answerRoomQuestion = async () => {}; export const sendToAgent = async () => {}; export const subscribeAgent = async () => () => {};`,
+            contents: `
+              const forbidden = async () => { throw new Error("unexpected native dispatch"); };
+              export const getAgentHandle = forbidden;
+              export const sendToAgent = forbidden;
+              export const answerRoomQuestion = forbidden;
+              export const isConnected = () => true;
+              export const agentInfo = async () => ({title: 'Fixture'});
+              export const closePaseoConnections = async () => {};
+              export const ensureConnected = async () => {};
+              export const fetchFullHistory = async () => [];
+              export const listRoomQuestions = async () => [];
+              export const subscribeAgent = async () => () => {};
+            `,
           }));
         },
       },
@@ -143,7 +155,7 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
   });
   const module = {
     exports: {} as typeof import("../src/server.js") &
-      Pick<typeof import("../src/rooms.js"), "listRooms">,
+      Pick<typeof import("../src/rooms.js"), "createLegacyRoom" | "listRooms">,
   };
   new Function("require", "module", "exports", built.outputFiles[0].text)(
     createRequire(import.meta.url),
@@ -177,8 +189,15 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
         .status,
       400,
     );
+    for (const hostName of ["Z".repeat(41), "[Room consultation]", 42]) {
+      assert.equal(
+        (await request({ relayOrigin: origin, hostName })).status,
+        400,
+      );
+    }
     const first = await request({
       relayOrigin: origin,
+      hostName: "  Zoé  ",
       relayKey: "must-not-be-used",
       label: "  Launch review  ",
       description: "  Review the launch plan with the team.  ",
@@ -190,6 +209,8 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
     assert.equal(room.protocol, 2);
     if (room.protocol !== 2) throw new Error("Expected secure room");
     assert.equal(room.label, "Launch review");
+    assert.equal(room.hostName, "Zoé");
+    assert.ok(!first.body.toString().includes(room.hostName));
     assert.equal(room.description, "Review the launch plan with the team.");
     assert.ok(room.ownershipSecret);
     assert.ok(!first.body.toString().includes(room.ownershipSecret));
@@ -235,6 +256,36 @@ test("room API waits for relay admission, rolls back rejected routes, and preser
       assert.equal(module.exports.listRooms()[0].label, "Fixture");
     } finally {
       await privateRelay.close();
+    }
+
+    // The legacy-key registration above still uses encrypted v2. Test the
+    // older plain HTTP API against an actual v1 token.
+    const v1 = module.exports.createLegacyRoom("fixture-agent", "Observer");
+    const roomPath = "/api/rooms/" + v1.token;
+    const metadata = await module.exports.handleApiRequest({
+      method: "GET",
+      path: roomPath,
+      headers: {},
+      body: Buffer.alloc(0),
+    });
+    assert.equal(metadata.status, 200);
+    assert.deepEqual(JSON.parse(metadata.body.toString()).questions, []);
+    for (const [endpoint, body] of [
+      ["messages", { name: "Host", message: "Deploy the changes" }],
+      ["questions/native-plan/respond", { actionId: "implement" }],
+      ["questions/native-question/respond", { answers: [{ other: "Yes" }] }],
+    ] as const) {
+      const denied = await module.exports.handleApiRequest({
+        method: "POST",
+        path: roomPath + "/" + endpoint,
+        headers: {},
+        body: Buffer.from(JSON.stringify(body)),
+      });
+      assert.equal(denied.status, 403, endpoint);
+      assert.match(
+        JSON.parse(denied.body.toString()).error,
+        /only the session owner/i,
+      );
     }
   } finally {
     await runtime.close();

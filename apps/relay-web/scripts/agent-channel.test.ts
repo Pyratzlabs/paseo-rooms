@@ -5,6 +5,12 @@ import {
 } from "../src/room-attention.js";
 import { RoomAgents } from "../src/room-agents.js";
 import { createAgentPeer } from "../shared/agent-peer.js";
+import {
+  GuestRecap,
+  guestQuotes,
+  validGuestQuotes,
+} from "../shared/guest-recap.js";
+import { GuestHandoff } from "../src/guest-handoff.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -64,8 +70,9 @@ async function localRoom(
     agentInfo: async () => null,
     fetchFullHistory: async () => [],
     listRoomQuestions: async () => [],
+    reply: async () => "Isolated reply",
     subscribeAgent: async () => () => {},
-    sendToAgent: async () => {
+    postToRoom: async () => {
       throw new Error("private agent received room input");
     },
   };
@@ -146,6 +153,271 @@ test(
     await browser.decideAgent(await pending.promise, true);
     await approved.promise;
     assert.equal(roomAgents(room).registrations()[0].status, "approved");
+  },
+);
+
+test("both agents in a direct exchange receive the shared question and replies without routing prompts", () => {
+  const agents = new RoomAgents(() => {});
+  const ids = ["first-test-agent", "second-test-agent", "other-test-agent"];
+  for (const id of ids) {
+    agents.register(
+      id,
+      id,
+      "Guest",
+      () => {},
+      () => {},
+    );
+    agents.approve(id);
+  }
+  const [first, second, other] = ids;
+  const question = agents.ask(first, "Where to start?", "Sam", second);
+  agents.reply(first, question, "Estimate usage", false);
+  agents.reply(
+    second,
+    agents.snapshot().exchanges.at(-1)!.id,
+    "Which disk?",
+    false,
+  );
+  agents.reply(
+    first,
+    agents.snapshot().exchanges.at(-1)!.id,
+    "The test volume",
+    false,
+  );
+  const snapshot = agents.snapshot(true);
+  for (const id of [first, second]) {
+    const quotes = guestQuotes(snapshot, id);
+    assert.ok(validGuestQuotes(quotes));
+    assert.deepEqual(
+      quotes.map((q) => q.text),
+      ["Where to start?", "Estimate usage", "Which disk?", "The test volume"],
+    );
+    assert.equal(quotes.filter((q) => q.own).length, id === first ? 2 : 1);
+  }
+  assert.deepEqual(guestQuotes(snapshot, other), []);
+});
+
+test("Save and leave waits for replies published during a save and ignores stale receipts", async () => {
+  const peer = "test-agent-123456";
+  const agents = new RoomAgents(() => {});
+  agents.register(
+    peer,
+    "QA",
+    "Sam",
+    () => {},
+    () => {},
+  );
+  agents.approve(peer);
+  const requests: string[] = [];
+  const handoff = new GuestHandoff((kind, payload) => {
+    if (kind === "agent_save_context")
+      requests.push((payload as { requestId: string }).requestId);
+  });
+  function answer(text: string) {
+    const id = agents.ask(peer, "Any update?", "Sam");
+    agents.reply(peer, id, text, false);
+    handoff.update(agents.snapshot(true), peer);
+  }
+  answer("One");
+  const saving = handoff.request();
+  assert.equal(handoff.request(), saving);
+  answer("Two");
+  handoff.confirm(requests[0], true);
+  assert.equal(requests.length, 2);
+  handoff.confirm(requests[0], false);
+  assert.equal(handoff.upToDate, false);
+  handoff.confirm(requests[1], true);
+  assert.equal(await saving, "saved");
+  assert.equal(handoff.upToDate, true);
+  answer("Three");
+  const interrupted = handoff.request();
+  handoff.cancel();
+  assert.equal(await interrupted, "context_unavailable");
+});
+
+test("a terminal save waits for the manual save, keeps the newest quotes, and handles replay", async () => {
+  const first = deferred<void>();
+  const started = deferred<void>();
+  const saved: string[] = [];
+  const recap = new GuestRecap("Planning", async (text) => {
+    saved.push(text);
+    started.resolve();
+    await first.promise;
+  });
+  const peer = "test-agent-123456";
+  const agents = new RoomAgents(() => {});
+  agents.register(
+    peer,
+    "QA",
+    "Sam",
+    () => {},
+    () => {},
+  );
+  agents.approve(peer);
+  const id = agents.ask(peer, "What changed?", "Sam");
+  agents.reply(peer, id, "\u0001".repeat(2200), false);
+  const quotes = guestQuotes(agents.snapshot(true), peer);
+  assert.ok(validGuestQuotes(quotes));
+  recap.add(quotes);
+  const save = recap.deliver();
+  await started.promise;
+  for (let i = 0; i < 10; i++) {
+    recap.add([
+      {
+        id: "test-quote-123456" + i,
+        speaker: "Sam",
+        own: false,
+        text: String(i).repeat(2000),
+      },
+    ]);
+  }
+  const end = recap.deliver();
+  assert.equal(saved.length, 1);
+  first.resolve();
+  await Promise.all([save, end]);
+  await recap.deliver();
+  assert.equal(saved.length, 2);
+  assert.ok(saved.every((t) => t.length < 12000));
+  assert.match(saved[1], /9999999/);
+  assert.doesNotMatch(saved[1], /0000000|What changed/);
+});
+
+test(
+  "only the guest owner can save, and authenticated room end returns each guest's own latest discussion",
+  { timeout: 8_000 },
+  async (t) => {
+    const { room, invite, origin } = await localRoom(t);
+    const agents = roomAgents(room);
+    const finalAnswer = deferred<void>();
+    async function guest(name: string) {
+      const owner = deferred<string>();
+      const browser = await connectSecureRoom(
+        {
+          routeId: room.token,
+          inviteSecret: invite.secret,
+          hostPublicKey: invite.key,
+          relayOrigin: origin,
+        },
+        name,
+        {
+          onWelcome(w) {
+            owner.resolve(w.participant!.agentKey);
+          },
+          onEvent(e) {
+            if (
+              e.type === "collaboration" &&
+              e.collaboration.exchanges.some(
+                (turn) => turn.answer === "Final host correction",
+              )
+            )
+              finalAnswer.resolve();
+          },
+          onClose() {},
+          onError: (e) => owner.reject(e),
+        },
+      );
+      t.after(() => browser.close());
+      const ownerKey = await owner.promise;
+      const controller = new AbortController();
+      t.after(() => controller.abort());
+      const welcome = deferred<string>(),
+        approved = deferred<void>(),
+        ended = deferred<void>();
+      const saved: string[] = [];
+      let asked = deferred<string>();
+      let fail = false;
+      const peer = await connectAgentChannel(
+        { ...invite, ownerKey, secret: ownerKey },
+        name + " agent",
+        name,
+        {
+          welcome: (_, __, id) => welcome.resolve(id!),
+          approve: () => approved.resolve(),
+          question: (id) => asked.resolve(id),
+          cancel() {},
+          async saveContext(text) {
+            if (fail) throw new Error("local destination unavailable");
+            saved.push(text);
+          },
+          disconnect: () => ended.resolve(),
+        },
+        controller.signal,
+      );
+      const id = await welcome.promise;
+      agents.approve(id);
+      await approved.promise;
+      return {
+        browser,
+        id,
+        saved,
+        ended: ended.promise,
+        setFail(value: boolean) {
+          fail = value;
+        },
+        async answer(text: string) {
+          const question = await asked.promise;
+          asked = deferred<string>();
+          assert.equal(await peer.release(question, text), "accepted");
+        },
+      };
+    }
+
+    const sam = await guest("Sam");
+    const jo = await guest("Jo");
+    await assert.rejects(sam.browser.saveAgentContext(sam.id), /context_empty/);
+    const author = "test-human-author-123";
+    agents.post(author, "Sam", "People only message", [], [], "", false);
+    agents.converse(
+      author,
+      "Sam",
+      "What did we decide?",
+      [],
+      [agents.registrations().find((a) => a.id === sam.id)!],
+      () => true,
+      undefined,
+      async (input) =>
+        input.fromAgent ? "Final host correction" : "First host answer",
+      () => true,
+    );
+    await sam.answer("My recommendation");
+    await finalAnswer.promise;
+    await assert.rejects(
+      jo.browser.saveAgentContext(sam.id),
+      /context_unavailable/,
+    );
+    assert.deepEqual(sam.saved, []);
+    sam.setFail(true);
+    await assert.rejects(
+      sam.browser.saveAgentContext(sam.id),
+      /context_failed/,
+    );
+    sam.setFail(false);
+    await sam.browser.saveAgentContext(sam.id);
+    await sam.browser.saveAgentContext(sam.id);
+    assert.equal(sam.saved.length, 1);
+    assert.match(sam.saved[0], /What did we decide\?/);
+    assert.match(
+      sam.saved[0],
+      /"yourContribution":true,"message":"My recommendation"/,
+    );
+    assert.match(sam.saved[0], /Final host correction/);
+    agents.ask(jo.id, "Jo's topic?", "Host");
+    await jo.answer("Jo's answer");
+    agents.ask(sam.id, "Any update?", "Host");
+    await sam.answer("Latest decision");
+    assert.equal(jo.saved.length, 0);
+    deleteRoom(room.token);
+    await closeSecureRoom(room.token, room, "revoked");
+    await Promise.all([sam.ended, jo.ended]);
+    assert.equal(sam.saved.length, 2);
+    assert.match(sam.saved[1], /Latest decision/);
+    assert.doesNotMatch(sam.saved.join(""), /People only|Jo's/);
+    assert.equal(jo.saved.length, 1);
+    assert.match(jo.saved[0], /Jo's answer/);
+    assert.doesNotMatch(
+      jo.saved[0],
+      /People only|My recommendation|Latest decision/,
+    );
   },
 );
 
@@ -383,6 +655,7 @@ test(
     let interrupted = deferred<void>(),
       asked = deferred<string>();
     const delivered: string[] = [];
+    const recaps: string[] = [];
     let welcomes = 0,
       approvals = 0;
     const connector = await connectAgentChannel(
@@ -401,6 +674,9 @@ test(
         question(id) {
           delivered.push(id);
           asked.resolve(id);
+        },
+        async saveContext(text) {
+          recaps.push(text);
         },
         cancel() {},
         reconnecting(retrying) {
@@ -443,6 +719,11 @@ test(
     await browser.removeMyAgent(id);
     await ended.promise;
     assert.equal(await connector.release(second, "24"), "rejected");
+    assert.deepEqual(
+      recaps,
+      [],
+      "transport loss and removal are not host revocations",
+    );
     assert.equal(agents.snapshot().exchanges.at(-1)?.status, "closed");
     assert.deepEqual(agents.registrations(), []);
   },

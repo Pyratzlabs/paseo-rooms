@@ -47,6 +47,7 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
               token: "new-room",
               url: "https://client.example/r/new-room",
               label: "Launch review",
+              hostName: "Zoé",
               description: "Review the launch plan with the team.",
               createdAt: "2026-01-02T00:00:00.000Z",
             },
@@ -191,21 +192,23 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
     const first = await handlers.shareSession({
       agentId: "agent",
       label: "Launch review",
+      hostName: "Zoé",
       description: "Review the launch plan with the team.",
       relayKey: privateKey,
       rememberKey: true,
     });
     assert.equal(bodies.at(-1)?.label, "Launch review");
+    assert.equal(bodies.at(-1)?.hostName, "Zoé");
     assert.equal(
       bodies.at(-1)?.description,
       "Review the launch plan with the team.",
     );
     const { rooms } = await handlers.listShareSessions({ agentId: "agent" });
     assert.deepEqual(
-      rooms.map((room) => [room.label, room.description]),
+      rooms.map((room) => [room.label, room.description, room.hostName]),
       [
-        ["Launch review", "Review the launch plan with the team."],
-        ["Original session", undefined],
+        ["Launch review", "Review the launch plan with the team.", "Zoé"],
+        ["Original session", undefined, undefined],
       ],
     );
     handlers = load(); // New module and credential adapter, same persisted configuration.
@@ -218,6 +221,7 @@ test("plugin sharing discovers real relays, remembers only admitted keys, and fo
       rememberSupported: true,
     });
     const second = await handlers.shareSession({ agentId: "agent" });
+    assert.equal(bodies.at(-1)?.hostName, undefined);
     assert.equal(bodies.at(-1)?.description, undefined);
     assert.equal(
       bodies.at(-1)?.relayKey,

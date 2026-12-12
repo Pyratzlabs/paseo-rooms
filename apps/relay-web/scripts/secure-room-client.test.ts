@@ -78,9 +78,47 @@ test(
         {
           agentInfo: async () => null,
           fetchFullHistory: async () => [],
-          listRoomQuestions: async () => [],
+          listRoomQuestions: async () => [
+            {
+              kind: "question",
+              id: "database",
+              title: "Which database?",
+              description: null,
+              actions: [{ id: "postgres", label: "PostgreSQL" }],
+              prompts: [],
+              plan: null,
+            },
+            {
+              kind: "question",
+              id: "prompt",
+              title: "Which environment?",
+              description: null,
+              actions: [],
+              prompts: [
+                {
+                  question: "Which environment?",
+                  header: "Environment",
+                  options: [{ label: "Development", description: null }],
+                  multiSelect: false,
+                  allowOther: false,
+                },
+              ],
+              plan: null,
+            },
+            // Simulate an older adapter returning an approval alongside questions.
+            {
+              kind: "plan",
+              id: "approval",
+              title: "Implement plan?",
+              description: null,
+              actions: [{ id: "approve", label: "Implement" }],
+              prompts: [],
+              plan: "Owner only",
+            } as never,
+          ],
+          reply: async () => "Isolated reply",
           subscribeAgent: async () => () => {},
-          sendToAgent: async (_id, text, options) => {
+          postToRoom: async (_id, text, options) => {
             sent++;
             const { decorateRoomItem } =
               await import("../src/room-attachments.js");
@@ -136,6 +174,10 @@ test(
             value.room.description,
             "Review the launch plan with the team.",
           );
+          assert.deepEqual(
+            value.room.questions?.map((q) => q.id),
+            ["database", "prompt"],
+          );
           assert.equal(value.images, true);
           assert.equal(value.answerReceipts, true);
           ready();
@@ -153,11 +195,19 @@ test(
         session.answer("stale", "approve"),
         /answer_rejected/,
       );
-      assert.equal(await session.answer("approval", "approve"), true);
-      const prompts = [{ questionIndex: 0, optionLabels: ["Proceed"] }];
+      await assert.rejects(
+        session.answer("approval", "approve"),
+        /answer_rejected/,
+      );
+      const prompts = [{ questionIndex: 0, optionLabels: ["Development"] }];
+      assert.equal(await session.answer("database", "postgres"), true);
       assert.equal(await session.answerPrompts("prompt", prompts), true);
+      await assert.rejects(
+        session.answer("database", "postgres"),
+        /answer_rejected/,
+      );
       assert.deepEqual(answers, [
-        { actionId: "approve" },
+        { actionId: "postgres" },
         { answers: prompts },
       ]);
       await assert.rejects(
@@ -212,7 +262,7 @@ test(
 );
 
 test(
-  "answer receipts work without image support and preserve the legacy answer payload",
+  "answer and context receipts work without images and preserve legacy behavior",
   { timeout: 5000 },
   async () => {
     const { WebSocketServer } = await import("ws");
@@ -228,6 +278,7 @@ test(
     const address = wss.address();
     assert.ok(typeof address === "object" && address);
     const received = new Map<string, Record<string, unknown>>();
+    const requestedContexts: Record<string, unknown>[] = [];
     const serverTasks: Promise<unknown>[] = [];
     wss.on("connection", (ws, req) => {
       const roomId = req.url!.split("/")[3];
@@ -273,8 +324,24 @@ test(
               send("welcome", {
                 room: {},
                 ...(receipts
-                  ? { capabilities: { [ANSWER_RECEIPTS_CAPABILITY]: true } }
+                  ? {
+                      capabilities: { [ANSWER_RECEIPTS_CAPABILITY]: true },
+                      participant: {
+                        id: "test-participant",
+                        secret: "s".repeat(43),
+                        agentKey: "a".repeat(43),
+                      },
+                    }
                   : {}),
+              }),
+            );
+          } else if (record.kind === "save_agent_context") {
+            requestedContexts.push(record.payload);
+            serverTasks.push(
+              send("response", {
+                requestId: record.payload.requestId,
+                ok: record.payload.agentId === "mine",
+                code: "context_unavailable",
               }),
             );
           } else {
@@ -375,6 +442,25 @@ test(
             questionId: "question",
             actionId: "approve",
           });
+          if (roomId === "legacy") {
+            await assert.rejects(
+              session.saveAgentContext("mine"),
+              /participant_controls_unsupported/,
+            );
+          } else {
+            await session.saveAgentContext("mine");
+            await assert.rejects(
+              session.saveAgentContext("other"),
+              /context_unavailable/,
+            );
+          }
+          assert.deepEqual(
+            requestedContexts.map(({ requestId, ...payload }) => {
+              assert.equal(typeof requestId, "string");
+              return payload;
+            }),
+            [{ agentId: "mine" }, { agentId: "other" }],
+          );
         } finally {
           session.close();
         }

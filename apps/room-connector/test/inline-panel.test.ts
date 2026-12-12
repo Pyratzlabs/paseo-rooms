@@ -75,6 +75,7 @@ test("the paired tab gets only picker fields and closes without a local panel", 
   assert.deepEqual(
     await panel({ type: "sessions", query: "disk", cursor: "30" }),
     {
+      canReturnContext: true,
       sessions: [row],
       nextCursor: "60",
     },
@@ -113,6 +114,7 @@ test("the paired owner picks a session, reviews manual drafts and can retry auto
   let host!: AgentChannelHandlers;
   const released: [string, string | undefined][] = [];
   const asks: string[] = [];
+  const saved: string[] = [];
   const bridge = new RoomBridge({
     inline(actions) {
       panel = inlinePanel(actions, join);
@@ -128,6 +130,9 @@ test("the paired owner picks a session, reviews manual drafts and can retry auto
         assert.equal(key, "chosen");
         return {
           title: "private session title",
+          async saveContext(text) {
+            saved.push(text);
+          },
           async ask(text, _signal, automatic) {
             asks.push(text);
             if (automatic)
@@ -179,7 +184,7 @@ test("the paired owner picks a session, reviews manual drafts and can retry auto
     { agentName: "a\nb" },
   ])
     await assert.rejects(panel({ ...choice, ...override }));
-  const paired = await panel(choice);
+  const paired = await panel({ ...choice, returnContext: true });
   assert.ok("status" in paired);
   assert.equal(paired.status, "pending");
   assert.equal(paired.pairingCode, "012345");
@@ -188,6 +193,14 @@ test("the paired owner picks a session, reviews manual drafts and can retry auto
   await assert.rejects(panel({ type: "sessions", query: "" }));
   await assert.rejects(panel({ type: "automatic", enabled: true }));
   host.approve();
+  assert.ok(host.saveContext);
+  await host.saveContext("Local context only");
+  assert.deepEqual(saved, ["Local context only"]);
+  assert.deepEqual(asks, []);
+  assert.doesNotMatch(
+    JSON.stringify(await panel({ type: "state" })),
+    /Local context only/,
+  );
   host.question("turn-1", "Which sessions are active?", "Sam");
   const state = async () => (await panel({ type: "state" })) as PanelState;
   const q = (await state()).questions[0];

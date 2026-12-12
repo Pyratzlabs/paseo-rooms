@@ -38,8 +38,9 @@ server.on("connection", (ws, req) => {
       agentInfo: async () => null,
       fetchFullHistory: async () => [],
       listRoomQuestions: async () => [],
+      reply: async () => "Isolated reply",
       subscribeAgent: async () => () => {},
-      sendToAgent: async () => {
+      postToRoom: async () => {
         throw new Error("unexpected private agent input");
       },
     },

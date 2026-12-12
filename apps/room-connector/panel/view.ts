@@ -658,9 +658,11 @@ export const script = String.raw`
     el("invite-help").textContent = "In the room tab, open Bring my agent → ChatGPT and select “Copy my agent invitation”. Paste it only here.";
     el("chat-code").hidden = true;
     el("auto-choice").hidden = true;
-    el("consent-label").textContent = "I’ll review replies before sharing. Forwarded messages, recent room context and drafts stay in my original chat.";
+    el("consent-label").textContent = "I’ll review replies before sharing. When the host ends the room, relevant discussion returns to this chat.";
     const destination = lastState.destination;
     if (destination) {
+      el("quick-help").textContent += " When the host ends the room, relevant discussion returns to this chat." +
+        (destination.provider === "claude" ? " Joining lets Rooms add a temporary Claude Code user hook. It runs on prompts across your chats, delivers only to this chat on your next prompt, then removes itself. You may need to reopen this chat." : "");
       el("destination").hidden = false;
       el("destination").textContent = destination.room + " · " + destination.ownerName;
       el("sessions").ariaLabel = providerName() + " sessions";
@@ -851,7 +853,7 @@ export const script = String.raw`
     }
     if (lastState?.destination) {
       void perform(el("join"), () => send("connect", {
-        sessionKey, agentName: el("agent-name").value, consent: true, automatic: el("quick-auto").checked,
+        sessionKey, agentName: el("agent-name").value, consent: true, returnContext: true, automatic: el("quick-auto").checked,
       }));
       return;
     }
@@ -885,6 +887,7 @@ export const script = String.raw`
           ownerName: el("owner-name").value,
           agentName: el("agent-name").value,
           consent: true,
+          ...(live && {returnContext: true}),
           ...(live ? {sessionKey} : {
             automatic: el("auto").checked,
             approvedBrief: el("auto").checked && !el("follow-file").checked ? el("brief").value : "",

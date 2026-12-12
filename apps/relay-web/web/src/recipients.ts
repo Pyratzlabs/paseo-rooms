@@ -51,12 +51,12 @@ export function roomRecipients(
       name: p.name,
       kind: "person",
       detail:
-        p.role === "host"
-          ? data.conversation
-            ? "Person · Notify host"
-            : "Person · Notify only"
-          : p.id === selfId
-            ? "You"
+        p.id === selfId
+          ? "You"
+          : p.role === "host"
+            ? data.conversation
+              ? "Person · Notify host"
+              : "Person · Notify only"
             : "Person",
     })),
     {

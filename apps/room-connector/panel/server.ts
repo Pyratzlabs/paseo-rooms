@@ -21,6 +21,7 @@ export interface PanelQuestion {
 }
 
 export interface SessionPage {
+  canReturnContext?: boolean;
   sessions: {
     key: string;
     title: string;
@@ -64,6 +65,7 @@ export interface PanelActions {
     agentName: string;
     ownerName: string;
     sessionKey?: string;
+    returnContext?: boolean;
     automatic?: boolean;
     approvedBrief?: string;
     followSource?: boolean;
@@ -266,6 +268,8 @@ export async function startApprovalPanel(
               if (
                 actions.state().status !== "idle" ||
                 input.consent !== true ||
+                (input.returnContext !== undefined &&
+                  input.returnContext !== true) ||
                 typeof input.automatic !== "boolean" ||
                 Object.keys(input).some(
                   (key) =>
@@ -273,6 +277,7 @@ export async function startApprovalPanel(
                       "agentName",
                       "sessionKey",
                       "consent",
+                      "returnContext",
                       "automatic",
                     ].includes(key),
                 )
@@ -287,6 +292,7 @@ export async function startApprovalPanel(
                 ownerName: destination.ownerName,
                 agentName: text(input.agentName, 40).trim(),
                 sessionKey: text(input.sessionKey, 128),
+                ...(input.returnContext === true && { returnContext: true }),
                 automatic: input.automatic,
               });
               break;
@@ -330,6 +336,8 @@ export async function startApprovalPanel(
               ownerName,
               agentName,
               ...(sessionKey ? { sessionKey } : {}),
+              ...(live &&
+                input.returnContext === true && { returnContext: true }),
               approvedBrief,
               followSource,
               useModel:

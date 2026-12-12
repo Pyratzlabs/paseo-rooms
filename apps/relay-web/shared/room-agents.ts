@@ -52,7 +52,10 @@ export interface RoomAgentExchange {
 export type OwnedRoomAgent = Pick<
   RoomAgentRegistration,
   "id" | "name" | "status"
->;
+> & {
+  canSaveContext?: boolean;
+  contextSaved?: boolean;
+};
 export const validParticipantSecret = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
@@ -145,6 +148,10 @@ export function isRoomAgentCollaboration(
             isObject(a) &&
             validId(a.id) &&
             shortName(a.name) &&
+            (a.canSaveContext === undefined ||
+              typeof a.canSaveContext === "boolean") &&
+            (a.contextSaved === undefined ||
+              typeof a.contextSaved === "boolean") &&
             (a.status === "pending" || a.status === "approved"),
         ))) &&
     value.agents.length <= 4 &&

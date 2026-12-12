@@ -28,6 +28,7 @@ export interface SecureRoom {
   token: string;
   agentId: string;
   label: string;
+  hostName?: string;
   description?: string;
   createdAt: string;
   protocol: 2;
@@ -51,6 +52,7 @@ export interface RoomSummary {
   token: string;
   agentId: string;
   label: string;
+  hostName?: string;
   description?: string;
   createdAt: string;
   protocol: 1 | 2;
@@ -102,6 +104,7 @@ export function createRoom(
   options: {
     relayOrigin?: string;
     protectedRoute?: boolean;
+    hostName?: string;
     description?: string;
   } = {},
 ): SecureRoom {
@@ -116,6 +119,7 @@ export function createRoom(
     ownershipSecret,
     agentId,
     label,
+    hostName: options.hostName,
     description: options.description,
     createdAt: new Date().toISOString(),
     protocol: 2,
@@ -164,6 +168,7 @@ export function summarizeRoom(room: AnyRoom): RoomSummary {
     token: room.token,
     agentId: room.agentId,
     label: room.label,
+    ...(isSecureRoom(room) && room.hostName ? { hostName: room.hostName } : {}),
     ...(isSecureRoom(room) && room.description
       ? { description: room.description }
       : {}),

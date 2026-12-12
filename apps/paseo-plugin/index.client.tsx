@@ -3,8 +3,10 @@ import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { BringAgentScreen } from "./consultation-screen.client";
 import { SharePanel } from "./main.client";
+import { registerRoomTranscript } from "./room-transcript.client";
 
 export default function contribute(plugin: PluginClientContext): PluginCleanup {
+  registerRoomTranscript(plugin);
   plugin.addAgentPanel({
     id: "share-session",
     title: "Share session",

@@ -1,3 +1,5 @@
+import { ROOM_NAME_LIMIT } from "../shared/room-details.js";
+
 export interface RoomParticipant {
   id: string;
   name: string;
@@ -5,15 +7,13 @@ export interface RoomParticipant {
   typing?: boolean;
 }
 
-const host: RoomParticipant = { id: "host", name: "Host", role: "host" };
-
 /** Keep public display names short and unable to imitate timeline markup. */
 export function sanitizeParticipantName(raw: unknown): string | null {
   if (typeof raw !== "string" || /[\n\r]/.test(raw)) return null;
   const name = raw
     .replace(/[\[\]]/g, "")
     .trim()
-    .slice(0, 40);
+    .slice(0, ROOM_NAME_LIMIT);
   return name.length > 0 ? name : null;
 }
 
@@ -33,15 +33,22 @@ export class RoomPresence<Socket extends object> {
   private nextId = 1;
   private participants = new Map<Socket, RoomParticipant>();
 
-  join(socket: Socket, rawName: unknown, memberId?: string): boolean {
+  constructor(private readonly hostName = "Host") {}
+
+  join(
+    socket: Socket,
+    rawName: unknown,
+    memberId?: string,
+    asHost = false,
+  ): boolean {
     const name = sanitizeParticipantName(rawName);
     if (!name) return false;
     const existing = this.participants.get(socket);
     if (existing) return false;
     this.participants.set(socket, {
-      id: memberId ?? `participant-${this.nextId++}`,
+      id: asHost ? "host" : (memberId ?? `participant-${this.nextId++}`),
       name,
-      role: "collaborator",
+      role: asHost ? "host" : "collaborator",
     });
     return true;
   }
@@ -68,9 +75,10 @@ export class RoomPresence<Socket extends object> {
 
   list(): RoomParticipant[] {
     const unique = new Map<string, RoomParticipant>();
+    unique.set("host", { id: "host", name: this.hostName, role: "host" });
     for (const p of this.participants.values()) {
       if (!unique.get(p.id)?.typing) unique.set(p.id, { ...p });
     }
-    return [host, ...unique.values()];
+    return [...unique.values()];
   }
 }

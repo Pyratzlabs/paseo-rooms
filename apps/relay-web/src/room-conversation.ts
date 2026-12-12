@@ -1,7 +1,10 @@
 import { unref } from "./room-timers.js";
 import { randomUUID } from "node:crypto";
 import timers from "node:timers";
-import type { ConversationHost } from "./conversation-host.js";
+import {
+  HOST_REPLY_FAILED,
+  type ConversationHost,
+} from "./conversation-host.js";
 import {
   MAX_AGENT_ANSWER,
   type RoomAgent,
@@ -31,6 +34,8 @@ type Turn = {
   sender: Speaker;
   fromAgent: boolean;
   text: string;
+  // Recipients of this specific message, distinct from the full roster.
+  alsoAsked?: string[];
   // Only an explicit agent request gets an answer returned to its author.
   returnTo?: Speaker;
   offered?: RoomAgent[];
@@ -108,7 +113,11 @@ export class RoomConversations {
     const sender = thread.hostInitiated
       ? HOST
       : { id: thread.authorId, name: thread.author };
-    for (const target of thread.hostInitiated ? targets : [HOST, ...targets])
+    if (!thread.hostInitiated)
+      this.queue(conversation, sender, HOST, thread.message, false, {
+        alsoAsked: targets.map((target) => target.name),
+      });
+    for (const target of targets)
       this.queue(conversation, sender, target, thread.message, false);
   }
 
@@ -118,14 +127,17 @@ export class RoomConversations {
     target: RoomAgent,
     text: string,
     fromAgent: boolean,
-    returnTo?: Speaker,
+    options: Pick<Turn, "returnTo" | "alsoAsked"> = {},
   ) {
     const entry: RoomAgentExchange = {
       id: randomUUID(),
       discussionId: conversation.thread.id,
       agentId: target.id,
       agentName: target.name,
-      ownerName: target.ownerName,
+      ownerName:
+        target === HOST
+          ? this.room.people()[0] || HOST.ownerName
+          : target.ownerName,
       askedBy: sender.name,
       // The public text is already in the thread or in a preceding reply.
       question: text.slice(0, 160),
@@ -143,7 +155,7 @@ export class RoomConversations {
       sender,
       text,
       fromAgent,
-      returnTo,
+      ...options,
     });
     if (!waitingForSpace) this.room.history().push(entry);
     this.pump();
@@ -196,7 +208,14 @@ export class RoomConversations {
         if (host) {
           void conversation
             .host(
-              { text, speaker: sender.name, fromAgent, context, peers },
+              {
+                text,
+                speaker: sender.name,
+                fromAgent,
+                context,
+                peers,
+                ...(turn.alsoAsked?.length && { alsoAsked: turn.alsoAsked }),
+              },
               conversation.controller.signal,
             )
             .then(
@@ -234,24 +253,24 @@ export class RoomConversations {
 
   // Use only messages intentionally shared in agent chat in this room.
   // Never send the native Paseo timeline, people-only posts or private drafts.
-  private context(turn: Turn) {
+  context(turn?: Turn) {
     const lines: string[] = [];
     for (const t of this.room.threads()) {
       if (!t.conversation) continue;
-      if (t !== turn.conversation.thread || turn.fromAgent)
+      if (t !== turn?.conversation.thread || turn.fromAgent)
         lines.push(JSON.stringify({ speaker: t.author, text: t.message }));
       for (const e of this.room.history()) {
         if (
           e.discussionId !== t.id ||
           !e.answer ||
-          (t === turn.conversation.thread &&
+          (t === turn?.conversation.thread &&
             e.agentId === turn.sender.id &&
             e.answer === turn.text)
         )
           continue;
         lines.push(JSON.stringify({ speaker: e.agentName, text: e.answer }));
       }
-      if (t === turn.conversation.thread) break;
+      if (t === turn?.conversation.thread) break;
     }
     const result: string[] = [];
     let remaining = 8000;
@@ -290,9 +309,7 @@ export class RoomConversations {
     const index = history.indexOf(entry);
     if (index >= 0) history.splice(index, 1);
     entry.status = answer || failed ? "answered" : "closed";
-    if (failed)
-      entry.answer =
-        "Host agent couldn’t complete this reply. You can continue the conversation here.";
+    if (failed) entry.answer = HOST_REPLY_FAILED;
     else if (answer) entry.answer = answer;
     history.push(entry);
     if (!host) this.room.released(entry);
@@ -327,35 +344,26 @@ export class RoomConversations {
           )
         : undefined;
       const requestingHost = named?.id === HOST.id;
-      // The host hears every released guest message, including a request
-      // aimed at a different guest. Never call it twice for a direct address.
-      if (!host)
-        this.queue(
-          conversation,
-          sender,
-          HOST,
-          answer,
-          true,
-          requestingHost ? sender : undefined,
-        );
       const next =
         named ||
         (!address.startsWith("@") &&
           turn.returnTo &&
           eligible.find((a) => a.id === turn.returnTo!.id));
+      // The host hears every released guest message, including a request
+      // aimed at a different guest. Never call it twice for a direct address.
+      if (!host)
+        this.queue(conversation, sender, HOST, answer, true, {
+          returnTo: requestingHost ? sender : undefined,
+          alsoAsked: next && next.id !== HOST.id ? [next.name] : undefined,
+        });
       if (next && next.id !== HOST.id) {
         const key = JSON.stringify([sender.id, next.id, nameKey(answer)]);
         // Break actual feedback loops without a turn count or wall-clock cutoff.
         if (!conversation.sent.has(key)) {
           conversation.sent.add(key);
-          this.queue(
-            conversation,
-            sender,
-            next,
-            answer,
-            true,
-            named && !host ? sender : undefined,
-          );
+          this.queue(conversation, sender, next, answer, true, {
+            returnTo: named && !host ? sender : undefined,
+          });
         }
       }
     }

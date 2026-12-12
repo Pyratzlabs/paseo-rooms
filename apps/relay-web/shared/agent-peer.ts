@@ -5,6 +5,7 @@ import {
   validParticipantSecret,
 } from "./room-agents.js";
 import { ROOM_REVOKED } from "./room-protocol.js";
+import { GuestRecap, validGuestQuotes } from "./guest-recap.js";
 
 type ReleaseReceipt = "accepted" | "rejected" | "unconfirmed";
 type AgentInvitation = { secret: string; ownerKey?: string };
@@ -25,6 +26,8 @@ export interface AgentChannelHandlers {
   cancel(id: string): void;
   enableActivity?(report: ReportActivity): void;
   reconnecting?(value: boolean): void;
+  /** The owner chose the destination on this device before connecting. */
+  saveContext?(text: string): Promise<void>;
   disconnect(): void;
 }
 
@@ -52,6 +55,8 @@ export function createAgentPeer(
 ) {
   let ticket: { id: string; key: string } | undefined;
   let approved = false;
+  // Keep the last received context across retries on this same binding.
+  let recap: GuestRecap | undefined;
   let stopped = false;
   let activeQuestion: string | undefined;
   let outgoing:
@@ -88,6 +93,8 @@ export function createAgentPeer(
     let channel: Channel | undefined;
     let session = "";
     let agentId = "";
+    let returnContext = false;
+    let saving = false;
     let received = 0;
     let sent = 0;
     const seen = new Set<string>();
@@ -213,6 +220,13 @@ export function createAgentPeer(
             throw new Error();
           session = r.sessionId;
           agentId = p.agentId;
+          if (handlers.saveContext && p.returnContext === true) {
+            returnContext = true;
+            recap ??= new GuestRecap(
+              p.roomLabel.slice(0, 200),
+              handlers.saveContext,
+            );
+          }
           clearTimeout(deadline);
           // Both ends must opt in on this transport. Older hosts disconnect
           // on unknown messages, and a previous socket must never report.
@@ -258,7 +272,56 @@ export function createAgentPeer(
           handlers.reconnecting?.(false);
         } else if (r.kind === ROOM_REVOKED) {
           ticket = undefined;
-          finish();
+          // A genuine terminal record is different from network loss,
+          // withdrawal of an individual agent or an owner's deliberate exit.
+          if (approved && recap && returnContext) {
+            clear();
+            controller.abort();
+            void recap
+              .deliver()
+              .catch(() => {
+                console.error(
+                  "Paseo Rooms could not save the final recap to the original chat.",
+                );
+              })
+              .finally(finish);
+          } else finish();
+        } else if (
+          approved &&
+          returnContext &&
+          recap &&
+          r.kind === "agent_context" &&
+          validGuestQuotes(p.quotes)
+        ) {
+          recap.add(p.quotes);
+        } else if (
+          approved &&
+          returnContext &&
+          recap &&
+          r.kind === "agent_save_context" &&
+          validId(p.requestId)
+        ) {
+          const requestId = p.requestId;
+          if (saving) {
+            void send("agent_context_result", { requestId, ok: false }).catch(
+              lost,
+            );
+            return;
+          }
+          saving = true;
+          void recap
+            .deliver()
+            .then(
+              () => true,
+              () => false,
+            )
+            .then((ok) => {
+              saving = false;
+              if (!stopped && !controller.signal.aborted)
+                void send("agent_context_result", { requestId, ok }).catch(
+                  lost,
+                );
+            });
         } else if (ticket && r.kind === "agent_pong") {
           keepAlive();
         } else if (
@@ -330,6 +393,7 @@ export function createAgentPeer(
           capabilities: {
             agentResume: true,
             conversation: true,
+            ...(handlers.saveContext && { returnContext: true }),
             ...(handlers.enableActivity && { agentActivity: true }),
           },
           displayName: name,

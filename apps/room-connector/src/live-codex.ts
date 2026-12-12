@@ -1,12 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import type { SessionPage } from "../panel/server.js";
 import { withCodex, type CodexClient } from "./codex-rpc.js";
 import { roomPrompt, type RoomContext } from "./room-prompt.js";
+import { returnedContext } from "./returned-context.js";
+import { hostImage, hostInstructions, type HostImage } from "./host-input.js";
 
 export interface LiveSession {
   title: string;
+  saveContext?(text: string): Promise<void>;
   ask(
     question: string,
     signal: AbortSignal,
@@ -44,12 +50,13 @@ const options = {
 const code = () => randomBytes(18).toString("base64url");
 const titleFor = (s: z.infer<typeof session>) =>
   s.name?.trim() || "Untitled session";
-const busy = () => new Error("Wait for the selected session to finish.");
+const busyMessage = "Wait for the selected session to finish.";
+const busy = () => new Error(busyMessage);
 
 // Do not expose native IDs, paths, preview text or transcripts to the panel.
 // A room peer can never supply a session, a local path, or command arguments.
 export function liveCodex(run = withCodex): LiveCodex {
-  const keys = new Map<string, { id: string; title: string }>();
+  const keys = new Map<string, { id: string; title: string; cwd: string }>();
   let bound = false;
   return {
     async list(query, cursor, signal) {
@@ -70,7 +77,7 @@ export function liveCodex(run = withCodex): LiveCodex {
       const sessions = result.data.map((s) => {
         const key = code(),
           title = titleFor(s);
-        keys.set(key, { id: s.id, title });
+        keys.set(key, { id: s.id, title, cwd: s.cwd });
         if (keys.size > 3000) keys.delete(keys.keys().next().value!);
         return { key, title, project: basename(s.cwd), updatedAt: s.updatedAt };
       });
@@ -83,9 +90,10 @@ export function liveCodex(run = withCodex): LiveCodex {
       keys.clear();
       return {
         title: selected.title,
+        saveContext: (text) => saveCodexContext(run, selected, text),
         ask: (question, signal, automatic, room) =>
           run(AbortSignal.any([signal, AbortSignal.timeout(180000)]), (c) =>
-            draftReply(c, selected.id, question, automatic, room),
+            draftReply(c, selected.id, question, automatic, room, selected.cwd),
           ),
       };
     },
@@ -99,24 +107,26 @@ async function latest(c: CodexClient, threadId: string) {
     itemsView: "notLoaded",
     sortDirection: "desc",
   });
-  return z
+  const turn = z
     .object({
       data: z
-        .array(
-          z.object({ id: z.string().min(1), status: z.literal("completed") }),
-        )
+        .array(z.object({ id: z.string().min(1), status: z.string() }))
         .length(1),
     })
-    .parse(result).data[0].id;
+    .parse(result).data[0];
+  if (turn.status === "inProgress") throw new ActiveThread();
+  if (turn.status !== "completed") throw busy();
+  return turn.id;
+}
+
+class ActiveThread extends Error {
+  constructor() {
+    super(busyMessage);
+  }
 }
 
 // Never trust the picker snapshot for authorization, activity or permissions.
-// A fresh ephemeral fork sees recent context without writing into the private chat.
-export async function resumeIdle(
-  c: CodexClient,
-  threadId: string,
-  fork = false,
-) {
+async function checkThread(c: CodexClient, threadId: string, cwd?: string) {
   const { data } = page.parse(
     await c.request("thread/list", {
       ...options,
@@ -125,47 +135,123 @@ export async function resumeIdle(
     }),
   );
   const target = data[0];
-  if (
-    target?.id !== threadId ||
-    !["notLoaded", "idle"].includes(target.status.type)
-  )
+  if (target?.id !== threadId || (cwd !== undefined && target.cwd !== cwd))
     throw busy();
+  if (target.status.type === "active") throw new ActiveThread();
+  if (!["notLoaded", "idle"].includes(target.status.type)) throw busy();
   const last = await latest(c, threadId);
   const goal = z
     .object({ goal: z.object({ status: z.string() }).nullable() })
     .parse(await c.request("thread/goal/get", { threadId }));
   if (goal.goal && goal.goal.status !== "complete") throw busy();
+  return { last, overrides: await disableServers(c, target.cwd) };
+}
+
+async function disableServers(c: CodexClient, cwd: string) {
   const { config } = z
     .object({
       config: z.object({
         mcp_servers: z.record(z.string(), z.unknown().optional()).nullish(),
       }),
     })
-    .parse(
-      await c.request("config/read", { cwd: target.cwd, includeLayers: false }),
-    );
+    .parse(await c.request("config/read", { cwd, includeLayers: false }));
   const overrides: Record<string, boolean> = { "features.goals": false };
   for (const name of Object.keys(config.mcp_servers ?? {})) {
     if (!/^[a-zA-Z0-9_-]+$/.test(name))
       throw new Error("Unsupported server name.");
     overrides["mcp_servers." + name + ".enabled"] = false;
   }
-  const result = await c.request(fork ? "thread/fork" : "thread/resume", {
+  return overrides;
+}
+
+// Use a short-lived app server without changing the source access policy.
+// Only retry a positively identified busy thread, never an uncertain write.
+async function saveCodexContext(
+  run: typeof withCodex,
+  selected: { id: string; cwd: string },
+  text: string,
+) {
+  const content = [{ type: "output_text", text: returnedContext(text) }];
+  const signal = AbortSignal.timeout(13_000);
+  const threadId = selected.id;
+  for (let attempt = 0; ; ++attempt) {
+    try {
+      return await run(signal, async (c) => {
+        const { last, overrides } = await checkThread(
+          c,
+          threadId,
+          selected.cwd,
+        );
+        const resumed = await c.request("thread/resume", {
+          threadId,
+          excludeTurns: true,
+          config: overrides,
+        });
+        z.object({
+          thread: z.object({
+            id: z.literal(threadId),
+            cwd: z.literal(selected.cwd),
+            status: z.object({ type: z.literal("idle") }),
+            ephemeral: z.literal(false),
+            canAcceptDirectInput: z.literal(true),
+          }),
+        }).parse(resumed);
+        if ((await latest(c, threadId)) !== last) throw busy();
+        z.object({})
+          .strict()
+          .parse(
+            await c.request("thread/inject_items", {
+              threadId,
+              items: [{ type: "message", role: "assistant", content }],
+            }),
+          );
+      });
+    } catch (error) {
+      if (!(error instanceof ActiveThread) || attempt >= 4) throw error;
+      await wait(500 * 2 ** attempt, undefined, { signal });
+    }
+  }
+}
+
+// Every room request, including a manual retry from an older client, must
+// run in a disposable fork. Review mode controls publication only.
+async function forkIdle(c: CodexClient, threadId: string, cwd?: string) {
+  const { last, overrides } = await checkThread(c, threadId, cwd);
+  const fork = await isolatedThread(c, {
     threadId,
-    ...(fork ? { ephemeral: true, lastTurnId: last } : {}),
+    lastTurnId: last,
     excludeTurns: true,
+    config: overrides,
+  });
+  if ((await latest(c, threadId)) !== last) throw busy();
+  return { last, threadId: fork };
+}
+
+async function isolatedThread(
+  c: CodexClient,
+  options: {
+    threadId?: string;
+    cwd?: string;
+    config: object;
+    [key: string]: unknown;
+  },
+) {
+  const { threadId, cwd } = options;
+  const result = await c.request(threadId ? "thread/fork" : "thread/start", {
+    ...options,
+    ephemeral: true,
     sandbox: "read-only",
     approvalPolicy: "never",
     approvalsReviewer: "user",
-    config: overrides,
   });
   const { thread } = z
     .object({
       thread: z.object({
-        id: fork ? z.string().uuid() : z.literal(threadId),
-        ephemeral: fork ? z.literal(true) : z.boolean().optional(),
-        forkedFromId: fork ? z.literal(threadId) : z.string().nullish(),
-        path: fork ? z.null().optional() : z.string().nullish(),
+        id: z.string().uuid(),
+        ephemeral: z.literal(true),
+        forkedFromId: threadId ? z.literal(threadId) : z.null().optional(),
+        cwd: cwd ? z.literal(cwd) : z.string().optional(),
+        path: z.null().optional(),
         status: z.object({ type: z.literal("idle") }),
         canAcceptDirectInput: z.literal(true),
       }),
@@ -177,7 +263,7 @@ export async function resumeIdle(
       approvalsReviewer: z.literal("user"),
     })
     .parse(result);
-  if (fork && thread.id === threadId) throw busy();
+  if (thread.id === threadId) throw busy();
   z.object({
     data: z.array(z.object({ runtimeStatus: z.literal("disabled") })),
     nextCursor: z.null().optional(),
@@ -188,8 +274,41 @@ export async function resumeIdle(
       limit: 100,
     }),
   );
-  if ((await latest(c, threadId)) !== last) throw busy();
-  return { last, threadId: thread.id };
+  return thread.id;
+}
+
+export async function hostCodexReply(
+  prompt: string,
+  signal: AbortSignal,
+  images?: HostImage[],
+) {
+  signal.throwIfAborted();
+  const image = hostImage(images);
+  const url = image && "data:" + image.mimeType + ";base64," + image.data;
+  const cwd = await mkdtemp(join(await realpath(tmpdir()), "paseo-host-"));
+  try {
+    return await withCodex(
+      AbortSignal.any([signal, AbortSignal.timeout(180000)]),
+      async (c) => {
+        const threadId = await isolatedThread(c, {
+          cwd,
+          dynamicTools: [],
+          environments: [],
+          baseInstructions: hostInstructions,
+          developerInstructions: hostInstructions,
+          config: {
+            ...(await disableServers(c, cwd)),
+            project_doc_max_bytes: 0,
+            "features.skip_host_skill_discovery": true,
+          },
+        });
+        return reply(c, threadId, prompt, undefined, url);
+      },
+      cwd,
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 }
 
 const turn = z.object({
@@ -224,19 +343,29 @@ export async function draftReply(
   question: string,
   automatic?: boolean,
   room?: RoomContext,
+  cwd?: string,
 ) {
-  const { last, threadId } = await resumeIdle(
-    c,
-    sourceId,
-    automatic !== undefined,
-  );
-  const clientUserMessageId = randomUUID();
+  const { last, threadId } = await forkIdle(c, sourceId, cwd);
   const text = roomPrompt(question, automatic, room);
+  return reply(c, threadId, text, last);
+}
+
+async function reply(
+  c: CodexClient,
+  threadId: string,
+  text: string,
+  last?: string,
+  imageUrl?: string,
+) {
+  const clientUserMessageId = randomUUID();
   const started = z.object({ turn }).parse(
     await c.request("turn/start", {
       threadId,
       clientUserMessageId,
-      input: [{ type: "text", text, text_elements: [] }],
+      input: [
+        { type: "text", text, text_elements: [] },
+        ...(imageUrl ? [{ type: "image", url: imageUrl }] : []),
+      ],
       environments: [],
       approvalPolicy: "never",
       sandboxPolicy: { type: "readOnly", networkAccess: false },
@@ -290,9 +419,16 @@ export async function draftReply(
       throw new Error("This question requires tools.");
     if (msg.method !== "item/completed") continue;
     if (entry.type === "userMessage") {
-      const message = z
-        .array(z.object({ type: z.literal("text"), text: z.literal(text) }))
-        .length(1);
+      const prompt = z.object({
+        type: z.literal("text"),
+        text: z.literal(text),
+      });
+      const message = imageUrl
+        ? z.tuple([
+            prompt,
+            z.object({ type: z.literal("image"), url: z.literal(imageUrl) }),
+          ])
+        : z.tuple([prompt]);
       if (
         entry.clientId !== clientUserMessageId ||
         !message.safeParse(entry.content).success

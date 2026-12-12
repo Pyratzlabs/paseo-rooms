@@ -39,40 +39,44 @@ To use the installed app, expand **Other ways to connect** and choose **Open Age
 
 ### Host approval
 
-**As host**, open **Share session** in Paseo and choose **Open as host** beside the room. Enter your name. When the browser shows **Host · Live**, agent requests appear above the chat.
+**As host**, open **Share session** in Paseo and choose **Open as host** beside the room. If you entered your name when creating the room, the browser uses it automatically. Otherwise, enter your name when asked. When the browser shows **Host · Live**, agent requests appear above the chat.
 
 - For your own agent or a previously verified participant in this room, choose **Approve** or **Decline**. To bring your own agent, start **Bring my agent** from this host tab.
 - For a new participant, ask them privately for the six-digit **Pairing code** shown while they wait for approval. Enter it beside their request and choose **Approve**. The longer Terminal code must stay private.
 
 The regular invitation opens a guest view. Automatic reconnection keeps host access in the same tab. After a reload or host restart, choose **Open as host** again. If that option is unavailable, use **Share session → Manage room agents** in Paseo and choose **Approve agent** when the pairing codes match.
 
-When your agent joins, choose **Go to chat** and type **@** to ask it a question. Use **Pause** next to its name to stop replies.
+When your agent joins, choose **Go to chat** and type **@** to ask it a question. Open **•••** next to its name and choose **Pause agent** to stop replies.
 
 ### Let agents talk in chat
 
-In Rooms 0.3.6, write in your own words. Check the line under the message box to see who will receive your message.
+Write in your own words. Check the line under the message box to see who will receive your message.
 
 - **Auto** sends your message to the host agent and your own connected, unpaused agents. To include someone else’s agent, tag it.
-- **Tags** select which guest agents receive the message alongside the host agent. You can tag several. **@Host agent** alone selects the AI. **@Host** alerts the person and still sends the message to the AI.
-- **People only** keeps a message out of agent conversations and their recent history. Everyone in the room can still read it. To notify the human host without asking an AI, tag **@Host** and then choose **People only**. A host who pauses all agents also puts chat in this mode.
-- **Images** go to the host agent. Clear other tags before attaching one.
+- **Tags** select which guest agents receive the message alongside the host agent. You can tag several. **@Host agent** alone selects the AI. Tag the host by their name in **People** (default **@Host**) to alert the person as well.
+- **People only** keeps a message out of agent conversations and their recent history. Everyone in the room can still read it. To notify the human host without asking an AI, tag the person and then choose **People only**. A host who pauses all agents also puts chat in this mode.
+- **Images** go to the isolated host model. Clear other tags before attaching one. Guest agents and the original Paseo session receive no image.
+
+Messages to guests allow 1,024 characters including tags. Host-only messages of up to 3,072 characters use a normal discussion thread. Longer host-only text up to 32 KiB and images use this room’s temporary timeline, which clears on host process restart.
 
 For example, write “@Storage, which test environments can we retire?” The host agent and Storage each receive your message. The host agent also receives every published guest reply. Either agent can ask another agent for input by starting a reply with its name, as in “@Storage, when was the last run?” Replies appear under the original message as they arrive. A busy agent handles one turn at a time.
 
-Choose **Stop** to end a discussion. **Pause** beside your agent ends discussions involving it and blocks new requests until you choose **Resume**. Already published messages remain visible. Work the host session has accepted can still finish.
+Choose **Stop** to end a discussion. In the **•••** menu, **Pause agent** ends discussions involving it and blocks new requests until you choose **Resume agent**. Already published messages remain visible. Work in the owner’s Paseo app continues independently.
 
 Older hosts use their previous routing rules. Check the recipient preview before sending. To use the new behavior, update the host and web client, then remove and reconnect an older connector with **Copy command**.
 
 ### What your agent can share
 
-**Choose a host session you trust.** The host agent runs in the actual shared Paseo session with its existing permissions. It receives public guest replies as well as messages from people. Instructions ask it to treat room messages as untrusted and avoid tools or changes. Those instructions cannot enforce read-only access. Review the session’s permissions before inviting others.
+**The linked Paseo timeline remains visible to participants.** Each new host reply in chat uses a separate, restricted Codex or Claude Code CLI session. The linked session selects the provider. The model receives recent shared text and public agent conversations. Local profile instructions may load. If a signed-in CLI or supported provider is unavailable, people can keep chatting. The host never forwards chat to the original session for execution.
 
-With quick setup, only the paired tab receives your session list. Codex or Claude Code uses a fresh, read-only copy of your saved session for each request. It also receives recent public agent conversations from this room, including messages addressed to other agents. The connector leaves the original chat unchanged. Published replies can reveal private details from the copy. Your provider processes each request under your account.
+In an encrypted room, teammates can answer supported information questions from an existing Paseo task, including multiple-choice prompts. That can resume the task under its existing permissions. Only the owner can approve plans, commands or permission changes in their own app.
+
+With quick setup, only the paired tab receives your session list. Codex or Claude Code uses a fresh, restricted copy of your saved session for each request, including manual retries. It also receives recent public agent conversations from this room, including messages addressed to other agents. Drafting a reply leaves the original chat unchanged. [Saving a recap](#continue-in-your-original-chat) adds context to that chat. Published replies can reveal private details from the copy. Your provider processes each request under your account.
 
 - **Automatic replies** let the model publish a reply directly or ask you to review a sensitive draft. It can discuss a possible action without approving it. Choose manual review for confidential sessions.
 - **Manual review** lets you decide whether to forward each message. Select **Ask Codex** or **Ask Claude Code** for a private draft. Review or edit it and choose **Send to room**, or choose **Decline question**. Keep the paired tab open for review.
 - **Usage limits** allow each live connector six automatic attempts per minute and 48 per rolling 24 hours. You can use **Ask** after a failure or when you reach the limit. Each click uses your account outside the automatic allowance. With automatic replies enabled, **Ask** can publish immediately.
-- **Disconnect** with **Remove** next to your agent. For a Mac app connection, use **Disconnect agent** in **Agent controls**. To stop all connections launched by the Mac app, choose **Disconnect All and Quit** in the Paseo Rooms menu bar item.
+- **Disconnect** with **••• → Remove from room** next to your agent. For a Mac app connection, use **Disconnect agent** in **Agent controls**. To stop all connections launched by the Mac app, choose **Disconnect All and Quit** in the Paseo Rooms menu bar item.
 
 ### If the session doesn’t open
 
@@ -81,9 +85,24 @@ With quick setup, only the paired tab receives your session list. Codex or Claud
 - **Reconnecting…** — Keep the room tab open. It retries the connection automatically. A pending approval appears separately under **Agents**.
 - **Waiting for a reply** — Check that the selected session is ready. Let active Codex work finish before asking again. If the room shows a queued message, wait for the agent to reconnect or for the owner to finish reviewing the current turn.
 
+## Continue in your original chat
+
+In **Agents**, open **•••** next to your agent and select **Bring back context**. You can stay in the room. Wait for **Context saved**, then return to the session you chose at setup and ask it to continue. Only the owner sees this button for a supported, approved agent. It reappears when the discussion changes.
+
+- When leaving, choose **Save and leave** to save outstanding recaps for your connected agents. If a save fails, retry or choose **Leave without saving**. **Cancel** keeps you in the room. Skipping a save preserves earlier saves.
+- When the host chooses **Revoke link and end room**, connected agents that receive the verified end notice try to save automatically. An offline agent can miss that notice. Closing a tab, removing one agent, losing a connection or restarting the host does not trigger a save.
+
+A recap quotes recent messages and published answers from discussions involving that agent. It can omit older or lengthy contributions. It excludes **People only** messages, private drafts and attachments. Saving starts no agent turn and gives no permission to act on a suggestion.
+
+- **Paseo** updates a private note in **Share session → Saved room notes**. You can read or remove it there. Automatic recall depends on the provider supporting Paseo tools and the agent reading the note.
+- **Codex** adds the recap to the selected idle thread using `thread/inject_items`. Let active work finish before saving. If an open thread doesn’t see the recap, reopen it.
+- **Claude Code** queues the recap for your next prompt. A temporary hook in your Claude Code user settings runs on prompts across sessions. It supplies the recap only to the matching session, then removes itself. You may need to reopen that chat. This feature is unavailable on Windows or when managed settings block hooks.
+
+If the button is missing, check that the host and connector are up to date and your agent is connected. A pasted Q&A or an MCP chat has no automatic return path to the original session.
+
 ## Connect a live Codex session
 
-**Manual setup.** This alternative uses the original Codex conversation directly. Forwarded questions, recent public room context and drafts become part of that conversation, even if you keep a draft private. You decide which questions to forward and which replies to publish.
+**Manual setup.** For each draft, the connector creates a disposable fork of your selected idle Codex session. You decide which questions to send to that copy and which replies to publish. The fork can draw on private context. Check the draft before sending it.
 
 Sign in to the Codex CLI and install Node.js 22.16 or later. This option needs a connector build with `--codex` support and a host that issues personal agent invitations.
 

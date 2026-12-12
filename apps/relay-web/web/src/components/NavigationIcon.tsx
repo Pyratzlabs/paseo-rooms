@@ -1,4 +1,11 @@
 const paths = {
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  saveContext: "M12 3v12m-5-5 5 5 5-5M4 20h16",
+  pause: "M6 4h3v16H6zM15 4h3v16h-3z",
+  resume: "M6 4l13 8-13 8z",
+  removeAgent:
+    "M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M9.5 10a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7ZM16 11h6",
+  done: "M4 12l5 5L20 6",
   menu: "M3 5h18M3 12h18M3 19h18",
   close: "M5 5l14 14M19 5 5 19",
   chevron: "m15 6-6 6 6 6",

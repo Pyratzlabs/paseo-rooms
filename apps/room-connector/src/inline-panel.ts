@@ -32,6 +32,7 @@ const request = z.union([
         /^[^\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+$/u,
       ),
       automatic: z.boolean(),
+      returnContext: z.literal(true).optional(),
       consent: z.literal(true),
     })
     .strict(),
@@ -119,6 +120,7 @@ export function inlinePanel(actions: PanelActions, join: RoomJoin) {
           const page = await actions.sessions(command.query, command.cursor);
           if (actions.state().status !== "idle") throw new Error();
           return {
+            canReturnContext: true,
             sessions: page.sessions.map(
               ({ key, title, project, updatedAt }) => ({
                 key,
@@ -140,6 +142,7 @@ export function inlinePanel(actions: PanelActions, join: RoomJoin) {
             sessionKey: command.sessionKey,
             agentName: command.agentName.trim(),
             automatic: command.automatic,
+            ...(command.returnContext && { returnContext: true }),
           });
           break;
         case "automatic":

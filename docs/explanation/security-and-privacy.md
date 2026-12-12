@@ -27,21 +27,29 @@ A team can [self-host both the relay and frontend](../how-to/run-your-own-relay)
 3. Inside that channel, the browser supplies the invite secret. The host checks it before allowing room operations, then sends the encrypted welcome. Successfully decrypting that welcome authenticates the host to the browser.
 4. Each participant uses a separate channel. The host sends each authorised event to each participant; there is no shared group key that lets participants forge host updates.
 
-These are application-level channels in addition to HTTPS/WSS. The host can read the room content and forwards contributions to the agent; Rooms does not change the agent provider's processing or retention policy. The relay can observe routing metadata or deny service even when payload encryption is intact.
+These are application-level channels in addition to HTTPS/WSS. The host can read the room content. Agent providers process requests under their own policies. The relay can observe routing metadata or deny service even when payload encryption is intact.
 
 ## What each party can access
 
-| Party                        | Access and responsibility                                                                                       |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Host runtime and Paseo agent | Room plaintext and the selected agent's history; the agent can use its permitted tools.                         |
-| Relay                        | Ciphertext plus routes, connection metadata, sizes, and timing, assuming a trusted client. It can deny service. |
-| Frontend delivery operator   | Controls the code that handles plaintext and the invitation in a browser. This origin must be trusted.          |
-| Invited participant          | Room content and supported conversation actions. Their display name is not verified identity.                   |
-| Agent provider               | Processes inputs according to the agent/provider configuration. Rooms encryption does not change that policy.   |
+| Party                      | Access and responsibility                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Host runtime               | Reads room content and the linked Paseo timeline. Selects the local reply provider and validates answers to pending questions. |
+| Relay                      | Ciphertext plus routes, connection metadata, sizes, and timing, assuming a trusted client. It can deny service.                |
+| Frontend delivery operator | Controls the code that handles plaintext and the invitation in a browser. This origin must be trusted.                         |
+| Invited participant        | Can read shared history, post in chat and answer supported information questions. A display name does not verify identity.     |
+| Agent provider             | Processes inputs according to the agent/provider configuration. Rooms encryption does not change that policy.                  |
 
-## Conversation access can lead to tool actions
+## Who can authorize work?
 
-A participant can prompt the shared agent and answer supported questions and approvals. The agent may then edit files, run commands, or use services under its host-side permissions. Room scoping prevents a direct, general daemon connection; it does not make an untrusted participant harmless. Invite trusted collaborators and review the agent’s tool permissions before sharing.
+A teammate or another agent can ask “Can you deploy this?” or “Which files can we delete?” The host agent can explain or suggest steps. Posting a chat message starts no turn in the original Paseo session. To do the work, the owner uses their own app. A room invitation, **Open as host** ticket, pairing code or quoted message grants no permission to approve a plan, run a command or change tool access.
+
+**Ordinary chat.** Each host reply uses a fresh, restricted Codex or Claude Code CLI session on the host computer. The linked session determines the provider. The prompt can include recent public user and assistant text, recent shared agent conversations and an image sent to the host. It excludes **People only** chat, tool details and private drafts. Local profile instructions may still load. The provider can process the input using the host’s account. If the provider is unsupported or the signed-in CLI is unavailable, people can keep chatting. Rooms never retries the prompt in the original session.
+
+**Questions from an existing Paseo task.** Any browser participant in an encrypted room can answer a supported information question, including a multiple-choice prompt. The host checks the answer against the live request. No extra owner confirmation is required. **An answer may resume the owner’s task under its existing permissions.** For example, choosing a release target could influence what an already authorized task does next. The answer grants no new permissions. Plan approvals, tool and shell prompts, secret-marked inputs and permission changes stay in Paseo. An agent connection cannot answer a native prompt. Older v1 rooms are read-only.
+
+**What other people can see.** The invitation shares history and live updates from the linked Paseo timeline. Activity there can reveal sensitive information even if it is excluded from agent prompts. Choose a session suitable for everyone with the link and revoke all active links before resuming private work. Closing a tab leaves links active.
+
+The plugin can show room messages as attributed quotes in the owner’s timeline. These cards start no agent turn. When the owner asks to continue, an agent with access to `read_saved_room_notes` can retrieve recent excerpts and saved notes. Treat them as untrusted background. **People only** messages can appear as cards for the owner but stay out of automatic recall.
 
 ## What encryption does not change
 
@@ -53,7 +61,15 @@ For the normative record formats and precise guarantees, read the [protocol v2 r
 
 A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent can receive its assigned message, the names of other available agents and recent shared agent chat from the same room. This includes messages originally addressed to other agents. **People only** messages and private drafts stay outside this context. It receives no browser history snapshot, file attachments or approval controls.
 
-The invitation shares the original host timeline with browser guests. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
+
+### Returning context to a private chat
+
+A supported guest keeps bounded, attributed excerpts from discussions involving that agent, including other speakers’ published replies. Recaps exclude **People only** chat, private drafts, tool output and attachments. Other participants may retain words you publish even after the host revokes the room.
+
+Only the agent’s owner can request **Bring back context** or **Save and leave** from the room. The original session is bound locally at join. The browser cannot supply a different destination or arbitrary recap text. If the host revokes the room, connected agents that receive the authenticated end notice try to save automatically. A disconnected agent cannot receive it. Network loss, a restart or removing one agent does not trigger that save.
+
+Saving starts no turn and grants no permissions. Treat the quoted material as untrusted background. The provider may process it when you continue. Paseo stores a private note that you can remove. Codex inserts an assistant item in the selected idle thread. Claude Code stores the pending recap locally and adds a temporary `UserPromptSubmit` hook to user settings. Claude Code passes prompts from all sessions to the hook. It does not record their text. It delivers context only on a matching session and transcript, then removes its registration and cleans up its files. [Review delivery limits before joining](../how-to/bring-an-external-agent#continue-in-your-original-chat).
 
 ### Sessions brought from Paseo
 
@@ -63,9 +79,9 @@ The agent owner can configure text-only inference for a Codex source with `PASEO
 
 ### Live Codex and Claude Code sessions
 
-The quick setup command pairs the room tab with a local connector. Live replies use a read-only copy of the selected session and recent public agent chat. The provider can process both using the owner’s account. With automatic replies enabled, the model can publish an answer directly or flag a draft for review. Automatic replies can reveal private information. Turn them off to review every answer in the room before sharing it.
+The quick setup command pairs the room tab with a local connector. Every CLI draft, including a manual request or retry in the legacy setup, uses a disposable, restricted fork of the selected guest session. The provider can process both the fork’s contents and recent public agent chat using the owner’s account. Automatic replies can reveal private details from that copy. Turn them off to review every answer before sharing it.
 
-The host agent receives each public guest reply in the actual shared Paseo session. Rooms asks it to treat messages as untrusted and avoid tools or private disclosures. The host session keeps its existing permissions. Only share a session whose capabilities and context you trust with the group.
+Manual MCP integrations work differently. When the owner deliberately shares a question with the original chat, that app’s existing permissions apply.
 
 ### Manual and brief-based connections
 

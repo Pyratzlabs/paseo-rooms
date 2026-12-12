@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createPaseoClient,
   type PaseoAgentHandle,
+  type PaseoAgentPermissionResponse,
   type PaseoAgentTimelineEvent,
   type PaseoClient,
 } from "@getpaseo/client";
@@ -18,15 +19,10 @@ const PASEO_URL = process.env.PASEO_URL ?? "ws://127.0.0.1:6767/ws";
 const PASEO_PASSWORD = process.env.PASEO_PASSWORD;
 const QUESTION_RESPONSE_TIMEOUT_MS = 15_000;
 
-interface DispatchConnection {
-  connect(): Promise<void>;
-  close(): Promise<void>;
-}
-
 let client: PaseoClient | null = null;
 let connecting: Promise<PaseoClient> | null = null;
 const pendingConnections = new Map<PaseoClient, () => void>();
-const dispatchConnections = new Map<DispatchConnection, () => void>();
+const pendingAnswers = new Set<() => void>();
 let connectionEpoch = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryWake: (() => void) | null = null;
@@ -93,8 +89,8 @@ export async function closePaseoConnections(): Promise<void> {
   retryWake = null;
 
   const clientsToClose = new Set(pendingConnections.keys());
-  for (const cancel of dispatchConnections.values()) cancel();
-  dispatchConnections.clear();
+  for (const cancel of pendingAnswers) cancel();
+  pendingAnswers.clear();
   if (client) clientsToClose.add(client);
   for (const cancel of pendingConnections.values()) cancel();
   pendingConnections.clear();
@@ -235,75 +231,6 @@ export async function subscribeAgent(
   }
 }
 
-export async function sendToAgent(
-  agentId: string,
-  text: string,
-  options?: {
-    messageId: string;
-    images?: Array<{ data: string; mimeType: string }>;
-  },
-  signal?: AbortSignal,
-): Promise<void> {
-  if (signal) {
-    await withIsolatedConnection(
-      signal,
-      () => createPaseoClient({
-        url: PASEO_URL,
-        password: PASEO_PASSWORD,
-        reconnect: { enabled: false },
-      }),
-      (isolated) => isolated.agents.ref(agentId).send(text, options),
-    );
-    return;
-  }
-  const agent = await getAgentHandle(agentId);
-  await agent.send(text, options);
-}
-
-/** An abort closes only this dispatch's transport, never room subscriptions. */
-async function withIsolatedConnection<C extends DispatchConnection, T>(
-  signal: AbortSignal | undefined,
-  createConnection: () => C,
-  operation: (connection: C, checkActive: () => void) => Promise<T>,
-): Promise<T> {
-  if (signal?.aborted) throw new Error("message_send_aborted");
-  const isolated = createConnection();
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    // SDK close disposes the transport and RPC waiters, but connect()/cleanup
-    // promises need not settle. Never let them hold the cancellation boundary.
-    void closeQuietly(isolated);
-  };
-  let rejectCancellation!: (error: Error) => void;
-  const canceled = new Promise<never>((_, reject) => {
-    rejectCancellation = reject;
-  });
-  const cancel = () => {
-    close();
-    rejectCancellation(new Error("message_send_aborted"));
-  };
-  signal?.addEventListener("abort", cancel, { once: true });
-  dispatchConnections.set(isolated, cancel);
-  try {
-    // Closing this SDK version does not reject an unresolved connect().
-    await Promise.race([isolated.connect(), canceled]);
-    const checkActive = () => {
-      if (signal?.aborted || closed) throw new Error("message_send_aborted");
-    };
-    checkActive();
-    return await Promise.race([
-      operation(isolated, checkActive),
-      canceled,
-    ]);
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-    dispatchConnections.delete(isolated);
-    close();
-  }
-}
-
 export async function agentInfo(agentId: string): Promise<{
   title: string | null;
   status: string | null;
@@ -329,8 +256,12 @@ export async function listRoomQuestions(
 ): Promise<RoomQuestion[]> {
   const agent = await getAgentHandle(agentId);
   const snapshot = await agent.refresh();
-  const pending = snapshot?.agent.pendingPermissions ?? [];
+  if (snapshot?.agent.id !== agentId) return [];
+  const pending = snapshot.agent.pendingPermissions ?? [];
+  const counts = new Map<string, number>();
+  for (const { id } of pending) counts.set(id, (counts.get(id) ?? 0) + 1);
   return pending.flatMap((request) => {
+    if (counts.get(request.id) !== 1) return [];
     const question = projectRoomQuestion(request);
     return question ? [question] : [];
   });
@@ -343,49 +274,83 @@ export async function answerRoomQuestion(
   response: { actionId?: unknown; answers?: RoomQuestionResponse["answers"] },
   signal?: AbortSignal,
 ): Promise<boolean> {
-  // The public handle only confirms transport delivery. Use the pinned SDK's
-  // correlated permission response before acknowledging the guest's answer.
-  return withIsolatedConnection(
-    signal,
-    () => new DaemonClient({
-      url: PASEO_URL,
-      password: PASEO_PASSWORD,
-      clientId: randomUUID(),
-      clientType: "cli",
-      reconnect: { enabled: false },
-    }),
-    (daemon, checkActive) =>
-      answerWithDaemon(daemon, agentId, requestId, response, checkActive),
-  );
-}
+  if (signal?.aborted) throw new Error("message_send_aborted");
+  if (
+    !requestId ||
+    !response ||
+    typeof response !== "object" ||
+    Array.isArray(response) ||
+    Object.keys(response).length !== 1 ||
+    !(Object.hasOwn(response, "actionId") || Object.hasOwn(response, "answers"))
+  )
+    return false;
 
-async function answerWithDaemon(
-  daemon: DaemonClient,
-  agentId: string,
-  requestId: string,
-  response: { actionId?: unknown; answers?: RoomQuestionResponse["answers"] },
-  checkActive: () => void,
-): Promise<boolean> {
-  const snapshot = await daemon.fetchAgent({ agentId });
-  checkActive();
-  const request = snapshot?.agent.pendingPermissions.find(
-    (pending) => pending.id === requestId,
-  );
-  if (!request) return false;
-  const updatedInput = buildRoomQuestionUpdatedInput(request, response);
-  const actionId = response.actionId;
-  const behavior = updatedInput
-    ? "allow"
-    : roomQuestionActionBehavior(request, actionId);
-  if (!behavior) return false;
-  checkActive();
-  await daemon.respondToPermissionAndWait(
-    agentId,
-    requestId,
-    updatedInput
-      ? { behavior: "allow", updatedInput }
-      : { behavior, selectedActionId: actionId as string },
-    QUESTION_RESPONSE_TIMEOUT_MS,
-  );
-  return true;
+  // Use the correlated answer RPC. Its dedicated socket can close on abort
+  // without disrupting the host or any active room subscriptions.
+  const daemon = new DaemonClient({
+    url: PASEO_URL,
+    password: PASEO_PASSWORD,
+    clientId: randomUUID(),
+    clientType: "cli",
+    reconnect: { enabled: false },
+  });
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    void closeQuietly(daemon);
+  };
+  let cancel!: () => void;
+  const canceled = new Promise<never>((_, reject) => {
+    cancel = () => {
+      close();
+      reject(new Error("message_send_aborted"));
+    };
+  });
+  signal?.addEventListener("abort", cancel, { once: true });
+  pendingAnswers.add(cancel);
+  const checkActive = () => {
+    if (signal?.aborted || closed) throw new Error("message_send_aborted");
+  };
+  try {
+    // Closing a stalled SDK transport need not settle the in-flight RPC.
+    await Promise.race([daemon.connect(), canceled]);
+    checkActive();
+    const snapshot = await Promise.race([
+      daemon.fetchAgent({ agentId }),
+      canceled,
+    ]);
+    checkActive();
+    if (snapshot?.agent.id !== agentId) return false;
+    const matches = snapshot.agent.pendingPermissions.filter(
+      (pending) => pending.id === requestId,
+    );
+    if (matches.length !== 1) return false;
+    const [request] = matches;
+    let answer: PaseoAgentPermissionResponse;
+    if (typeof response.actionId === "string") {
+      const behavior = roomQuestionActionBehavior(request, response.actionId);
+      if (!behavior) return false;
+      answer = { behavior, selectedActionId: response.actionId };
+    } else {
+      const updatedInput = buildRoomQuestionUpdatedInput(request, response);
+      if (!updatedInput) return false;
+      answer = { behavior: "allow", updatedInput };
+    }
+    checkActive();
+    await Promise.race([
+      daemon.respondToPermissionAndWait(
+        agentId,
+        requestId,
+        answer,
+        QUESTION_RESPONSE_TIMEOUT_MS,
+      ),
+      canceled,
+    ]);
+    return true;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    pendingAnswers.delete(cancel);
+    close();
+  }
 }

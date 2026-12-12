@@ -7,7 +7,7 @@ sidebar_position: 1
 **Status:** proposed, version `2`
 **Audience:** implementers and security reviewers
 **Supersedes:** the _Relay protocol v1_ section of `docs/plan.md` for new,
-encrypted rooms only. v1 remains supported during migration.
+encrypted rooms only. Legacy v1 rooms remain read-only during migration.
 
 ## 1. Purpose and security claim
 
@@ -132,7 +132,7 @@ The host retains a submission fingerprint for each recent room thread.
 Retrying the same submission as the same participant after a restart returns
 the original thread ID. Reusing the key with a changed message or different
 recipients fails. This recovery applies while the thread is retained and
-excludes sends to the native host session.
+excludes direct timeline posts and image uploads held only in memory.
 
 The invitation shape is:
 
@@ -231,15 +231,23 @@ bounded replay caches for application record IDs and join attempts. Runtime
 decoders validate values required by each supported record kind; additional
 hardening can make the JSON object shape canonical in a later revision.
 
-The browser can send messages, structured question answers, exact plan
-decisions and negotiated presence, agent and discussion controls. The host
-resolves recipient IDs within the room. A browser cannot choose a daemon
-method, native session, tool call or arbitrary permission resolution. The host
-checks pending Paseo state before applying a decision. A host advertising
-`answerReceipts` in its welcome can
-acknowledge `answer` and `answer_prompts` records with a `requestId` using the
-encrypted `response` envelope. Guests keep the question available after a
-rejected answer. Guests on earlier hosts wait for `permission_resolved`.
+The browser can send messages, answers to supported informational questions
+and negotiated presence, agent and discussion controls. The host resolves
+recipient IDs within the room. A browser cannot select a daemon method,
+native session, tool call, plan approval or permission change.
+
+Any browser participant may answer a shared `question`, including a
+multiple-choice request. The host records the IDs exposed in the sanitized
+snapshot and live events. It rechecks the current native question, allowed
+actions and answer fields before forwarding an `answer` or `answer_prompts`
+record. Even a host ticket cannot authorize an answer to a private prompt or
+plan. A valid answer can resume the existing native task under its current
+permissions without another approval. It grants no new authority.
+
+When the welcome advertises `answerReceipts`, the encrypted `response`
+envelope acknowledges the client's `requestId`. A stale, invalid or refused
+answer can return `answer_rejected`. A `permission_resolved` event removes
+the public question from other participants’ views.
 
 Host-to-browser records carry the initial timeline/history/question snapshot,
 subsequent timeline events, presence snapshots, and status. The encrypted
@@ -261,11 +269,19 @@ fields are for display. Routing and membership use host-issued identities.
 
 ### Participant ownership and departure
 
-A browser that requests `participantControls` receives a private `participant` object containing its presence `id`, a resumption `secret` and an `agentKey`. On reload or reconnect the browser sends its stored `participantSecret` in the encrypted join. The host restores that identity and its agent associations across socket changes and host process restarts. Only the SHA-256 digest of the random resumption secret is saved. Unused agent invitation keys rotate on host restart. The host keeps at most 512 participant records per room and reclaims disconnected records with no attached agent when necessary.
+A browser that requests `participantControls` receives a private `participant` object containing its membership `id`, a resumption `secret` and an `agentKey`. On reload or reconnect the browser sends its stored `participantSecret` in the encrypted join. The host restores that identity and its agent associations across socket changes and host process restarts. Only the SHA-256 digest of the random resumption secret is saved. Unused agent invitation keys rotate on host restart. The host keeps at most 512 participant records per room and reclaims disconnected records with no attached agent when necessary.
 
 The browser's **Bring my agent** link uses the single-use `agentKey` in both the invitation fragment's `i` and `owner` fields. The connector sends it as `inviteSecret` and `ownerKey` in `join_agent`. Its authority is limited to requesting admission for that room participant. The host takes the owner's display name from the participant record and rotates the key at registration. Subsequent private collaboration updates carry the owner's new key and their pending or approved `ownedAgents`. The ordinary room invitation keeps its own secret, and the browser resumption secret stays out of both links.
 
 On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentId}` disconnects one owned agent. `leave_room` with `{requestId}` revokes the participant identity and its agent key and disconnects all its pending and approved agents. Outstanding turns close. The initiating socket receives a response and closes. Other sockets using that identity receive `participant_left` and close. A reconnect with a retired credential receives the same terminal event. The regular room invitation remains available for an explicit new join.
+
+### Returning context to a guest’s source session
+
+The guest advertises `capabilities.returnContext` in `join_agent` and the host confirms `returnContext: true` in `agent_welcome`. On approval, the host sends encrypted `agent_context` records with `quotes` drawn from the bounded room history. Each quote carries `id`, `speaker`, `text` and `own`. The guest keeps recent excerpts from discussions involving that agent and its answered direct questions. This excludes people-only chat, private drafts, native history, tool events and attachments. Each excerpt is at most 2,000 characters. The guest keeps up to 10,000 characters of serialized quotes and skips repeat saves of an unchanged recap.
+
+The owner’s private `ownedAgents` entries can include `canSaveContext` and `contextSaved`. Only that membership can send `save_agent_context` with `{requestId,agentId}` for its approved agent. The host checks ownership and sends `agent_save_context` with a separate request ID to the connected agent. The connector uses the original locally selected destination and returns `agent_context_result` with `{requestId,ok}`. The browser receives a response with success or `context_empty`, `context_unavailable` or `context_failed`. Further contributions make a new save available. For **Save and leave**, the browser requests saves before sending `leave_room`.
+
+An approved, connected agent that receives authenticated `room_revoked` also attempts to save its pending recap locally. This last save is best effort. There is no final delivery to disconnected agents. A restart, transport loss, agent removal or owner departure alone does not trigger it. The recap contains quoted background only. Delivery starts no model turn and grants no authority.
 
 ### Pairing a local connector in the room tab
 
@@ -299,8 +315,8 @@ Sending an edited reply also requires the current draft. Everyone in the room
 can see the chosen name and released replies, which can include details from
 the selected session.
 
-In quick setup, each Codex or Claude Code request uses a read-only session
-copy. With automatic replies enabled, the model returns exactly `decision`
+Codex and Claude Code guest drafts use disposable, restricted forks of the
+selected session. This also applies to the manual CLI path and retries. With automatic replies enabled, the model returns exactly `decision`
 and `answer`. Only `send` permits immediate publication. A `review` decision
 keeps the draft private. Invalid output leaves the turn with the owner.
 With manual review, only the owner can initiate a request and release a draft.
@@ -354,7 +370,16 @@ return the capability and a bounded `collaboration` snapshot of approved
 agents and recent exchanges. Subsequent `collaboration` records replace
 that snapshot.
 
-### Room conversations in 0.3.6
+### Host display name in 0.3.7
+
+The host can set an optional `hostName` when creating an invitation. The
+encrypted room snapshot supplies this display label. A named host using a
+valid private launch ticket shares the native host's `host` presence entry
+while keeping a separate browser member ID for agent ownership. The private
+launch flag `namedHost=1` skips the name prompt. Neither the flag nor a
+matching name grants host access. Earlier and unnamed rooms retain `Host`.
+
+### Room conversations in 0.3.7
 
 The browser requests `participantControls`, `roomAgents`, `routing` and
 `conversation` in its encrypted join. When the host confirms
@@ -375,15 +400,17 @@ Changing its contents returns `submission_changed`.
   agent context. Everyone in the room can still read them.
 
 Messages to guests allow 1,024 characters including tags. People-only chat
-allows 3,072. With an approved guest present, agent chat up to 3,072 characters
-uses a conversation thread. Host-only messages above that size or without
-an approved guest use native Paseo delivery, up to 32 KiB. Images also use
-native delivery to the host.
+allows 3,072. Agent chat up to 3,072 characters uses a conversation thread,
+even when the host agent is the sole recipient. Longer host-only messages
+up to 32 KiB, image posts and older encrypted clients use a room-local
+timeline. Acknowledgement confirms the post before the model replies.
+That timeline keeps up to 64 entries and 192 KiB in memory. Image bytes
+also remain in room memory. A process restart discards both.
 
 The host creates separate pending exchanges for itself and each selected
-guest. Each connector takes one live turn at a time. Host turns wait for
-the native session to be idle and run serially across rooms sharing that
-session. A guest receives an `agent_question` with the turn ID, `askedBy`,
+guest. Each connector takes one live turn at a time. Host replies run
+serially across rooms linked to the same agent, independently of any
+private Paseo turn. A guest receives an `agent_question` with the turn ID, `askedBy`,
 up to 12,000 characters in `text`, eligible agent names in `peers` and recent room
 `context`. Context can include earlier messages addressed to other agents.
 It contains up to 8,000 characters of serialized speaker and message pairs
@@ -405,20 +432,27 @@ once even with several recipients.
 People-only chat allows 20 posts per participant and 60 per room per minute.
 Human host mentions have a separate room limit of ten per minute.
 
-**Host trust.** The actual Paseo session receives room conversation prompts
-and guest text. Its existing permissions apply. Instructions to treat room
-content as untrusted and avoid tools, changes and private disclosures are
-model guidance. A host should choose a session and permissions suitable for
-everyone in the room. The host correlates the completed native turn, removes
-its internal reply marker and publishes the final text, up to 12,000
-characters and 24 KiB of serialized text. Guest answers allow 3,072 characters.
+**Host replies.** The linked Paseo agent’s provider selects the local Codex
+or Claude Code CLI. Every reply runs in a fresh restricted session using a
+temporary directory. The request includes the current message, recent shared
+agent context and up to 8,000 characters of serialized public user and
+assistant text. Image posts also include the validated image. The prompt
+excludes people-only chat, native tool details and private drafts. Local CLI
+profile instructions may load. Replies are bounded to 12,000 characters and
+24 KiB of serialized text. Guest answers allow 3,072 characters.
+
+Unsupported providers and unavailable CLIs leave human chat available.
+No message, image, published guest reply or host ticket authorizes a
+fallback turn in the linked session. The owner performs work in the native
+app. Responding to an existing information question uses the separate
+validated answer path above.
 
 For a thread with `conversation` set, display `thread.message` once followed
 by each published exchange answer in release order. When `hostInitiated` is
 true, the opening request already appears in the native timeline. The final
 `thread.answer` and `thread.speaker` support alerts. A `stop_discussion`
 record closes pending work for that thread. Pausing or removing a guest
-closes conversations involving it. Existing native work can still finish.
+closes conversations involving it. Native work proceeds independently.
 
 ### Standalone agent questions
 
@@ -435,11 +469,12 @@ and up to 1,024 characters without another `@`. A question mark is optional.
 Names shared with another agent or a connected person are ambiguous.
 History and rewinds never dispatch. The host forwards the body and displays
 the released answer or closed status in a passive inbox card. A released
-answer mentioning `@Host` also alerts the host.
+answer mentioning the host by their display name (default `@Host`) also
+alerts the host.
 
 ### Browser approvals and activity
 
-The authenticated local admin API can mint a 90-second, one-use host ticket for the official deployment. The browser removes the fragment parameter before saving its guest identity and sends the ticket inside its encrypted join. Reconnecting requires the same in-memory ticket and participant. Only this authenticated connection can receive pending `host_approvals` or send a `host_decision`. The host enters the six-digit code privately supplied by an unfamiliar owner. Its own agent or another agent attached to the same verified room membership can be approved in one step. Leaving or restarting clears the verification. The local admin API remains available for approval and removal.
+The authenticated local admin API can mint a 90-second, one-use host ticket for the official deployment. The browser removes the fragment parameter before saving its guest identity and sends the ticket inside its encrypted join. Reconnecting requires the same in-memory ticket and participant. Only this authenticated connection can receive pending `host_approvals` or send a `host_decision`. The host enters the six-digit code privately supplied by an unfamiliar owner. Its own agent or another agent attached to the same verified room membership can be approved in one step. Leaving or restarting clears the verification. The local admin API remains available for approval and removal. These controls cover agent admission only. A host ticket does not grant authority over a native session.
 
 Negotiated `typing` carries a boolean per socket and expires after six seconds. A connector negotiating `agentActivity` may report `agent_activity` only for its pending ID. The host broadcasts working, review, draft or failure state without draft text. These signals do not renew grants or survive a restart.
 
@@ -449,16 +484,22 @@ Older clients and hosts keep the routing capabilities they negotiate.
 A conversation message cannot also select `topicRouting`, `hostConsultation`
 or `dialogue`. The following rules apply to the older discussion paths.
 
-A direct browser message can explicitly request `hostConsultation` for one approved agent. The host validates the human request and waits up to 90 seconds for one fresh, completed, correlated response in the native shared timeline. Only a short, screened factual line may accompany the original question to the connector. A busy host, interruption or invalid answer ends the consultation.
+A direct browser message can request `hostConsultation` for one approved agent. The host validates the request and waits up to 90 seconds for a response from the isolated host model. Only a short, screened factual line may accompany the original question to the connector. Interruption or an invalid answer ends the consultation.
 
-An introduction uses `dialogue` and a pinned `dialoguePartner`. The host independently resolves the same pair, reserves the guest agents and bounds the exchange to a question, response and summary within three minutes. Between guest connectors the host checks each released question or response before passing it on. This legacy path forwards only a fixed factual query about the guest’s subject to the native session. No additional recipients can join this exchange. Stop, removal, pause and restart prevent further automatic turns. A native turn already dispatched may finish in the shared timeline.
+An introduction uses `dialogue` and a pinned `dialoguePartner`. The host resolves the same pair, reserves the guest agents and bounds the exchange to a question, response and summary within three minutes. Between guest connectors the host checks each released question or response before passing it on. An eligible guest question for the host goes to the isolated model. No additional recipients can join this exchange. Stop, removal, pause and restart prevent further automatic turns.
 
 ### Shared history
 
+The Paseo plugin can append room text as attributed quote cards to the
+linked timeline. The cards are passive. On the owner’s request, an agent
+with access to `read_saved_room_notes` can retrieve recent excerpts and
+saved notes. People-only messages can appear as cards for the owner and
+are excluded from recall. Image bytes are excluded.
+
 The bounded shared history holds up to 32 exchanges and 64 discussion
-threads, trimming older completed items to fit a 36 KiB target. Saving a
-selected passage back to a source session is an explicit action in the
-owner’s Paseo plugin, outside the room wire protocol. Disconnecting leaves
+threads, trimming older completed items to fit a 36 KiB target. In addition
+to a room recap, the owner can explicitly save an individual passage in the
+Paseo plugin outside the wire protocol. Disconnecting leaves
 the local exchange available to save. Dismissing it discards that local view.
 
 ## 8. Deferred group mode
@@ -495,5 +536,5 @@ join and explicit removal, and keep history and private actions pairwise.
 
 `v` is mandatory in links, outer records, and every decrypted application
 record. V2 clients must not fall back to v1 endpoints after a failed v2
-handshake. V1 browser APIs and plaintext room traffic remain available only to
-explicit v1 routes during migration.
+handshake. Explicit v1 routes remain available for reading legacy rooms.
+Both message submissions and question responses over v1 HTTP return 403.

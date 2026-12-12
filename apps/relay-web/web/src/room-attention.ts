@@ -22,6 +22,7 @@ export type RoomNotice = {
 export class RoomAttention {
   name = "";
   selfId?: string;
+  presenceId?: string;
   roster: string[] = [];
   private seen = new Set<string>();
   private own: Set<string>;
@@ -127,7 +128,11 @@ export class RoomAttention {
         (!restored || restored.replies.includes(thread.id))
       )
         this.remember(result);
-      if (!mine && this.selfId && thread.participantIds.includes(this.selfId))
+      if (
+        !mine &&
+        this.selfId &&
+        thread.participantIds.includes(this.presenceId ?? this.selfId)
+      )
         this.notify({
           key: mention,
           label: thread.author + " mentioned you.",

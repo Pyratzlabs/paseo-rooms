@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Architecture
 
-Paseo Rooms shares one existing agent conversation. The host keeps the connection to Paseo; participants receive a narrower set of room operations.
+Paseo Rooms links a shared discussion to an existing agent conversation. The host runtime reads the Paseo timeline and generates room replies separately.
 
 <div className="rooms-diagram" role="region" aria-label="Room architecture diagram; scroll horizontally on small screens" tabIndex={0}>
   <img src="/docs/img/diagrams/room-architecture.svg" alt="Browser participants use a trusted static client and encrypted channels through a public relay. The host plugin runtime connects outward to that relay and uses the local SDK to reach the Paseo daemon and shared agent." />
@@ -18,7 +18,9 @@ Paseo Rooms shares one existing agent conversation. The host keeps the connectio
 
 The **Share session** panel belongs to Paseo's plugin system. Its daemon-side code starts the local room runtime on first use and creates or revokes rooms for the selected agent. The runtime holds the local admin token, agent mapping, invite state, and room keys. The daemon owns the agent timeline; Rooms reads history and subscribes to live events through the official `@getpaseo/client` SDK.
 
-Plugin reload, update, disable, or daemon shutdown stops the managed listener. Encrypted rooms are held in process memory and disappear when the plugin process exits. A managed stop/start in the same process can retain room state; do not rely on that to preserve links across a reload.
+Invitations and bounded recent discussion state survive a host restart. The runtime reconnects to the relay and registers saved routes. Open sockets, direct room timeline posts and uploaded images live in memory. Restarting the process loses that temporary data.
+
+The plugin appends published room text to the linked Paseo timeline as attributed quote cards. These cards start no native turn. On a later owner request, a supported agent can use `read_saved_room_notes` to recall recent excerpts and saved notes. Recall excludes **People only** chat.
 
 ## The relay connects browsers to the host
 
@@ -26,11 +28,13 @@ The laptop establishes an outbound WebSocket connection. There is no need to exp
 
 Each participant has its own encrypted channel to the host. The relay sees routing metadata and traffic sizes, but not the room payloads under the trusted-client assumptions described in [Security and privacy](security-and-privacy). It does not hold a conversation database or daemon credentials.
 
-Messages and supported structured decisions pass through a host-side allowlist. A browser cannot choose an arbitrary agent ID or call arbitrary daemon operations. A message can nevertheless lead the shared agent to use tools on its host, subject to that agent's permissions.
+## How agent replies and questions work
 
-Guests can answer supported provider questions and make the ordinary implement or dismiss decision on Claude and Codex plans. Use Paseo for secret-marked inputs, OMP HTML forms, ACP forms with prefilled free-text values, shell or tool approvals, permission-mode changes, and forms the room cannot represent. OpenCode v2 forms with a single field and explicit choices can be answered in Rooms. Codex async questions and Pi multiselect questions offer the listed choices in Rooms, with free-text answers available in Paseo. The host checks a response against the current request before forwarding it.
+A message directed to agents or a published guest reply reaches a fresh, restricted Codex or Claude Code CLI session on the host. The linked Paseo session selects the provider. Rooms supplies recent public messages from people and agents. It excludes tools’ inputs and outputs, private drafts and **People only** messages. A CLI may still load local profile instructions. If the CLI or provider is unavailable, human chat remains available. The runtime never sends the message to the owner’s working session as a fallback.
 
-Rooms strips prompt and answer details from recognized question tool events and history entries. A host message beginning with the Codex async answer header `Answers to your questions:` followed by a blank line appears as “Question answered privately.” Other ordinary messages are shared. Reconnecting guests receive the current pending requests alongside conversation history.
+A separate path lets collaborators answer supported informational questions from the linked Paseo session, including multiple-choice questions. The host validates the answer against the pending request and forwards it without a second approval. This can resume work under the session’s existing permissions. Plans, tool approvals, permission changes and private prompts stay in Paseo. Host tickets allow room administration only.
+
+Rooms removes prompt and answer details from recognized question and plan tools in the browser timeline. Other ordinary messages remain visible. Reconnecting guests receive the current supported questions alongside shared history. The [security guide](security-and-privacy) explains what the owner should check before sharing.
 
 ## Browser delivery and relay routing are separate
 
@@ -42,6 +46,6 @@ Separating the client origin from the relay separates their delivery responsibil
 
 ## Images follow the same room boundary
 
-A participant's image travels over encrypted room records to the host. The host validates it, keeps it in bounded, room-owned memory, and forwards its original bytes to the selected agent. Other participants fetch it through their encrypted channels. There is no public image URL or arbitrary host-file download endpoint.
+A participant’s image travels over encrypted room records to the host. The host validates the image, keeps it in bounded memory for this room and passes it to the isolated host model for that reply. The original Paseo agent and guest agents receive no image. Participants can fetch it over their encrypted channels. No public image URL or arbitrary file download endpoint exists.
 
-Rooms correlates its own uploaded images with the agent timeline by message ID. Images uploaded directly through Paseo's composer are not imported into Rooms. The [first-room tutorial](../tutorials/share-your-first-room#send-an-image) describes the supported formats, limits, delivery states, and retention.
+Image posts and host-only messages over 3,072 characters use a temporary room timeline. Shorter host-only messages use normal discussion threads, including when no guest agent is connected. Images uploaded directly through Paseo’s composer stay outside Rooms. The [first-room tutorial](../tutorials/share-your-first-room#send-an-image) covers formats, limits, delivery and retention.

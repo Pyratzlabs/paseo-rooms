@@ -5,13 +5,15 @@ import {
   watchRoomAttention,
 } from "../relay-web/src/room-attention";
 import { attentionAction, attentionFeed } from "./attention.shared";
+import { bindRoomTranscript } from "./room-transcript.server";
 
 export function registerRoomAttention(plugin: PluginServerContext) {
   plugin.handle(attentionAction, async ({ agentId, id, response }) => {
     await actOnRoomAttention(agentId, id, response);
     return { ok: true as const };
   });
-  plugin.handle(attentionFeed, ({ agentId }, { push, signal }) => {
+  plugin.handle(attentionFeed, ({ agentId }, { push, signal, paseo }) => {
+    bindRoomTranscript(paseo);
     const send = () => {
       void push({ agentId, items: roomAttentionFor(agentId) }).catch(() => {});
     };

@@ -391,12 +391,18 @@ class Binding {
     this.state.status = "connecting";
     this.state.agentName = input.agentName.trim();
     this.state.ownerName = input.ownerName.trim();
+    // Capture the owner's original selection once. No remote field may choose
+    // the destination or enable a write for an older, undisclosed join.
+    const saveContext = input.returnContext === true
+      ? this.session?.saveContext?.bind(this.session)
+      : undefined;
     try {
       const channel = await this.deps.channel(
         invite,
         this.state.agentName,
         this.state.ownerName,
         {
+          saveContext,
           welcome: (room, pairingCode, agentId) => {
             if (this.state.status !== "connecting") return;
             if (

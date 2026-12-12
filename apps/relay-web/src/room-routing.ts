@@ -96,7 +96,7 @@ export async function routeMessage(
   roster: RoomParticipant[],
   input: unknown,
   rateLimit: () => boolean,
-  native: (message: string, id: string) => Promise<void>,
+  postToRoom: (message: string, id: string) => Promise<void>,
   mentionHost: (message: string) => void,
   consult?: ConsultHost,
   host?: ConversationHost,
@@ -220,7 +220,7 @@ export async function routeMessage(
       toHost || recipients.length ? rateLimit : undefined,
     );
   let result: Promise<string>;
-  if (chat && host && available.length && message.length <= MAX_AGENT_ANSWER) {
+  if (chat && host && message.length <= MAX_AGENT_ANSWER) {
     result = Promise.resolve(
       agents.converse(
         member.id,
@@ -238,7 +238,7 @@ export async function routeMessage(
     if (recipients.length) throw new Error("invalid_question");
     if (!admit()) throw new Error("rate_limited");
     const id = randomUUID();
-    result = native(message, id).then(() => id);
+    result = postToRoom(message, id).then(() => id);
   } else {
     const question =
       mode === "direct"

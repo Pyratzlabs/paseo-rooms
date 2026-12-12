@@ -10,6 +10,16 @@ const dist = path.join(here, "dist");
 const filename = "paseo-rooms-connector.cjs";
 const pkg = JSON.parse(await readFile(path.join(here, "package.json"), "utf8"));
 
+// A queued Claude recap must survive moving or deleting the downloaded
+// connector. Embed a standalone helper that imports only Node built-ins.
+const hook = await build({
+  entryPoints: [path.join(here, "src/claude-hook.ts")],
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  target: "node22.16",
+});
 const compiled = await build({
   absWorkingDir: root,
   entryPoints: ["apps/room-connector/src/stdio.ts"],
@@ -24,6 +34,7 @@ const compiled = await build({
   legalComments: "inline",
   // The portable Node distribution uses ws's JavaScript implementation.
   define: {
+    PASEO_CLAUDE_HOOK: JSON.stringify(hook.outputFiles[0].text),
     "process.env.WS_NO_BUFFER_UTIL": "true",
     "process.env.WS_NO_UTF_8_VALIDATE": "true",
   },
@@ -76,6 +87,10 @@ const manifest = {
   compatibility: { runtimes: { node: ">=22.16.0" } },
 };
 await mkdir(dist, { recursive: true });
+await writeFile(
+  path.join(dist, "claude-hook.cjs"),
+  hook.outputFiles[0].contents,
+);
 await writeFile(path.join(dist, filename), executable);
 const bundle = zipSync(
   {
