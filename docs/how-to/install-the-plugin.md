@@ -10,9 +10,7 @@ does not require a separate checkout path or a `roomsPath` configuration file.
 
 ## Requirements
 
-This revision requires Paseo 0.20.3 or a later 0.20.x release on both the daemon
-and connected app. Newer minor releases require a compatibility review. Use
-Node.js 22.16 or later if you build from source. Guests join rooms in their browser.
+The daemon and connected app must each run **Paseo 0.21.1** or a **0.20.x release from 0.20.3 onward**. Guests join rooms in their browser. Building from source requires Node.js 22.16 or later.
 
 ## Install in Paseo
 
@@ -24,6 +22,8 @@ Only install releases you trust. Plugins run with the privileges of the account 
 
 ## Upgrade from Share session
 
+If **Share session** disappeared after moving to Paseo 0.21.1, use the [one-time update steps](#moving-from-an-older-plugin). Running 0.20.x installations with an **Upgrade** button can update directly in Paseo.
+
 **Share session** checks for a newer stable release in the background. Select **What’s new** to see the release notes. Choose **Upgrade**, wait for the tab to reload, then select **Create share link** and **Copy link**. The tab preserves your room title and description. Reenter any unsaved private relay credentials after reload.
 
 If people or agents are connected, **Upgrade when idle** waits until they disconnect and pending discussions finish. Rooms allows a minute for interrupted connections to recover. You can close the panel, keep sharing, or choose **Cancel upgrade** while it waits. Restarting the daemon cancels a queued upgrade. You can also skip an update. A failed release check does not block sharing.
@@ -32,9 +32,17 @@ An upgrade reloads the host. Saved invitations stay valid. Hosts with room recov
 
 ### Moving from an older plugin
 
-Versions before 0.2.0 need one manual upgrade to gain the update button. Wait until everyone leaves your active rooms. In **Settings → Plugins**, check the existing Paseo Rooms folder. Back up that folder first. For a directory installation, copy the new archive’s `client` and `server` folders into that installation, keeping the existing root entry files and manifest. Choose **Reload** from the plugin’s menu. Do not install a second copy.
+Rooms 0.3.1 adds support for Paseo 0.21.1. In-app directory updates preserve the installed manifest. If your installation still has the 0.20.x manifest, replace it once when moving to Paseo 0.21.1. These steps also work for versions before Rooms 0.2.0 without an **Upgrade** button.
 
-Saved encrypted invitations reconnect when the host returns. Very old links held only in memory must be recreated after reload. For a managed Git installation, use Paseo’s `paseo plugin update paseo-rooms` once and review the proposed revision.
+For an installation from a ZIP file, wait until your rooms are idle.
+
+1. In **Settings → Plugins**, find the Paseo Rooms folder and back it up.
+2. [Download the latest ZIP](https://github.com/Pyratzlabs/paseo-rooms/releases/latest/download/paseo-rooms.zip). Unzip it and copy the full contents of the extracted folder into the existing plugin folder. Replace `paseo-plugin.json` as well as the `client` and `server` folders.
+3. Choose **Reload** from the plugin’s menu and check that **Share session** appears in an agent session.
+
+For a managed Git installation, use `paseo plugin update paseo-rooms` once and review the proposed revision. For a local checkout, [rebuild the plugin](#update-an-existing-directory-installation).
+
+Saved encrypted invitations reconnect when the host returns. Very old links held only in memory must be recreated after reload.
 
 ## Install from a local checkout
 

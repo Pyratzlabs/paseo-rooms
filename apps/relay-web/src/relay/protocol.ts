@@ -294,7 +294,10 @@ export interface V2OuterRecord {
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
-export function parseV2OuterRecord(raw: string): V2OuterRecord | null {
+export function parseV2OuterRecord(
+  raw: string,
+  source: "client" | "registered-host" = "client",
+): V2OuterRecord | null {
   if (Buffer.byteLength(raw, "utf8") > MAX_V2_RECORD_BYTES) return null;
   let msg: unknown;
   try {
@@ -309,7 +312,12 @@ export function parseV2OuterRecord(raw: string): V2OuterRecord | null {
   if (typeof frame.data !== "string" || !BASE64URL_RE.test(frame.data))
     return null;
   const data = Buffer.from(frame.data, "base64url");
-  if (data.byteLength === 0 || data.byteLength > MAX_V2_PAYLOAD_BYTES)
+  // Hosts through 0.3.0 bounded plaintext before the binary channel added
+  // its 24-byte nonce and 16-byte authenticator. Accept that overhead only
+  // in encrypted replies from an already registered host during upgrades.
+  const overhead =
+    source === "registered-host" && frame.type === "secure" ? 24 + 16 : 0;
+  if (!data.byteLength || data.byteLength > MAX_V2_PAYLOAD_BYTES + overhead)
     return null;
   // The v2 wrapper is deliberately canonical. Besides making relaying
   // byte-for-byte predictable, this rejects duplicate/unknown JSON members:

@@ -13,11 +13,8 @@ export function NameGate({
     <main className="name-gate">
       <div className="invite-panel">
         <div className="invite-intro">
-          <h2>Join the working session</h2>
-          <p>
-            Follow the coding agent’s work as it happens. Share feedback and
-            answer questions in the same conversation.
-          </p>
+          <h2>Join the room</h2>
+          <p>Join from your browser. You can bring an agent after you enter.</p>
         </div>
         <form
           className="name-card"
@@ -27,7 +24,7 @@ export function NameGate({
           }}
         >
           <h2>What should we call you?</h2>
-          <p>Your name will appear next to your messages in this room.</p>
+          <p>Everyone in the room will see this name.</p>
           <label>
             Your name
             <input

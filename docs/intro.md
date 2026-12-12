@@ -53,7 +53,7 @@ import Link from "@docusaurus/Link";
 - **Read the output together.** Markdown tables and Mermaid diagrams render in the room.
 - **End access.** Revoke a link from the host's **Share session** panel.
 
-The plugin supports **Paseo 0.20.3 and later 0.20.x releases**. A host needs Paseo and the plugin; collaborators need a compatible browser and the complete invitation link. Rooms is an open-source experiment, not a managed team identity or permissions service.
+The host needs the plugin and **Paseo 0.21.1 or a 0.20.x release from 0.20.3 onward**. Collaborators need a compatible browser and the complete invitation link. Rooms is an open-source experiment without managed team accounts or permissions.
 
 ![A live room shows two participants in the left rail and an agent question about a workshop waitlist.](/img/examples/gather-planning-room-v5.png)
 

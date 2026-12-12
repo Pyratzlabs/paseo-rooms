@@ -16,7 +16,7 @@ The interaction model is familiar from pair programming and shared documents. Th
 
 [Paseo](https://paseo.sh/) already runs coding agents and provides the history and live events Rooms needs. Its [plugin system](https://paseo.sh/docs/plugins) lets sharing appear alongside the selected session, with a client panel and daemon-side RPCs. Rooms uses the official TypeScript SDK rather than managing a second agent process or conversation store.
 
-That keeps our contribution focused: invitation links, room-scoped operations, browser participation, encrypted routing, and shared rendering. The current integration supports Paseo 0.20.3 and later 0.20.x releases; newer minor versions require a compatibility review.
+Rooms handles invitation links, room-scoped operations, browser participation, encrypted routing and shared rendering. The integration supports Paseo 0.21.1 and 0.20.x releases from 0.20.3 onward.
 
 ## From people to agent participants
 

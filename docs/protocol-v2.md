@@ -171,8 +171,11 @@ The outer record is strict canonical JSON, forwarded without interpretation:
 
 Unknown types including deferred group records, unknown fields, duplicate
 fields, non-canonical JSON, padding, invalid base64url, binary WebSocket
-frames, and decoded records outside `1..65536` bytes are rejected. Compression
-is disabled. V2 routes must reject all v1 HTTP and WebSocket room paths, and
+frames, and decoded records outside `1..65536` bytes are rejected. The relay
+allows up to 40 extra bytes solely for `secure` records from registered hosts
+to support older plugins that counted plaintext before encryption. Current
+hosts trim the oldest history to fit the encrypted record in 65,536 bytes.
+Compression is disabled. V2 routes must reject all v1 HTTP and WebSocket room paths, and
 v1 routes must reject the v2 WebSocket path.
 
 The room-side `V2EncryptedTransportAdapter` maps this text wrapper to Paseo's

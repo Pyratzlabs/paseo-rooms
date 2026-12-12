@@ -253,7 +253,7 @@ export async function startApprovalPanel(
               throw new PanelError(
                 400,
                 actions.state().liveCodex
-                  ? "In the room tab, choose Bring my agent → ChatGPT → Setup help → Manual Codex setup → Copy my agent invitation. Paste that private link here."
+                  ? "Use “Copy my agent invitation” in the room. A regular room link won’t work."
                   : "Paste the complete room invitation, including the part after #.",
               );
             }

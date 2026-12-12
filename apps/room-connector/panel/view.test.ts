@@ -151,6 +151,9 @@ test("local session search ignores stale responses and connects just the chosen 
   await setImmediate();
   assert.ok(el("auto-choice").hidden);
   assert.ok(el("chat-code").hidden);
+  assert.equal(el("session-picker").hidden, false);
+  assert.equal(el("connection").hidden, true);
+  assert.equal(el("invite").required, false);
   assert.equal(el("invite-label").textContent, "Personal agent invitation");
   assert.match(
     el("invite-help").textContent,
@@ -177,11 +180,30 @@ test("local session search ignores stale responses and connects just the chosen 
 
   el("sessions").children[1].click();
   assert.equal(el("agent-name").value, session.title);
+  assert.equal(el("session-picker").hidden, true);
+  assert.equal(el("connection").hidden, false);
+  assert.equal(el("invite-entry").hidden, false);
+  assert.equal(el("invite").required, true);
+  assert.equal(el("confirmation").hidden, true);
+  el("invite").value = "https://room.example/#invite";
+  el("invite").dispatchEvent(new Event("paste"));
+  await setImmediate();
+  assert.equal(el("invite-entry").hidden, true);
+  assert.equal(el("confirmation").hidden, false);
+  assert.equal(el("relay").textContent, "wss://relay.example");
+  assert.equal(el("change-invite").hidden, false);
+  el("consent").checked = true;
+  el("change-invite").click();
+  assert.equal(el("invite").value, "");
+  assert.equal(el("invite-entry").hidden, false);
+  assert.equal(el("confirmation").hidden, true);
+  assert.equal(el("consent").checked, false);
   el("invite").value = "https://room.example/#invite";
   el("connection").requestSubmit();
   await setImmediate();
   el("consent").checked = true;
   el("change-session").click();
+  assert.equal(el("connection").hidden, true);
   assert.equal(el("consent").checked, false);
   await setImmediate();
   el("sessions").children[0].click();
@@ -233,6 +255,7 @@ test("quick join shows the destination, skips invitation review and submits only
   el("connection").requestSubmit();
   assert.match(el("alert").textContent, /Choose a Claude Code session/);
   el("sessions").children[0].click();
+  assert.equal(el("connection").hidden, false);
   assert.equal(el("confirmation").hidden, false);
   assert.equal(el("manual-consent").hidden, true);
   assert.equal(el("choose-owner").hidden, true);
@@ -256,6 +279,53 @@ test("quick join shows the destination, skips invitation review and submits only
       },
     ],
   ]);
+});
+
+test("quick join keeps long titles local and respects the review choice after changing sessions", async () => {
+  const session = {
+    title: "Long private session title that cannot fit into a display name",
+    project: "Mac",
+    key: "chosen",
+    updatedAt: 123,
+  };
+  const { el, calls } = livePanel(
+    { status: "idle", destination: { ...destination, provider: "codex" } },
+    () => ({ sessions: [session] }),
+  );
+  await setImmediate();
+  el("sessions").children[0].click();
+  assert.equal(el("agent-name").value, "Codex");
+  el("quick-auto").checked = false;
+  el("change-session").click();
+  assert.equal(el("session-picker").hidden, false);
+  assert.equal(el("connection").hidden, true);
+  await setImmediate();
+  el("sessions").children[0].click();
+  assert.equal(el("quick-auto").checked, false);
+  assert.ok(calls.every(([url]) => url === "/api/sessions"));
+  el("connection").requestSubmit();
+  await setImmediate();
+  assert.deepEqual(calls.at(-1), [
+    "/api/connect",
+    {
+      sessionKey: session.key,
+      agentName: "Codex",
+      consent: true,
+      automatic: false,
+    },
+  ]);
+});
+
+test("agent controls distinguish pending host approval from a connection retry", async () => {
+  const pending = livePanel({ status: "pending", pairingCode: "123456" });
+  const retrying = livePanel({ status: "approved", reconnecting: true });
+  await setImmediate();
+  assert.equal(pending.el("status").textContent, "Host approval needed");
+  assert.equal(pending.el("pairing").hidden, false);
+  assert.equal(pending.el("host-code").textContent, "123456");
+  assert.equal(retrying.el("status").textContent, "Reconnecting…");
+  assert.equal(retrying.el("pairing").hidden, true);
+  assert.match(retrying.el("guidance").textContent, /reconnecting/);
 });
 
 test("pausing and resuming automatic replies keeps sensitive questions waiting for human review", async () => {

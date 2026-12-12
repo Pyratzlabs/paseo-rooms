@@ -4,7 +4,7 @@ import { createRoomMcp } from "./mcp.js";
 import { liveCodex } from "./live-codex.js";
 
 import { liveClaude } from "./live-claude.js";
-import { readLaunchKey, receiveJoin } from "./join.js";
+import { promptJoin, readLaunchKey, receiveJoin } from "./join.js";
 import type { RoomJoin } from "../panel/server.js";
 
 async function runCodexPanel(join?: RoomJoin) {
@@ -32,8 +32,21 @@ async function runCodexPanel(join?: RoomJoin) {
 }
 
 async function main() {
-  if (process.argv[2] === "--join")
-    return runCodexPanel(await receiveJoin(await readLaunchKey(process.stdin)));
+  if (process.argv[2] === "--join") {
+    if (!process.stdin.isTTY)
+      return runCodexPanel(
+        await receiveJoin(await readLaunchKey(process.stdin)),
+      );
+    const join = await promptJoin(process.stdin, (text) =>
+      process.stderr.write(text),
+    );
+    if (!join) return;
+    await runCodexPanel(join);
+    process.stderr.write(
+      "Choose your session in Agent controls. Keep Terminal open. Press Ctrl+C to disconnect.\n",
+    );
+    return;
+  }
   if (process.argv[2] === "--codex") return runCodexPanel();
   const bridge = new RoomBridge();
   const server = createRoomMcp(bridge);

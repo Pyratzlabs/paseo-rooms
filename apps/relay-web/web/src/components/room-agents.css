@@ -133,32 +133,79 @@
   border-color: var(--accent);
   background: var(--accent-surface);
 }
-.live-codex {
-  max-inline-size: 72ch;
+.setup-step {
+  display: grid;
+  gap: 0.85rem;
+  justify-items: start;
+  max-width: 64ch;
+  line-height: 1.5;
 }
-.live-codex h3 {
-  font-size: 1rem;
-  margin: 0 0 0.35rem;
+.setup-step h3 {
+  font-size: 1.0625rem;
+  line-height: 1.3;
 }
-.live-codex p {
+.setup-step h3,
+.setup-step p {
   margin: 0;
 }
-.live-codex ol {
-  padding-inline-start: 1.25rem;
-  margin-block: 1rem;
-}
-.live-codex li {
-  padding-inline-start: 0.25rem;
-}
-.live-codex li + li {
-  margin-top: 1rem;
-}
-.live-codex li::marker {
+.setup-step small {
   color: var(--accent);
   font-weight: 650;
 }
-.live-codex a {
-  font-size: inherit;
+.setup-step .agent-context-note,
+.setup-back {
+  font-size: 0.8125rem;
+}
+.setup-step > code {
+  max-width: 100%;
+  user-select: all;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface-1);
+  border-radius: 10px;
+}
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+.agent-help .agent-primary,
+.agent-help .agent-secondary {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding-inline: 1.15rem;
+  text-decoration: none;
+}
+.agent-help a.agent-primary:hover {
+  background: var(--action-hover);
+}
+.agent-help .agent-apps button {
+  min-height: 42px;
+}
+.connector-install > summary {
+  line-height: 1.5;
+  padding-block: 0.4rem;
+}
+.connector-install > .setup-step {
+  margin-top: 1rem;
+}
+.connector-install ol {
+  line-height: 1.55;
+  padding-inline-start: 1.25rem;
+  max-width: 68ch;
+}
+.connector-install li {
+  padding-inline-start: 0.35rem;
+}
+.connector-install li::marker {
+  color: var(--accent);
+  font-weight: 650;
+}
+.connector-install li + li {
+  margin-top: 0.75rem;
 }
 .connector-command,
 .connector-invite {
@@ -542,27 +589,6 @@
     max-height: 40dvh;
     overflow: auto;
   }
-}
-.connector-intro {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-block: 0.75rem 0;
-  gap: 0.25rem 0.5rem;
-  color: var(--text-muted);
-  font-size: 0.8125rem;
-}
-.connector-intro p {
-  margin: 0;
-}
-.connector-intro a {
-  white-space: nowrap;
-}
-.native-launch p[role="status"] {
-  color: var(--text);
-  background: var(--accent-surface);
-  padding: 0.85rem 1rem;
-  border-radius: 12px;
 }
 .agent-apps button:disabled {
   cursor: default;

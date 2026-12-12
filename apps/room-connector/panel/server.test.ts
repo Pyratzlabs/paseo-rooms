@@ -181,6 +181,24 @@ test("quick join binds the invitation on the server and requires an explicit aut
   assert.deepEqual(changes, [false]);
 });
 
+test("manual Codex setup explains how to replace a regular room link", async (t) => {
+  const { actions, state } = fixture();
+  state.liveCodex = true;
+  actions.preview = () => {
+    throw new Error("Missing owner key");
+  };
+  const panel = await startApprovalPanel(actions);
+  t.after(() => panel.close());
+  const result = await panelClient(new URL(panel.url))("preview", {
+    inviteUrl: "https://room.example/r/test#private",
+  });
+  assert.equal(result.status, 400);
+  assert.deepEqual(await result.json(), {
+    error:
+      "Use “Copy my agent invitation” in the room. A regular room link won’t work.",
+  });
+});
+
 test("owner reviews the relay and original draft before releasing the edited text", async (t) => {
   const { actions, state, published } = fixture();
   const panel = await startApprovalPanel(actions);

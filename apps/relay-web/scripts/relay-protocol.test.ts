@@ -576,6 +576,33 @@ test("v2 routes serve only the shell and opaque v2 websocket", async () => {
   assert.equal(echoed.data, valid);
   assert.equal(echoed.isBinary, false);
 
+  const legacyFrame = (size: number, type = "secure") =>
+    JSON.stringify({
+      v: 2,
+      type,
+      data: Buffer.alloc(65536 + size).toString("base64url"),
+    });
+  assert.equal(parseV2OuterRecord(legacyFrame(3)), null);
+  assert.equal(parseV2OuterRecord(legacyFrame(41), "registered-host"), null);
+  assert.equal(
+    parseV2OuterRecord(legacyFrame(1, "handshake"), "registered-host"),
+    null,
+  );
+  // Old plugins can add up to 40 bytes to a full welcome. The reverse
+  // direction still has the original limit.
+  const welcome = legacyFrame(40);
+  const received = nextFrame(browser);
+  laptop.send({
+    v: 1,
+    type: "ws_event",
+    id,
+    event: "message",
+    dataB64: Buffer.from(welcome).toString("base64"),
+  });
+  assert.equal((await received).data, welcome);
+  browser.send(legacyFrame(3));
+  await waitClose(browser);
+
   browser.close();
   laptop.close();
   await waitClose(laptop.ws);

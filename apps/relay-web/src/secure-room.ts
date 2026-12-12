@@ -33,7 +33,7 @@ import {
 } from "./rooms.js";
 import { RoomPresence, sanitizeParticipantName } from "./presence.js";
 import { secureTransport, deliverOuterRecord } from "./room-transport.js";
-import { parseV2OuterRecord } from "./relay/protocol.js";
+import { MAX_V2_PAYLOAD_BYTES, parseV2OuterRecord } from "./relay/protocol.js";
 import { type RoomSocket } from "./relay-client.js";
 import type { RoomQuestionResponse } from "./questions.js";
 import {
@@ -661,6 +661,14 @@ function retireLiveSecureRoom(token: string, live: SecureLiveRoom): void {
   unsubscribe?.();
 }
 
+function fitsSecureRecord(client: SecureClient, encoded: ArrayBuffer): boolean {
+  // The relay caps the encrypted payload, including the channel's framing.
+  return (
+    encoded.byteLength <= MAX_APP_RECORD_BYTES &&
+    client.channel.outboundWireByteLength(encoded) <= MAX_V2_PAYLOAD_BYTES
+  );
+}
+
 async function sendSecure(
   live: SecureLiveRoom,
   client: SecureClient,
@@ -688,7 +696,7 @@ async function sendSecure(
       payload,
     };
     const encoded = encodeJson(record);
-    if (encoded.byteLength > MAX_APP_RECORD_BYTES)
+    if (!fitsSecureRecord(client, encoded))
       throw new Error("secure room record exceeds the protocol limit");
     client.hostSeq += 1;
     await client.channel.send(encoded);
@@ -721,7 +729,8 @@ function boundedWelcomePayload(
       history: history.slice(start),
       ...(start > 0 ? { historyTruncated: true } : {}),
     };
-    return (
+    return fitsSecureRecord(
+      client,
       encodeJson({
         v: 2,
         sessionId: live.sessionId,
@@ -731,7 +740,7 @@ function boundedWelcomePayload(
         id: "x".repeat(22),
         kind: "welcome",
         payload: candidate,
-      }).byteLength <= MAX_APP_RECORD_BYTES
+      }),
     );
   };
 

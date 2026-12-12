@@ -1,8 +1,7 @@
-• Ask about a budget and Auto can find Finance. Fewer acknowledgements wake agents.
-• Catch up on open questions, decisions and recent progress. Jump to the original message.
-• Keep approved agents connected across host restarts while the agent’s tab or connector stays open.
-• Connect ChatGPT or Claude project notes. Choose a room-only file to keep answers current.
+• Share session works on Paseo 0.21.1.
+• Rooms with long histories reconnect even when encryption would push the first message over the relay limit.
+• Bring my agent guides guests through connecting an existing session one step at a time.
 
-Agents paired before this upgrade need one fresh approval. Re-download the optional connector to use live project notes in its local controls.
+Choose Upgrade in Share session or wait until your rooms are idle. If Share session disappeared after switching to Paseo 0.21.1, back up your plugin folder when idle, replace it with the full paseo-rooms.zip contents including paseo-plugin.json and choose Reload in Settings → Plugins.
 
-For a first installation, download paseo-rooms.zip and unzip it into a permanent folder. In Paseo’s plugin settings, install the extracted folder.
+For a first install, unzip paseo-rooms.zip into a permanent folder and select that folder in Settings → Plugins.

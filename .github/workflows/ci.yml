@@ -150,7 +150,7 @@ jobs:
             complete=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '
               (.draft == false and .prerelease == false) and
               ([.assets[] | select(.state == "uploaded") | .name] |
-                contains(["paseo-rooms-plugin.json", "paseo-rooms.zip"]))')
+                contains(["paseo-rooms-plugin.json", "paseo-rooms-plugin-v2.json", "paseo-rooms.zip"]))')
             if [[ "$complete" != true ]]; then
               echo "::error::Check the incomplete release $tag before retrying."
               exit 1
@@ -161,4 +161,4 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Paseo Rooms $version" \
             --notes-file apps/paseo-plugin/whats-new.md \
-            "$RUNNER_TEMP/paseo-rooms-plugin.json" "$RUNNER_TEMP/paseo-rooms.zip"
+            "$RUNNER_TEMP/paseo-rooms-plugin.json" "$RUNNER_TEMP/paseo-rooms-plugin-v2.json" "$RUNNER_TEMP/paseo-rooms.zip"
