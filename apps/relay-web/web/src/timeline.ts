@@ -1,4 +1,5 @@
 import type { StreamEvent, TimelineItem } from "./api.js";
+import { hostContextIsSafe } from "../../shared/host-consultation.js";
 import { isRoomImage, type RoomImage } from "../../shared/room-attachments.js";
 import {
   isSourceMessageId,
@@ -28,6 +29,22 @@ type TimelineRow =
   | { item: DisplayItem; index: number }
   | { thread: RoomThread }
   | { exchange: RoomAgentExchange; showQuestion: boolean };
+
+// Older hosts streamed the raw native reply. Keep the same display rules for
+// the chat, copied text and catch-up, including during a split control header.
+export function visibleHostText(
+  raw: string,
+  exchanges: RoomAgentExchange[] = [],
+) {
+  if (!raw.trimStart().startsWith("[Room ")) return raw;
+  if (/^\s*\[Room [0-9a-f]{0,12}$/.test(raw)) return "";
+  const content = raw.replace(/^\s*\[Room [0-9a-f]{12}\]\s*/, "");
+  if (content === raw) return raw;
+  return hostContextIsSafe(content) &&
+    !exchanges.some((x) => x.hostAnswer === content)
+    ? content
+    : "";
+}
 
 function matchesAddress(item: DisplayItem, exchange: RoomAgentExchange) {
   if (item.kind !== "assistant" || exchange.askedBy !== "Host agent")
@@ -178,8 +195,13 @@ export function projectTimeline(
     if (!item || typeof item !== "object") continue;
     const key = id(index++, item);
     switch (item.type) {
+      case "room_consultation":
+        continue;
       case "user_message": {
         const value = text(item.text);
+        // Earlier hosts sent the canned subject with this reserved header.
+        // It must not be interpreted as a participant's name or a new turn.
+        if (value.startsWith("[Room consultation]\n")) continue;
         const match = value.match(collaborator);
         output.push({
           id:

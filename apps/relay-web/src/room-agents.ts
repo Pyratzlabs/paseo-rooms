@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 import timers from "node:timers";
 import { dialogueQuestion, dialogueTopic } from "../shared/agent-dialogue.js";
-import { hostContextIsSafe } from "../shared/host-consultation.js";
+import { hostReplyFacts } from "../shared/host-consultation.js";
 import type { ConsultHost } from "./consult-host.js";
 import { RoomDiscussion } from "./room-discussion.js";
 import type { HostRequest } from "../shared/host-approvals.js";
@@ -769,9 +769,9 @@ export class RoomAgents {
     // Let the receipt and visible stop control publish before starting the host.
     await Promise.resolve();
     if (controller.signal.aborted) return;
-    let context: string | undefined;
+    let response: Awaited<ReturnType<ConsultHost>>;
     try {
-      context = await consult(
+      response = await consult(
         e.dialogue?.topic ?? e.initialQuestion,
         controller.signal,
         e.dialogue?.question,
@@ -780,25 +780,32 @@ export class RoomAgents {
       // Failure is visible in the thread. Never substitute someone else's reply.
     }
     if (controller.signal.aborted || this.active.get(e.id) !== e) return;
-    if (!context) {
+    if (typeof response !== "string" || !response) {
       this.end(e);
       thread.status = "answered";
       thread.speaker = "Room summary";
+      const reason = typeof response === "object" ? response.reason : undefined;
       thread.answer =
-        "The host agent didn’t return a shareable answer. Try again when it’s idle, or ask @Host agent directly.";
-    } else if (e.dialogue) {
-      delete e.consulting;
-      this.summarize(e, context);
+        reason === "busy"
+          ? "Host agent is busy. Try again when it finishes."
+          : reason === "timeout"
+            ? "Host agent didn’t reply within 90 seconds. The discussion stopped."
+            : reason === "review"
+              ? "Host agent replied, but the reply needs review before sharing. Ask the host to review it in Paseo."
+              : "Rooms couldn’t verify a reply from Host agent. The discussion stopped.";
     } else {
       delete e.consulting;
-      this.dispatch(
-        e,
-        e.first,
-        "Original question:\n" +
-          e.initialQuestion +
-          "\n\nHost context:\n" +
-          context,
-      );
+      e.current.hostAnswer = response;
+      if (e.dialogue) this.summarize(e, response);
+      else
+        this.dispatch(
+          e,
+          e.first,
+          "Original question:\n" +
+            e.initialQuestion +
+            "\n\nHost context:\n" +
+            response,
+        );
     }
     unattended(() => this.publish());
   }
@@ -856,12 +863,13 @@ export class RoomAgents {
         );
       }
     } else {
-      if (!hostContextIsSafe(text))
+      const facts = hostReplyFacts(text);
+      if (!facts)
         return finish(
           "Room summary",
           "The reply needs human review before another agent can use it.",
         );
-      this.summarize(e, text);
+      this.summarize(e, facts);
     }
   }
 

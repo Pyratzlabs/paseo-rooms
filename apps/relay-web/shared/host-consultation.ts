@@ -32,15 +32,33 @@ function plain(text: string) {
   );
 }
 
+// A greeting or a polite lead-in isn't part of the question. Strip only
+// these fixed phrases, never an arbitrary sentence before a question word.
+export function addressedRequest(text: string) {
+  return text
+    .trim()
+    .replace(/[ \t]+/g, " ")
+    .replace(/^(?:hey|hello|hi)\b[ ,:;.!]+/i, "")
+    .replace(
+      /^(?:please )?(?:(?:can|could|would|will) you|you (?:can|should)|(?:i (?:want|need)|i['’]d like) you to|feel free to) +(?=(?:please |just )*(?:ask|consult|check|chat|talk|speak|compare notes|discuss)\b)/i,
+      "",
+    )
+    .replace(/^(?:please )?(?:just )?/i, "");
+}
+
 export function informational(question: string) {
+  const request = addressedRequest(question).replace(
+    /^(?:(?:can|could|would) you (?:please )?)?(?:tell me|help me understand|explain|find out) +(?=(?:what|which|why|when|who|how|where)\b)/i,
+    "",
+  );
   return (
     question.length <= 360 &&
-    plain(question) &&
+    plain(request) &&
     (/^(?:what|when|who|where|why|which|how|is|are|has|have|did|does|do (?:we|you|they)|was|were|(?:can|could) you (?:explain|clarify|estimate|summari[sz]e))\b[^?]+\??$/i.test(
-      question,
+      request,
     ) ||
       /^(?:(?:project|pilot|launch|disk|test|current) )?(?:start|date|status|timeline|eta|seats|results|usage|space|progress|blockers|milestones?)\?$/i.test(
-        question,
+        request,
       ))
   );
 }
@@ -93,7 +111,7 @@ export function requestsHostConsultation(question: string): boolean {
   if (question.length > 360 || /[\r\n]/.test(question)) return false;
   // A short description may identify the host before a request like
   // “Chat with it to find out …”. Never infer a host from “it” alone.
-  const parts = question.trim().split(/[.]\s+/);
+  const parts = addressedRequest(question).split(/[.]\s+/);
   if (parts.length > 2) return false;
   const request = parts.pop()!;
   const background = parts[0];
@@ -120,11 +138,61 @@ export function requestsHostConsultation(question: string): boolean {
 
 export function hostContextIsSafe(text: string): boolean {
   if (text.length > 800 || /[\r\n]/.test(text)) return false;
+  // Missing evidence can be reported. Uncertain disclosure permissions
+  // still need an owner, regardless of the model's send decision.
+  if (
+    /\b(?:unknown|unverified|cannot|can['’]t)\b/i.test(text) &&
+    /\b(?:share|sharing|shareable|disclos\w*|consent|visibility|permitted|authorization)\b/i.test(
+      text,
+    )
+  )
+    return false;
   // Allow passive descriptions of review candidates, never a directive
   // to delete, a claim of completed action or a command to execute.
-  const facts = text.replace(
-    /\b(?:(?:eligible|candidates?) for (?:deletion|removal|cleanup)|(?:deletion|removal|cleanup) candidates?|review before (?:deletion|removal|cleanup))\b/gi,
-    "review candidates",
-  );
+  const facts = text
+    .replace(
+      /\b(?:(?:eligible|candidates?) for (?:deletion|removal|cleanup)|(?:deletion|removal|cleanup) candidates?|review before (?:deletion|removal|cleanup))\b/gi,
+      "review candidates",
+    )
+    // A concrete gap in the evidence is itself a fact. Normalize only for
+    // validation. Preserve the actual caveat and review speculative claims.
+    .replace(
+      /\b(?:is|are|remain|remains) (?:currently |still )?unknown(?=\.|$)/gi,
+      "is unverified",
+    )
+    .replace(
+      /(^|\. )(?:I|we) (?:cannot|can['’]t) (?:confirm|verify|determine) (?=(?:whether|which|how|when|current|the current)\b)/gi,
+      "$1Unverified ",
+    );
   return ordinaryAnswer(facts);
+}
+
+// Keep the full answer in the original conversation. A responder may use
+// the observations preceding a separate storage recommendation, but must
+// never receive the recommendation as an instruction from another agent.
+export function hostReplyFacts(text: string): string | undefined {
+  if (hostContextIsSafe(text)) return text;
+  if (text.length > 800 || /[\r\n]/.test(text)) return;
+  const end = text.lastIndexOf(". ");
+  if (end < 0) return;
+  const facts = text.slice(0, end + 1);
+  const advice = text.slice(end + 2).trim();
+  if (
+    !/\b(?:environments?|sessions?|disk|storage|artifacts?|caches?)\b/i.test(
+      facts,
+    ) ||
+    !hostContextIsSafe(facts) ||
+    !/^(?:review|reuse|consider|prefer|automatic cleanup)\b/i.test(advice)
+  )
+    return;
+  // Check the entire omitted sentence too. Only the cleanup wording for
+  // disposable test data is exempted, never links, secrets or other actions.
+  const target =
+    /\bclean ?up (?:of |for )?(?:disposable|temporary|unused|inactive|expired|stale) (?:test |build )?(?:runs|sessions|artifacts|environments|caches)\b/i;
+  if (
+    !target.test(advice) ||
+    !hostContextIsSafe(advice.replace(target, "retention"))
+  )
+    return;
+  return facts;
 }

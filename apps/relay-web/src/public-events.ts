@@ -4,6 +4,7 @@ import {
   ROOM_CONNECTOR_TOOLS,
 } from "../shared/room-connector-tools.js";
 import { projectRoomQuestion } from "./questions.js";
+import type { TimelineEntry } from "./paseo.js";
 
 const questionTools = new Set([
   "AskUserQuestion",
@@ -36,26 +37,55 @@ function privateMcpName(value: unknown): string | undefined {
   );
 }
 
+const consultation = { type: "room_consultation" };
+const replyMarker = /^\s*\[Room [0-9a-f]{12}\]/;
+
+function consultationRequest(item: unknown) {
+  const message = item as { type?: string; text?: unknown } | null;
+  return (
+    message?.type === "user_message" &&
+    typeof message.text === "string" &&
+    message.text.startsWith("[Room consultation]\n") &&
+    message.text.includes(
+      "\nUse existing context only. No tools or changes. Reply with [Room ",
+    )
+  );
+}
+
+// Projected history already combines response fragments. Keep turn IDs local,
+// using them only to exclude unmarked responses to private control prompts.
+export function publicRoomHistory(entries: TimelineEntry[]) {
+  const turns = new Set(
+    entries
+      .filter((e) => e.turnId && consultationRequest(e.item))
+      .map((e) => e.turnId),
+  );
+  return entries.map(({ item, timestamp, turnId }) => {
+    const type = (item as { type?: string } | null)?.type;
+    return {
+      timestamp,
+      item:
+        turns.has(turnId) &&
+        (type === "assistant_message" || type === "reasoning")
+          ? consultation
+          : publicTimelineItem(item),
+    };
+  });
+}
+
 /** Paseo can include raw questions and answers in tool details and metadata. */
 export function publicTimelineItem(item: unknown): unknown {
   if (!item || typeof item !== "object") return item;
   const message = item as { type?: unknown; text?: unknown };
-  // Keep the factual query visible without exposing response formatting
-  // instructions or the short-lived correlation label in the shared UI.
+  // The host's prompt is a protocol message, not a person. Only the validated
+  // answer belongs in the discussion, never the unreviewed provider output.
   if (
-    message.type === "user_message" &&
-    typeof message.text === "string" &&
-    message.text.startsWith("[Room consultation]\n")
-  ) {
-    const [label, topic, format] = message.text.split("\n");
-    if (
-      topic &&
-      format?.startsWith(
-        "Use existing context only. No tools or changes. Reply with [Room ",
-      )
-    )
-      return { ...item, text: label + "\n" + topic };
-  }
+    consultationRequest(item) ||
+    (message.type === "assistant_message" &&
+      typeof message.text === "string" &&
+      replyMarker.test(message.text))
+  )
+    return consultation;
   // Paseo 0.20.3 records the Codex async follow-up as unmarked user text.
   if (
     message.type === "user_message" &&
@@ -103,6 +133,78 @@ export function publicTimelineItem(item: unknown): unknown {
     type: "tool_call",
     name: tool.name,
     status: typeof tool.status === "string" ? tool.status : undefined,
+  };
+}
+
+// Subscribe separately for each room. A native reply can arrive in pieces,
+// including a split marker. Hold only a possible marker, replay ordinary text
+// unchanged, and stop masking at a message or turn boundary.
+export function publicRoomStream() {
+  let pending: unknown[] = [];
+  let prefix = "";
+  let state: "checking" | "ordinary" | "hidden" = "checking";
+  let messageId: unknown;
+  let turnId: unknown;
+  let consultationTurn: unknown;
+  return (event: { type: string; item?: unknown; turnId?: unknown }) => {
+    const item =
+      event.type === "timeline"
+        ? (event.item as { type?: string; text?: string; messageId?: unknown })
+        : undefined;
+    const assistant =
+      item?.type === "assistant_message" && typeof item.text === "string";
+    const frames: unknown[] = [];
+    // When the provider includes a turn ID on the request, also mask any
+    // reasoning or malformed response from that turn, even without a marker.
+    if (item?.type === "user_message")
+      consultationTurn = consultationRequest(item) ? event.turnId : undefined;
+    else if (event.type !== "timeline" && event.type !== "turn_started")
+      consultationTurn = undefined;
+    if (
+      consultationTurn &&
+      event.turnId === consultationTurn &&
+      (assistant || item?.type === "reasoning")
+    )
+      return frames;
+    if (
+      !assistant ||
+      (item.messageId && item.messageId !== messageId) ||
+      (event.turnId && event.turnId !== turnId)
+    ) {
+      frames.push(...pending);
+      pending = [];
+      prefix = "";
+      state = "checking";
+      messageId = item?.messageId;
+      turnId = event.turnId;
+    }
+    if (assistant) {
+      if (state === "hidden") return frames;
+      if (state === "ordinary") return [...frames, publicStreamEvent(event)];
+      const start = (prefix + item.text).trimStart();
+      if (replyMarker.test(start)) {
+        state = "hidden";
+        pending = [];
+        prefix = "";
+        return frames;
+      }
+      if (
+        start &&
+        ("[Room ".startsWith(start) || /^\[Room [0-9a-f]{0,12}$/.test(start))
+      ) {
+        // The marker is 19 characters at most, even with one-byte chunks.
+        if (start === prefix) return frames;
+        prefix = start;
+        pending.push(event);
+        return frames;
+      }
+      if (start) state = "ordinary";
+      frames.push(...pending);
+      pending = [];
+      prefix = "";
+    }
+    frames.push(publicStreamEvent(event));
+    return frames;
   };
 }
 

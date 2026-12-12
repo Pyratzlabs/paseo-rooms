@@ -181,6 +181,7 @@ export async function getAgentHandle(
 export interface TimelineEntry {
   item: unknown;
   timestamp: string;
+  turnId?: string;
 }
 
 /**
@@ -208,7 +209,11 @@ export async function fetchFullHistory(
     });
     entries.unshift(...page.entries);
   }
-  return entries.map((e) => ({ item: e.item, timestamp: e.timestamp }));
+  return entries.map(({ item, timestamp, turnId }) => ({
+    item,
+    timestamp,
+    turnId,
+  }));
 }
 
 export type StreamHandler = (

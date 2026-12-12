@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import type { SecureInvite } from "../secure-room-client";
 import { configuredRelayTarget } from "../relay-origin";
+import { connectorDownload } from "../connector-download";
 import { ChatBriefForm, ConnectedBrief } from "./ChatBriefForm";
 import stdioConnector from "../../../../room-connector/dist/paseo-rooms-connector.cjs?url";
 import desktopExtension from "../../../../room-connector/dist/paseo-rooms.mcpb?url";
@@ -30,7 +31,7 @@ const macDownload =
       release +
       "/Paseo-Rooms-Mac.zip"
     : null);
-const codexCommand = "node ~/Downloads/paseo-rooms-connector.cjs --codex";
+const connector = connectorDownload(stdioConnector);
 
 function useCopy() {
   const [status, setStatus] = useState<"idle" | "done" | "manual">("idle");
@@ -118,8 +119,6 @@ function TerminalSetup({
   const command = useCopy();
   const code = useCopy();
   const provider = sessions[app].name;
-  // Use a distinct filename so Safari doesn't run a previous MCP-only download.
-  const start = "node ~/Downloads/paseo-rooms-join.cjs --join";
   useEffect(() => {
     if (typeof pass !== "object") return;
     const timeout = window.setTimeout(
@@ -150,7 +149,7 @@ function TerminalSetup({
           <small>1 of 3</small>
           <h3>Get the connector for {provider}</h3>
           <p>
-            Save <strong>paseo-rooms-join.cjs</strong> in Downloads. Leave it
+            Save <strong>{connector.filename}</strong> in Downloads. Leave it
             unopened.
             {app === "ChatGPT" &&
               " For regular ChatGPT chats, see Other ways to connect."}
@@ -159,7 +158,7 @@ function TerminalSetup({
             <a
               className="agent-primary"
               href={stdioConnector}
-              download="paseo-rooms-join.cjs"
+              download={connector.filename}
               onClick={() => setStep("command")}
             >
               Download connector
@@ -169,7 +168,7 @@ function TerminalSetup({
               className="agent-link"
               onClick={() => setStep("command")}
             >
-              I have the file
+              I have this version
             </button>
           </div>
           <p className="agent-context-note">
@@ -202,16 +201,13 @@ function TerminalSetup({
           </h3>
           {step === "command" ? (
             <>
-              <p>
-                Paste this command in Terminal and press Return. Keep Terminal
-                open.
-              </p>
-              <code dir="ltr">{start}</code>
+              <p>Paste in Terminal and press Return. Keep Terminal open.</p>
+              <code dir="ltr">{connector.join}</code>
               <button
                 type="button"
                 className="agent-primary"
                 onClick={async () => {
-                  if (await command.copy(start)) void prepareCode();
+                  if (await command.copy(connector.join)) void prepareCode();
                 }}
               >
                 Copy command
@@ -320,7 +316,7 @@ function ManualCodex({ invite }: { invite: SecureInvite }) {
       </p>
       <ol>
         <li>
-          <a href={stdioConnector} download="paseo-rooms-connector.cjs">
+          <a href={stdioConnector} download={connector.filename}>
             Download the connector
           </a>{" "}
           and leave the file in Downloads.
@@ -328,11 +324,11 @@ function ManualCodex({ invite }: { invite: SecureInvite }) {
         <li>
           Run this in Terminal and keep it open.
           <div className="connector-command">
-            <code>{codexCommand}</code>
+            <code>{connector.manual}</code>
             <button
               type="button"
               className="agent-secondary"
-              onClick={() => void copy(codexCommand)}
+              onClick={() => void copy(connector.manual)}
             >
               {status === "done" ? "Command copied" : "Copy command"}
             </button>
@@ -383,7 +379,7 @@ function DirectConnection({
             </>
           ) : (
             <>
-              <a href={stdioConnector} download="paseo-rooms-connector.cjs">
+              <a href={stdioConnector} download={connector.filename}>
                 Download the connector
               </a>
               . Save it in Downloads and leave it unopened. Requires Node.js
@@ -404,9 +400,7 @@ function DirectConnection({
               </a>{" "}
               using this command with the full file path.
               <pre>
-                <code>
-                  {'node "/absolute/path/to/paseo-rooms-connector.cjs"'}
-                </code>
+                <code>{`node "/absolute/path/to/${connector.filename}"`}</code>
               </pre>
             </li>
             <li>
@@ -426,8 +420,9 @@ function DirectConnection({
             <pre>
               <code>
                 {app === "Codex"
-                  ? "codex mcp add paseo-rooms -- node ~/Downloads/paseo-rooms-connector.cjs"
-                  : "claude mcp add --transport stdio --scope local paseo-rooms -- node ~/Downloads/paseo-rooms-connector.cjs"}
+                  ? "codex mcp add paseo-rooms -- " + connector.command
+                  : "claude mcp add --transport stdio --scope local paseo-rooms -- " +
+                    connector.command}
               </code>
             </pre>
           </li>

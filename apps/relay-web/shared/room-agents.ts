@@ -33,6 +33,8 @@ export function isAgentActivity(value: unknown): value is AgentActivity {
 
 export interface RoomAgentExchange {
   activity?: AgentActivity | "consulting";
+  /** Public facts returned by the host for this specific exchange. */
+  hostAnswer?: string;
   id: string;
   timestamp?: string;
   sourceMessageId?: string;
@@ -166,6 +168,11 @@ export function isRoomAgentCollaboration(
         typeof e.question === "string" &&
         e.question.length > 0 &&
         e.question.length <= MAX_AGENT_TURN &&
+        (e.hostAnswer === undefined ||
+          (typeof e.hostAnswer === "string" &&
+            e.hostAnswer.length > 0 &&
+            e.hostAnswer.length <= 800 &&
+            !/[\r\n]/.test(e.hostAnswer))) &&
         (e.discussionId === undefined || validId(e.discussionId)) &&
         (e.status === "answered"
           ? typeof e.answer === "string" &&

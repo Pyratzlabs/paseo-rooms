@@ -1,7 +1,8 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
-import { withThreads, type DisplayItem } from "../timeline";
+import { visibleHostText, withThreads, type DisplayItem } from "../timeline";
+import { hostContextIsSafe } from "../../../shared/host-consultation";
 import type {
   RoomAgentCollaboration,
   RoomAgentExchange,
@@ -104,7 +105,8 @@ export function Timeline({
           );
         }
         if (item.kind === "assistant") {
-          const content = item.text.replace(/^\[Room [0-9a-f]{12}\] /, "");
+          const content = visibleHostText(item.text, collaboration?.exchanges);
+          if (!content) return null;
           return (
             <article
               className="message assistant-message"
@@ -247,6 +249,21 @@ function Discussion({
               <CopyRoomText text={x.answer!} />
             </article>
           ))}
+      {exchanges.map((turn) =>
+        turn.hostAnswer && hostContextIsSafe(turn.hostAnswer) ? (
+          <article
+            className="message assistant-message"
+            key={"host:" + turn.id}
+          >
+            <span className="author">
+              <AgentName name="Host agent" /> · Reply to{" "}
+              <bdi>{turn.agentName}</bdi>
+            </span>
+            <p className="agent-plain-text">{turn.hostAnswer}</p>
+            <CopyRoomText text={turn.hostAnswer} />
+          </article>
+        ) : null,
+      )}
       {thread.status !== "sent" && (
         <article
           className="message assistant-message"

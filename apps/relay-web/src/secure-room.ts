@@ -22,8 +22,8 @@ import {
   subscribeAgent,
 } from "./paseo.js";
 import {
-  publicStreamEvent,
-  publicTimelineItem,
+  publicRoomStream,
+  publicRoomHistory,
   requiresRoomSnapshot,
 } from "./public-events.js";
 import {
@@ -436,9 +436,9 @@ async function roomSnapshot(
         : null,
       questions: await deps.listRoomQuestions(room.agentId),
     },
-    history: (await deps.fetchFullHistory(room.agentId)).map((entry) => ({
+    history: publicRoomHistory(await deps.fetchFullHistory(room.agentId)).map((entry) => ({
       ...entry,
-      item: decorateRoomItem(room, publicTimelineItem(entry.item)),
+      item: decorateRoomItem(room, entry.item),
     })),
     participants,
     working: info?.status === "running",
@@ -1730,6 +1730,7 @@ export async function openSecureRoomSocket(
     }
     live.presence.join(client, client.name, participant?.id);
     if (!live.unsubscribe && !live.subscribing) {
+      const project = publicRoomStream();
       live.subscribing = deps
         .subscribeAgent(room.agentId, ({ event, timestamp }) => {
           if (liveSecureRooms.get(room.token) !== live) return;
@@ -1739,19 +1740,20 @@ export async function openSecureRoomSocket(
             for (const member of live.clients) member.close();
             return;
           }
-          const publicEvent = publicStreamEvent(event);
-          const projected =
-            isObject(publicEvent) && publicEvent.type === "timeline"
-              ? {
-                  ...publicEvent,
-                  item: decorateRoomItem(room, publicEvent.item),
-                }
-              : publicEvent;
-          broadcastSecure(live, "event", {
-            type: "stream",
-            event: projected,
-            timestamp,
-          });
+          for (const publicEvent of project(event)) {
+            const projected =
+              isObject(publicEvent) && publicEvent.type === "timeline"
+                ? {
+                    ...publicEvent,
+                    item: decorateRoomItem(room, publicEvent.item),
+                  }
+                : publicEvent;
+            broadcastSecure(live, "event", {
+              type: "stream",
+              event: projected,
+              timestamp,
+            });
+          }
         })
         .then((unsubscribe) => {
           if (

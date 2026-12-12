@@ -2,7 +2,7 @@ import type { RoomAgentCollaboration } from "../../shared/room-agents.js";
 import { isObject, validId } from "../../shared/room-attachments.js";
 import { isAcknowledgement } from "../../shared/room-routing.js";
 import type { RoomQuestion } from "./api.js";
-import type { DisplayItem } from "./timeline.js";
+import { visibleHostText, type DisplayItem } from "./timeline.js";
 
 // Only opaque IDs, delivery states and a time cursor belong in tab storage.
 // In particular DisplayItem.id can contain the message body.
@@ -137,7 +137,9 @@ export function roomHighlights(
       continue;
     add(
       item.kind === "user" ? (item.author ?? "Host") : "Host agent",
-      item.text,
+      item.kind === "assistant"
+        ? visibleHostText(item.text, state.exchanges)
+        : item.text,
       { attribute: "message-index", id: String(index) },
       item.timestamp,
     );

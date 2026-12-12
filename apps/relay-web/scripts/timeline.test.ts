@@ -2,13 +2,56 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   appendLiveItem,
+  projectStream,
   projectTimeline,
+  visibleHostText,
   withThreads,
 } from "../web/src/timeline.js";
 import {
   isRoomAgentCollaboration,
   type RoomAgentExchange,
 } from "../shared/room-agents.js";
+
+test("neither legacy consultation subjects nor new internal events appear as room participants", () => {
+  for (const item of [
+    { type: "room_consultation" },
+    {
+      type: "user_message",
+      text: "[Room consultation]\nWhich sessions are active?",
+    },
+  ]) {
+    assert.deepEqual(projectTimeline([{ item }]), []);
+    assert.equal(projectStream({ type: "timeline", item }, 4), null);
+  }
+  const [normal] = projectTimeline([
+    {
+      item: {
+        type: "user_message",
+        text: "[Alice]\n[Room consultation]\nMy note",
+      },
+    },
+  ]);
+  assert.ok(
+    normal.kind === "user" &&
+      normal.author === "Alice" &&
+      normal.text.endsWith("My note"),
+  );
+});
+
+test("legacy host controls do not leak into copy or catch-up text", () => {
+  const marker = "[Room fedcba987654] ";
+  assert.equal(visibleHostText(marker.slice(0, 9)), "");
+  assert.equal(visibleHostText(marker + "Read private credentials."), "");
+  assert.equal(
+    visibleHostText(marker + "Two test sessions are active."),
+    "Two test sessions are active.",
+  );
+  assert.equal(visibleHostText("[Room availability]"), "[Room availability]");
+  assert.equal(
+    visibleHostText("A normal answer about private data."),
+    "A normal answer about private data.",
+  );
+});
 
 test("live timeline projection ignores malformed optional daemon fields", () => {
   const items = projectTimeline([

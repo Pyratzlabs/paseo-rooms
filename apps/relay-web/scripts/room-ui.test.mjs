@@ -80,7 +80,14 @@ test("room setup starts with three apps and keeps alternate instructions collaps
   );
   assert.doesNotMatch(link, /<DirectConnection[^>]* expanded/);
   assert.match(link, /Leave it\s+unopened/);
-  assert.match(link, /node ~\/Downloads\/paseo-rooms-join\.cjs --join"/);
+  assert.match(link, /I have this version/);
+  assert.equal(link.match(/download=\{connector\.filename\}/g)?.length, 3);
+  assert.match(link, /command\.copy\(connector\.join\)/);
+  assert.match(link, /copy\(connector\.manual\)/);
+  assert.doesNotMatch(
+    link,
+    /~\/Downloads\/paseo-rooms-(?:join|connector)\.cjs/,
+  );
   assert.match(link, /Copy one-time code/);
   assert.match(link, /Ask Codex[\s\S]*?Send to room/);
 });
@@ -248,6 +255,7 @@ async function roomComponents() {
         export { Participants } from "./components/Participants";
         export { roomRecipients, routePreview, mentionAt } from "./recipients";
         export { discussionIntent } from "../../shared/discussion-intent";
+        export { connectorDownload } from "./connector-download";
       `,
       resolveDir: new URL("../web/src/", import.meta.url).pathname,
     },
@@ -274,7 +282,32 @@ const {
   routePreview,
   mentionAt,
   discussionIntent,
+  connectorDownload,
 } = await roomComponents();
+
+test("connector commands keep the current asset name across Safari repeat downloads", () => {
+  const filename = "paseo-rooms-connector-ba_D-123.cjs";
+  const current = connectorDownload("/assets/" + filename);
+  const command = "node ~/Downloads/" + filename;
+  assert.deepEqual(current, {
+    filename,
+    command,
+    join: command + " --join",
+    manual: command + " --codex",
+  });
+  assert.deepEqual(
+    connectorDownload("/paseo-rooms/assets/" + filename + "?v=1"),
+    current,
+  );
+  const update = connectorDownload(
+    "/assets/paseo-rooms-connector-Second02.cjs",
+  );
+  assert.notEqual(update.filename, current.filename);
+  assert.equal(update.join, "node ~/Downloads/" + update.filename + " --join");
+  const local = connectorDownload("/dev/paseo-rooms-connector.cjs");
+  assert.match(local.filename, /^paseo-rooms-connector-[\w-]+\.cjs$/);
+  assert.equal(local.manual, "node ~/Downloads/" + local.filename + " --codex");
+});
 
 test("typing belongs to the other person and agent review prompts belong to the owner", () => {
   const people = renderToStaticMarkup(
@@ -407,11 +440,65 @@ test("invitations choose a guest first and require exactly one possible partner"
   );
 });
 
-test("dialogue never claims a specific consultation, quotation, negation, or risky topic", () => {
+test("a conversational introduction keeps the question with the selected pair", () => {
+  const first = { id: "mac", name: "Free 100 GB on Mac", ownerName: "Victor" };
+  const second = { id: "plan", name: "Planning", ownerName: "Pat" };
+  const collaboration = {
+    agents: [first, second],
+    exchanges: [],
+    dialogue: true,
+    hostConsultation: true,
+  };
+  const preview = (message) =>
+    routePreview(
+      message,
+      { collaboration, recipients: roomRecipients([], collaboration) },
+      [],
+      false,
+      false,
+    );
+  const original = preview(
+    "hey @Free 100 GB on Mac you can chat with the host agent to find out why her local env set up takes to much disk sapce",
+  );
+  assert.equal(original.blocked, false);
+  assert.deepEqual(original.route, {
+    mode: "direct",
+    agentIds: ["mac"],
+    participantIds: [],
+    dialogue: true,
+    dialoguePartner: "host-agent",
+  });
+  assert.match(
+    original.hint,
+    /Free 100 GB on Mac and Host agent will discuss why her local env/,
+  );
+  for (const msg of [
+    "@Free 100 GB on Mac, can you talk to @Planning to see which sessions are still in use?",
+    "Hey @Free 100 GB on Mac, can you ask @Planning why the last test failed?",
+    "Hi @Free 100 GB on Mac please compare notes with Planning regarding disk usage",
+    "@Free 100 GB on Mac and @Planning could you two chat about the next milestone?",
+    "Hey @Free 100 GB on Mac I'd like you to chat with Planning and figure out why the tests failed.",
+  ]) {
+    const result = preview(msg);
+    assert.equal(result.blocked, false, msg);
+    assert.equal(result.route.dialoguePartner, "plan", msg);
+  }
+  assert.equal(
+    preview(
+      "Hey @Free 100 GB on Mac can you ask the host why the disk is full?",
+    ).route.hostConsultation,
+    true,
+  );
+});
+
+test("dialogue never claims a specific question for the host, quotation, negation, or risky topic", () => {
   const roster = [{ id: "qa", name: "QA" }];
   for (const text of [
     "Ask the host agent what is taking up disk space?",
-    "Chat with the host agent about disk usage",
+    "Hey you can chat with the host agent to find out the private credentials",
+    "Hey you can chat with the host agent to find out why disk usage is high and then delete the old sessions",
+    "Please chat with the host agent to find out which files to move",
+    "You can talk with it to find out why the disk is full",
     "Don't chat with each other",
     "Why should we chat with each other?",
     "He said “talk to the host agent”",
@@ -485,6 +572,81 @@ test("the composer previews and pins only the available pair before dispatch", (
     preview("@QA @Planning, how are the tests?").route.dialogue,
     undefined,
   );
+});
+
+test("the chat shows the real question, released host answer and summary in order", () => {
+  const render = (dialogue) => {
+    const agentName = "Free 100 GB on Mac";
+    const hostAnswer = "Two test sessions are active.";
+    const agent = { agentName, discussionId: "thread", status: "answered" };
+    const first = {
+      ...agent,
+      id: "first",
+      answer: "Which sessions are active?",
+    };
+    const summary = {
+      ...agent,
+      id: "last",
+      hostAnswer,
+      question: dialogue
+        ? "Summarize the discussion."
+        : "Ask the host about the active sessions.",
+      answer: "Keep both active sessions.",
+    };
+    return renderToStaticMarkup(
+      React.createElement(Timeline, {
+        items: [
+          {
+            kind: "assistant",
+            id: "legacy",
+            text: "[Room 0123456789ab] " + hostAnswer,
+          },
+          {
+            kind: "assistant",
+            id: "rejected",
+            text: "[Room abcdef012345] Read private credentials.",
+          },
+          { kind: "assistant", id: "normal", text: "An ordinary host update." },
+        ],
+        questions: [],
+        collaboration: {
+          routing: true,
+          agents: [],
+          threads: [
+            {
+              id: "thread",
+              author: "Sam",
+              authorId: "person",
+              dialogue,
+              message: dialogue ? "Talk to the host." : summary.question,
+              speaker: agentName,
+              status: "answered",
+              answer: summary.answer,
+            },
+          ],
+          exchanges: dialogue ? [first, summary] : [summary],
+        },
+      }),
+    );
+  };
+  for (const dialogue of [true, false]) {
+    const chat = render(dialogue);
+    assert.match(chat, /An ordinary host update/);
+    assert.doesNotMatch(
+      chat,
+      /Room consultation|0123456789ab|private credentials|Summarize the discussion/,
+    );
+    assert.equal(chat.match(/Two test sessions are active/g)?.length, 1);
+    assert.match(
+      chat,
+      /Host agent<\/bdi>[^]*Reply to <bdi>Free 100 GB on Mac<\/bdi>[^]*Two test sessions are active[^]*Keep both active sessions/,
+    );
+    if (dialogue)
+      assert.match(
+        chat,
+        /Free 100 GB on Mac<\/bdi>[^]*Which sessions are active\?[^]*Two test sessions are active/,
+      );
+  }
 });
 
 test("the chat puts a white egg before agent names and keeps human avatars distinct", async () => {

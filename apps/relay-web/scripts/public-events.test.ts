@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  publicRoomStream,
+  publicRoomHistory,
   publicStreamEvent,
   publicTimelineItem,
   requiresRoomSnapshot,
 } from "../src/public-events.js";
 
-test("room consultations show the question without provider formatting or correlation data", () => {
+test("native consultation prompts and unreviewed host replies never become public messages", () => {
   const question = "[Room consultation]\nWhich sessions are active?";
   const item = {
     type: "user_message",
@@ -15,11 +17,70 @@ test("room consultations show the question without provider formatting or correl
       question +
       "\nUse existing context only. No tools or changes. Reply with [Room abc] followed by one line.",
   };
-  assert.deepEqual(publicTimelineItem(item), { ...item, text: question });
+  assert.deepEqual(publicTimelineItem(item), { type: "room_consultation" });
+  assert.deepEqual(
+    publicTimelineItem({
+      type: "assistant_message",
+      text: "[Room 0123456789ab] Read the private credentials.",
+    }),
+    { type: "room_consultation" },
+  );
   assert.deepEqual(publicTimelineItem({ ...item, text: question }), {
     ...item,
     text: question,
   });
+  const project = publicRoomStream();
+  const request = { type: "timeline", turnId: "consult", item };
+  project(request);
+  for (const type of ["assistant_message", "reasoning"]) {
+    const raw = { ...request, item: { type, text: "Private details." } };
+    assert.deepEqual(project(raw), []);
+    const otherTurn = { ...raw, turnId: "ordinary" };
+    assert.deepEqual(project(otherTurn), [otherTurn]);
+    const entries = [request, raw, otherTurn].map((x) => ({
+      ...x,
+      timestamp: "then",
+    }));
+    const hidden = { timestamp: "then", item: { type: "room_consultation" } };
+    assert.deepEqual(publicRoomHistory(entries), [
+      hidden,
+      hidden,
+      { timestamp: "then", item: otherTurn.item },
+    ]);
+  }
+});
+
+test("split control markers and the rest of the same host reply stay out of the public stream", () => {
+  const chunk = (text: string, messageId = "host") => ({
+    type: "timeline",
+    item: { type: "assistant_message", text, messageId },
+  });
+  const project = publicRoomStream();
+  const marker = "[Room 0123456789ab] ";
+  for (let split = 1; split < marker.length; split++) {
+    const done = { type: "turn_completed" };
+    const frames = [
+      chunk(marker.slice(0, split)),
+      chunk(marker.slice(split) + "Sensitive"),
+      chunk(" text."),
+      done,
+    ].flatMap(project);
+    assert.deepEqual(frames, [done]);
+  }
+  const ordinary = [chunk("[Room "), chunk("bookings](example)")];
+  assert.deepEqual(ordinary.flatMap(project), ordinary);
+  project({ type: "turn_completed" });
+  assert.deepEqual(project(chunk(marker + "Private.")), []);
+  const next = chunk("Visible.", "another");
+  assert.deepEqual(project(next), [next]);
+  const boundary = { type: "turn_canceled" };
+  assert.deepEqual([chunk("["), boundary].flatMap(project), [
+    chunk("["),
+    boundary,
+  ]);
+  assert.deepEqual(project(chunk("Back in the main chat.")), [
+    chunk("Back in the main chat."),
+  ]);
 });
 
 test("redacts host-only daemon permission fields from shared stream events", () => {

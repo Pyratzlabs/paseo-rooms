@@ -56,8 +56,8 @@ import {
   subscribeAgent,
 } from "./paseo.js";
 import {
-  publicStreamEvent,
-  publicTimelineItem,
+  publicRoomStream,
+  publicRoomHistory,
   requiresRoomSnapshot,
 } from "./public-events.js";
 import type { RoomQuestionResponse } from "./questions.js";
@@ -183,6 +183,7 @@ async function joinRoom(room: Room, socket: RoomSocket): Promise<void> {
       unsubscribe: null,
     };
     liveRooms.set(room.token, live);
+    const project = publicRoomStream();
     live.unsubscribe = await subscribeAgent(
       room.agentId,
       ({ event, timestamp }) => {
@@ -191,13 +192,15 @@ async function joinRoom(room: Room, socket: RoomSocket): Promise<void> {
           for (const ws of live!.sockets) ws.close(1012, "refresh room");
           return;
         }
-        const frame = JSON.stringify({
-          type: "stream",
-          event: publicStreamEvent(event),
-          timestamp,
-        });
-        for (const ws of live!.sockets) {
-          ws.send(frame);
+        for (const visible of project(event)) {
+          const frame = JSON.stringify({
+            type: "stream",
+            event: visible,
+            timestamp,
+          });
+          for (const ws of live!.sockets) {
+            ws.send(frame);
+          }
         }
       },
     );
@@ -764,12 +767,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
 
       if (req.method === "GET" && rest === "history") {
         const entries = await fetchFullHistory(room.agentId);
-        return json(200, {
-          entries: entries.map((entry) => ({
-            ...entry,
-            item: publicTimelineItem(entry.item),
-          })),
-        });
+        return json(200, { entries: publicRoomHistory(entries) });
       }
 
       if (req.method === "POST" && /^questions\/[^/]+\/respond$/.test(rest)) {

@@ -1,7 +1,7 @@
-• Choose Open as host in Share session to approve agents in the room. Verify a new guest once, then approve their next agent with one click.
-• Introduce two agents in chat. One asks a question, the other replies and the first summarizes. You can stop the discussion at any time.
-• See who’s typing, which agent is working and when a reply needs your review.
+• Tag your agent and ask it to talk to another agent in your own words. See the question, reply and summary together in chat.
+• Agents can share what they know and flag missing facts. Sensitive information and requests to take action still need your review.
+• The download and setup command now use the same versioned filename so Safari won’t start an older connector.
 
-When your rooms are idle, choose Upgrade in Share session. Download the updated connector for Codex or Claude Code to get automatic answers to routine questions and live activity updates.
+Choose Upgrade in Share session. To reconnect Codex or Claude Code, choose Bring my agent in the room, download the new connector and use the command shown there.
 
 For a first install, unzip paseo-rooms.zip into a permanent folder and select that folder in Settings → Plugins.
