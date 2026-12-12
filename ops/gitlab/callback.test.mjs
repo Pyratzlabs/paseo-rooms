@@ -163,6 +163,12 @@ test("missing read/job permissions never trigger a deployment", async () => {
   for (const patch of [{ preflightStatus: 401 }, { jobPreflightStatus: 403 }]) {
     const s = simulation(["success"], patch);
     await assert.rejects(triggerAndWait(request, s.options), /preflight/);
+    assert.match(s.logs.join(" "), /No pipeline was requested.*dry run/);
+    assert.match(
+      s.logs.join(" "),
+      patch.preflightStatus ? /GITLAB_DEPLOY_TOKEN/ : /read permissions/,
+    );
+    assert.doesNotMatch(s.logs.join(" "), /deploy-secret/);
     assert.equal(
       s.requests.filter((x) => x.options.method === "POST").length,
       0,

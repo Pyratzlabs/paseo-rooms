@@ -174,8 +174,10 @@ function DirectConnection({
         the host.
       </p>
       <p className="agent-context-note">
-        Approve a brief once for automatic replies. Questions you choose to
-        share with your private chat become part of its history.
+        For automatic replies, approve a brief or set{" "}
+        <code>PASEO_ROOMS_CONTEXT_FILE</code> to a dedicated .txt or .md file in
+        the connector environment and choose Follow in local controls. Questions
+        you share with your private chat become part of its history.
       </p>
       <AgentInvitation
         key={invite.ownerKey ?? invite.inviteSecret}
@@ -198,10 +200,15 @@ export function RoomLink({
 }) {
   const [selected, setSelected] = useState<App>("Paseo");
   const connected = briefAgent.state.status !== "idle";
+  if (connected)
+    return (
+      <section className="agent-help" aria-label="My connected agent">
+        <ConnectedBrief agent={briefAgent} />
+      </section>
+    );
   return (
-    <details className="agent-help" open={expanded || connected}>
+    <details className="agent-help" open={expanded}>
       <summary>Bring my agent</summary>
-      {connected && <ConnectedBrief agent={briefAgent} />}
       <div
         className="agent-apps"
         role="group"
@@ -232,8 +239,9 @@ export function RoomLink({
         </>
       ) : (
         <>
-          {(selected === "ChatGPT" || selected === "Claude") && !connected && (
+          {(selected === "ChatGPT" || selected === "Claude") && (
             <ChatBriefForm
+              key={"brief-" + selected}
               app={selected}
               invite={invite}
               participantName={participantName}

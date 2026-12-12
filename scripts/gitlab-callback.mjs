@@ -60,6 +60,15 @@ async function request(
         ? "timed out"
         : "failed to connect";
     const failure = `${stage} ${detail}${response?.ok ? " with unreadable JSON" : ""}.`;
+    if (stage.endsWith("preflight") && (status === 401 || status === 403)) {
+      report(
+        "No pipeline was requested. " +
+          (status === 401
+            ? "GitLab rejected the credential. Check GITLAB_DEPLOY_TOKEN in the relay-production environment."
+            : "Check the deployment token’s project scope and pipeline read permissions.") +
+          " After fixing access, run a manual dry run on main before retrying the release.",
+      );
+    }
     // A lost response may mean GitLab already created the pipeline.
     if (!read)
       throw new CallbackError(

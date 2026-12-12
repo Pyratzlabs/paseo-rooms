@@ -3,7 +3,11 @@ import {
   MAX_AGENT_QUESTION,
   type RoomAgentCollaboration,
 } from "../../shared/room-agents.js";
-import { isQuietMessage, suggestedAgents } from "../../shared/room-routing.js";
+import {
+  isQuietMessage,
+  suggestedAgents,
+  unquoted,
+} from "../../shared/room-routing.js";
 import type { RoomParticipant } from "./api.js";
 
 export interface Recipient {
@@ -17,6 +21,7 @@ export interface Recipient {
 }
 export interface MessageRoute {
   mode: "auto" | "people" | "direct";
+  topicRouting?: boolean;
   agentIds: string[];
   participantIds: string[];
 }
@@ -88,10 +93,7 @@ export function readRecipients(
   chosen: Recipient[],
 ) {
   const source = text.normalize("NFC");
-  const content = source.replace(
-    /^\s*>.*$|```[\s\S]*?(?:```|$)|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”/gm,
-    (quoted) => " ".repeat(quoted.length),
-  );
+  const content = unquoted(source);
   const known = [...rows, ...chosen].sort(
     (a, b) => b.name.length - a.name.length,
   );
@@ -163,6 +165,8 @@ export function routePreview(
     agentIds: peopleOnly ? [] : agents.map((t) => t.id),
     participantIds: people.map((t) => t.id),
   };
+  const topicRouting = data.topicRouting === true;
+  if (route.mode === "auto" && topicRouting) route.topicRouting = true;
   const names = (list: Recipient[]) => list.map((t) => t.name).join(", ");
   const preview = (hint: string, blocked = false) => ({
     hint,
@@ -226,7 +230,12 @@ export function routePreview(
   }
   if (!message.trim() && !peopleOnly && !data.paused)
     return preview("Type @ to choose who replies");
-  if (peopleOnly || data.paused || people.length || isQuietMessage(message)) {
+  if (
+    peopleOnly ||
+    data.paused ||
+    people.length ||
+    isQuietMessage(message, topicRouting)
+  ) {
     if (message.length > MAX_AGENT_ANSWER)
       return preview(
         `Shorten your chat message to ${MAX_AGENT_ANSWER} characters.`,
@@ -243,6 +252,7 @@ export function routePreview(
           message,
           data.agents,
           data.ownedAgents?.map((a) => a.id) ?? [],
+          topicRouting,
         )
       : [];
   const busy = busyPreview(suggested);

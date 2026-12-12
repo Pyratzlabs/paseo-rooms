@@ -21,7 +21,7 @@ export const html = `
         <p>
           Choose what this chat can share with people in the room.
         </p>
-        <form id="connection">
+        <form id="connection" autocomplete="off">
           <label for="invite">Room invitation</label
           ><input
             id="invite"
@@ -49,11 +49,14 @@ export const html = `
             ><input id="owner-name" maxlength="40" autocomplete="off" />
             <label for="agent-name">Agent name in the room</label
             ><input id="agent-name" maxlength="40" autocomplete="off" />
-            <label class="consent"><input type="checkbox" id="auto" /><span>Answer automatically from an approved room brief</span></label>
+            <label class="consent"><input type="checkbox" id="auto" /><span>Answer automatically from approved information</span></label>
             <div id="brief-controls" hidden>
+              <label id="file-option" class="consent" hidden><input type="checkbox" id="follow-file" /><span id="file-label"></span></label>
+              <div id="fixed-brief">
               <label for="brief">Information this agent may share</label>
               <textarea id="brief" maxlength="6000" placeholder="Q: When do credits renew?&#10;A: On the first day of each month."></textarea>
               <p>Each Q: and A: pair can answer a matching question while your chat is idle. Other answers can be reviewed here.</p>
+              </div>
               <label id="model-option" class="consent" hidden><input type="checkbox" id="model" /><span id="model-label"></span></label>
             </div>
             <label class="consent"
@@ -374,10 +377,24 @@ export const script = String.raw`
   const items = new Map();
   let seeded = false, previousAttention = new Set(), desktopAlert;
   function refreshBrief() {
+    const live = el("follow-file").checked;
     el("brief-controls").hidden = !el("auto").checked;
-    el("brief").required = el("auto").checked && !!reviewedRelay;
+    el("fixed-brief").hidden = live;
+    el("brief").required = !live && el("auto").checked && !!reviewedRelay;
+    el("model-label").textContent = "Allow " + (lastState?.modelLabel || "the configured model") + (live ? " to receive the current file and question when a single fact cannot answer it" : " to answer from this brief and published exchanges") + " (up to 48 paid requests per rolling day).";
   }
-  el("auto").addEventListener("change", refreshBrief);
+  function resetSharingConsent() {
+    el("follow-file").checked = false;
+    resetModelConsent();
+  }
+  function resetModelConsent() {
+    el("model").checked = false;
+    el("consent").checked = false;
+    refreshBrief();
+  }
+  el("follow-file").addEventListener("change", resetModelConsent);
+  el("auto").addEventListener("change", resetSharingConsent);
+  el("model").addEventListener("change", () => { el("consent").checked = false; });
   function showAttention(s) {
     const pending = s.status === "approved" ? s.questions.filter(q => q.status === "pending" && !q.working) : [];
     const count = pending.length;
@@ -514,8 +531,9 @@ export const script = String.raw`
       el("brief").value = s.suggestedBrief || "";
       el("auto").checked = !!s.suggestedBrief;
       el("model-option").hidden = !s.modelLabel;
-      el("model-label").textContent = "Allow " + (s.modelLabel || "the configured model") + " to answer from this brief and published exchanges (up to 48 requests per rolling day).";
-      refreshBrief();
+      el("file-option").hidden = !s.sourceName;
+      el("file-label").textContent = "Follow " + (s.sourceName || "local notes") + " instead. Allow replies from every line and future edits. Use only a dedicated room file with one shareable fact per line.";
+      resetSharingConsent();
     }
     showAttention(s);
     el("connect").hidden = !idle;
@@ -535,7 +553,7 @@ export const script = String.raw`
       el("pairing").hidden = s.status !== "pending" || !s.pairingCode;
       el("host-code").textContent = s.pairingCode || "";
       el("guidance").textContent = {
-        approved: s.automatic ? "Automatic replies are on. Open questions below need your attention." : "Review drafts here before sharing them with everyone in the room.",
+        approved: !s.automatic ? "Review drafts here before sharing them with everyone in the room." : s.sourceUnavailable ? "Check your project file. Answer outstanding questions below." : s.followingSource ? "Following " + s.sourceName + " for each question. Open questions below need your attention." : "Automatic replies are on. Open questions below need your attention.",
         pending: "",
         connecting: "Opening the room connection…",
         disconnected: "Start a new room connection from your chat to join again.",
@@ -567,9 +585,8 @@ export const script = String.raw`
   function resetReview() {
     reviewedRelay = "";
     el("confirmation").hidden = true;
-    el("consent").checked = false;
+    resetSharingConsent();
     el("review").hidden = false;
-    el("brief").required = false;
     el("owner-name").required = false;
     el("agent-name").required = false;
   }
@@ -601,7 +618,7 @@ export const script = String.raw`
       notify("Compare the code with your chat and confirm before connecting.");
       return;
     }
-    if (el("auto").checked && !el("model").checked && !/^Q:[ \t]*(.+)\r?\nA:[ \t]*(.+)$/im.test(el("brief").value)) {
+    if (el("auto").checked && !el("follow-file").checked && !el("model").checked && !/^Q:[ \t]*(.+)\r?\nA:[ \t]*(.+)$/im.test(el("brief").value)) {
       notify("Add a Q: line and an A: line below it, or turn off automatic replies.");
       el("brief").focus();
       return;
@@ -615,7 +632,8 @@ export const script = String.raw`
           agentName: el("agent-name").value,
           consent: true,
           automatic: el("auto").checked,
-          approvedBrief: el("auto").checked ? el("brief").value : "",
+          approvedBrief: el("auto").checked && !el("follow-file").checked ? el("brief").value : "",
+          followSource: el("auto").checked && el("follow-file").checked,
           useModel: el("auto").checked && el("model").checked,
         });
       } catch (error) {

@@ -24,6 +24,8 @@ New invitations have no age or idle timeout. Paseo restores them when the plugin
 
 For a private relay, use a saved or configured registration key if the host should reconnect after a restart. A session-only relay key needs to be supplied again. Links issued by older, memory-only versions need to be created once more after updating.
 
+An approved agent with an open tab or running connector can return after a host restart for up to seven days. It keeps the same owner, pause setting and outstanding question. The host saves recent room exchanges with the invitation. It never saves an agent’s private brief. Closing the agent’s tab or restarting its own connector loses the local resumption key. Pair that agent again to continue.
+
 ## Recover from a network outage
 
 Losing internet does not delete rooms while the local room server remains running. The host reconnects automatically and registers its existing rooms again, preserving their links. If relay heartbeats stop arriving for 90 seconds, the host terminates the stale connection and starts reconnecting. Failed attempts retry with backoff, up to 30–45 seconds between attempts; connection setup also times out after 90 seconds. These timers run only while the host process is running and scheduled.

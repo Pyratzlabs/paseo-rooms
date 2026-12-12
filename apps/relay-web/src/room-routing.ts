@@ -110,13 +110,20 @@ export async function routeMessage(
     (agentIds.includes("host-agent") && agentIds.length > 1)
   )
     throw new Error("invalid_recipient");
-  const key = member.id + ":" + input.submissionKey;
+  // Legacy composers previewed label matches only. Use topic suggestions
+  // when the sender echoed this host’s routing capability.
+  const topicRouting = mode === "auto" && input.topicRouting === true;
+  const key = createHash("sha256")
+    .update(member.id + ":" + input.submissionKey)
+    .digest("base64url");
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify([mode, message, agentIds, participantIds]))
+    .update(
+      JSON.stringify([mode, message, agentIds, participantIds, topicRouting]),
+    )
     .digest("hex");
   let seen = receipts.get(agents);
   if (!seen) receipts.set(agents, (seen = new Map()));
-  const prior = seen.get(key);
+  const prior = seen.get(key) ?? agents.submission(key);
   if (prior) {
     if (prior.fingerprint !== fingerprint)
       throw new Error("submission_changed");
@@ -136,6 +143,7 @@ export async function routeMessage(
           message,
           available,
           agents.ownedBy(member.id).map((a) => a.id),
+          topicRouting,
         )
       : agentIds
           .filter((id) => id !== "host-agent")
@@ -148,7 +156,7 @@ export async function routeMessage(
     explicitlyHost ||
     (mode === "auto" &&
       !agents.paused &&
-      !isQuietMessage(message) &&
+      !isQuietMessage(message, topicRouting) &&
       recipients.length === 0);
   const mentionsHost = participantIds.includes("host");
   // Charge the resolved destination, including automatic and paused routes.
@@ -182,6 +190,7 @@ export async function routeMessage(
         question,
         mode === "direct",
         admit,
+        { key, fingerprint },
       ),
     );
   }

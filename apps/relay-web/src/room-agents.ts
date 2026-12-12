@@ -1,4 +1,9 @@
-import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from "node:crypto";
 import timers from "node:timers";
 import { RoomDiscussion } from "./room-discussion.js";
 import {
@@ -15,18 +20,19 @@ import {
 
 type Connector = {
   ownerId?: string;
-  // Only the encrypted connector ever receives this capability. Never include it
-  // in the public roster, owner controls, pairing cards or persisted room data.
+  // Only the encrypted connector ever receives the bearer capability. The
+  // host retains only a verifier, including in its private checkpoint.
   grant?: {
-    key: string;
+    hash: string;
     link?: object;
+    deadline?: number;
     expires?: ReturnType<typeof timers.setTimeout>;
   };
   lastAccepted?: string;
   registration: RoomAgentRegistration;
   send(kind: string, payload: unknown): void;
   close(): void;
-  approvalTimer: ReturnType<typeof timers.setTimeout>;
+  approvalTimer?: ReturnType<typeof timers.setTimeout>;
 };
 
 type Exchange = {
@@ -40,20 +46,42 @@ type Exchange = {
   id: string;
   turn: 1 | 2 | 3;
   current: RoomAgentExchange;
+  deadline?: number;
   timeout?: ReturnType<typeof timers.setTimeout>;
 };
 
 const randomId = () => randomBytes(16).toString("base64url");
+// The plugin runtime can return numeric timer handles instead of Node timers.
+export function unref(timer: number | { unref?(): void }) {
+  if (typeof timer === "object") timer.unref?.();
+}
+const code = () => randomInt(1_000_000).toString().padStart(6, "0");
+const verifier = (secret: string) =>
+  createHash("sha256").update(secret).digest("base64url");
 const APPROVAL_TIMEOUT = 5 * 60_000;
 // The owner may need to answer after a weekend. An approved agent can have
 // only one open discussion, and either end can close it earlier.
 const TURN_TIMEOUT = 7 * 24 * 60 * 60_000;
+
+// Socket loss and timeouts have no requesting client to surface a failed
+// checkpoint to. In-memory expiry still applies and the next write retries.
+function unattended(cleanup: () => void) {
+  try {
+    cleanup();
+  } catch (error) {
+    if (!(
+      error instanceof Error && error.message === "room_storage_unavailable"
+    ))
+      throw error;
+  }
+}
 
 export class RoomAgents {
   private connectors = new Map<string, Connector>();
   private active = new Map<string, Exchange>();
   private history: RoomAgentExchange[] = [];
   private threads: RoomThread[] = [];
+  private submissions = new Map<string, { id: string; fingerprint: string }>();
   private frozen = false;
   get paused() {
     return this.frozen;
@@ -76,6 +104,142 @@ export class RoomAgents {
     private readonly people: () => string[] = () => ["Host"],
   ) {}
 
+  /** Bounded room data only. Private agent notes, pairing codes, sockets and
+   * bearer secrets must never enter a checkpoint. */
+  checkpoint() {
+    const groups = new Set<RoomDiscussion>();
+    const pending = Array.from(this.active.values(), (e) => {
+      if (e.discussion) groups.add(e.discussion);
+      return {
+        id: e.id,
+        first: e.first.registration.id,
+        second: e.second?.registration.id,
+        currentId: e.current.id,
+        threadId: e.discussion?.thread.id,
+        deadline: e.deadline!,
+        delivery: e.delivery!,
+        turn: e.turn,
+        hostQuestion: e.hostQuestion,
+        initialQuestion: e.initialQuestion,
+      };
+    });
+    const now = Date.now();
+    return {
+      approved: Array.from(this.connectors.values()).flatMap(
+        ({ registration, grant, ownerId, lastAccepted }) => {
+          if (registration.status !== "approved" || !grant) return [];
+          const { id, name, ownerName, paused } = registration;
+          return [
+            {
+              id,
+              name,
+              ownerName,
+              ownerId,
+              paused,
+              lastAccepted,
+              hash: grant.hash,
+              deadline: grant.deadline ?? now + TURN_TIMEOUT,
+            },
+          ];
+        },
+      ),
+      history: this.history,
+      threads: this.threads,
+      submissions: Array.from(this.submissions),
+      groups: Array.from(groups, (d) => d.checkpoint()),
+      pending,
+    };
+  }
+
+  /** Leave approved peers offline until they present their own credentials
+   * over a fresh encrypted channel. Never replay a question proactively. */
+  restore(saved: ReturnType<RoomAgents["checkpoint"]>, paused: boolean) {
+    this.frozen = paused;
+    const now = Date.now();
+    for (const {
+      id,
+      name,
+      ownerName,
+      ownerId,
+      paused,
+      hash,
+      deadline,
+      lastAccepted,
+    } of saved.approved) {
+      if (deadline <= now) continue;
+      const peer: Connector = {
+        registration: {
+          id,
+          name,
+          ownerName,
+          status: "approved",
+          offline: true,
+          pairingCode: code(),
+          ...(paused && { paused }),
+        },
+        ownerId,
+        lastAccepted,
+        grant: { hash },
+        send() {},
+        close() {},
+      };
+      this.connectors.set(id, peer);
+      this.expireOffline(peer, deadline);
+    }
+
+    this.threads = saved.threads;
+    this.submissions = new Map(saved.submissions ?? []);
+    this.history = saved.history;
+    const groups = new Map<string, RoomDiscussion>();
+    const unavailable = (id: string) => {
+      const agent = this.connectors.get(id);
+      return !agent || agent.registration.paused;
+    };
+    const invalid = (turn: (typeof saved.pending)[number]) =>
+      paused ||
+      turn.deadline <= now ||
+      unavailable(turn.first) ||
+      (turn.second && unavailable(turn.second));
+    for (const group of saved.groups) {
+      const index = this.threads.findIndex((t) => t.id === group.threadId);
+      if (
+        index < 0 ||
+        saved.pending.some(
+          (turn) => turn.threadId === group.threadId && invalid(turn),
+        )
+      )
+        continue;
+      const discussion = RoomDiscussion.resume(this.threads[index], group);
+      this.threads[index] = discussion.thread;
+      groups.set(group.threadId, discussion);
+    }
+    for (const thread of this.threads)
+      if (thread.status === "pending" && !groups.has(thread.id))
+        thread.status = "closed";
+    for (const turn of saved.pending) {
+      const current = this.history.find((h) => h.id === turn.currentId);
+      if (!current) continue;
+      const discussion = turn.threadId ? groups.get(turn.threadId) : undefined;
+      if (invalid(turn) || (turn.threadId && !discussion)) {
+        current.status = "closed";
+        continue;
+      }
+      const exchange: Exchange = {
+        id: turn.id,
+        first: this.connectors.get(turn.first)!,
+        second: turn.second ? this.connectors.get(turn.second) : undefined,
+        current,
+        discussion,
+        delivery: turn.delivery,
+        turn: turn.turn,
+        initialQuestion: turn.initialQuestion,
+        hostQuestion: turn.hostQuestion,
+      };
+      this.active.set(turn.id, exchange);
+      this.scheduleTimeout(exchange, turn.deadline);
+    }
+  }
+
   registrations(): RoomAgentRegistration[] {
     return Array.from(this.connectors.values(), (c) => ({ ...c.registration }));
   }
@@ -94,6 +258,7 @@ export class RoomAgents {
     return {
       ...(routing && {
         routing: true,
+        topicRouting: true,
         paused: this.frozen,
         threads: this.threads.map((t) => ({ ...t })),
       }),
@@ -136,9 +301,16 @@ export class RoomAgents {
         this.cancelGroup(e);
   }
 
-  cancelMember(ownerId: string) {
+  leaveMember(ownerId: string) {
     for (const e of this.active.values())
       if (e.discussion?.thread.authorId === ownerId) this.cancelGroup(e);
+    // Publish and save the departure as a single operation. In particular,
+    // a storage error must not strand one of the owner's connections.
+    for (const [id, c] of this.connectors) {
+      if (c.ownerId !== ownerId) continue;
+      this.forget(id, c);
+      c.close();
+    }
     this.publish();
   }
 
@@ -150,6 +322,10 @@ export class RoomAgents {
       if (turn.discussion === group) this.end(turn);
   }
 
+  submission(key: string) {
+    return this.submissions.get(key);
+  }
+
   post(
     authorId: string,
     author: string,
@@ -159,6 +335,7 @@ export class RoomAgents {
     question: string,
     directed: boolean,
     admit?: () => boolean,
+    submission?: { key: string; fingerprint: string },
   ) {
     if (
       message.length > MAX_AGENT_ANSWER ||
@@ -199,6 +376,13 @@ export class RoomAgents {
         discussion,
       });
     }
+    // Checkpoint the receipt with the thread in the same write. Never include
+    // these hashes in the public thread sent to room participants.
+    if (submission)
+      this.submissions.set(submission.key, {
+        id: discussion.thread.id,
+        fingerprint: submission.fingerprint,
+      });
     this.publish();
     return discussion.thread.id;
   }
@@ -249,19 +433,20 @@ export class RoomAgents {
       name,
       ownerName,
       status: "pending",
-      pairingCode: randomInt(1_000_000).toString().padStart(6, "0"),
+      pairingCode: code(),
     };
     const approvalTimer = timers.setTimeout(
-      () => this.remove(id),
+      () => unattended(() => this.remove(id)),
       APPROVAL_TIMEOUT,
     );
+    unref(approvalTimer);
     this.connectors.set(id, {
       registration,
       send,
       close,
       approvalTimer,
       ownerId,
-      grant,
+      grant: grant && { hash: verifier(grant.key), link: grant.link },
     });
     this.admission?.(registration, true);
     return registration;
@@ -271,48 +456,62 @@ export class RoomAgents {
     const c = this.connectors.get(id);
     if (!c) return false;
     if (c.registration.status === "approved") return true;
+    c.registration.status = "approved";
+    try {
+      this.changed();
+    } catch (error) {
+      c.registration.status = "pending";
+      throw error;
+    }
     timers.clearTimeout(c.approvalTimer);
     this.admission?.(c.registration, false);
-    c.registration.status = "approved";
     c.send("agent_approved", { agentId: id });
-    this.changed();
     return true;
   }
 
-  disconnect(id: string): void {
-    const c = this.connectors.get(id);
-    if (!c) return;
+  private forget(id: string, c: Connector): void {
     this.connectors.delete(id);
     timers.clearTimeout(c.grant?.expires);
     if (c.registration.status === "pending")
       this.admission?.(c.registration, false);
     timers.clearTimeout(c.approvalTimer);
     this.cancelAgent(c);
-    if (c.registration.status === "approved" || c.ownerId) this.changed();
   }
 
   /** A cable drop is distinct from explicit removal. Older clients that
    * cannot authenticate a resume retain the original disconnect behavior. */
   detach(id: string, link: object): void {
     const c = this.connectors.get(id);
-    if (!c?.grant) return this.disconnect(id);
+    if (!c) return;
+    if (!c.grant) {
+      this.forget(id, c);
+      return unattended(this.changed);
+    }
     if (c.grant.link !== link) return;
     delete c.grant.link;
     c.registration.offline = true;
     c.send = () => {};
     c.close = () => {};
-    c.grant.expires = timers.setTimeout(() => this.remove(id), TURN_TIMEOUT);
-    if (typeof c.grant.expires === "object")
-      (c.grant.expires as { unref?(): void }).unref?.();
-    this.changed();
+    this.expireOffline(c, Date.now() + TURN_TIMEOUT);
+    unattended(this.changed);
+  }
+
+  private expireOffline(c: Connector, deadline: number) {
+    if (!c.grant) return;
+    c.grant.deadline = deadline;
+    c.grant.expires = timers.setTimeout(
+      () => unattended(() => this.remove(c.registration.id)),
+      Math.min(TURN_TIMEOUT, deadline - Date.now()),
+    );
+    unref(c.grant.expires);
   }
 
   canResume(id: string, key: string): boolean {
     const grant = this.connectors.get(id)?.grant;
     return (
       !!grant &&
-      Buffer.byteLength(key) === Buffer.byteLength(grant.key) &&
-      timingSafeEqual(Buffer.from(key), Buffer.from(grant.key))
+      (!grant.deadline || grant.deadline > Date.now()) &&
+      timingSafeEqual(Buffer.from(verifier(key)), Buffer.from(grant.hash))
     );
   }
 
@@ -329,6 +528,7 @@ export class RoomAgents {
     const old = c.close;
     c.grant.link = link;
     timers.clearTimeout(c.grant.expires);
+    delete c.grant.deadline;
     delete c.registration.offline;
     c.send = send;
     c.close = close;
@@ -349,8 +549,9 @@ export class RoomAgents {
   remove(id: string): boolean {
     const c = this.connectors.get(id);
     if (!c) return false;
-    this.disconnect(id);
+    this.forget(id, c);
     c.close();
+    if (c.registration.status === "approved" || c.ownerId) this.changed();
     return true;
   }
 
@@ -545,10 +746,19 @@ export class RoomAgents {
     };
   }
 
+  private scheduleTimeout(e: Exchange, deadline: number) {
+    e.deadline = deadline;
+    e.timeout = timers.setTimeout(
+      () => unattended(() => this.stop(e.id)),
+      Math.min(TURN_TIMEOUT, deadline - Date.now()),
+    );
+    unref(e.timeout);
+  }
+
   private dispatch(e: Exchange, c: Connector, text: string): void {
     const entry = e.current;
     this.history.push(entry);
-    e.timeout = timers.setTimeout(() => this.stop(e.id), TURN_TIMEOUT);
+    this.scheduleTimeout(e, Date.now() + TURN_TIMEOUT);
     const peers = e.discussion?.peers(entry.agentId, this.people());
     e.delivery = {
       id: entry.id,
@@ -580,6 +790,8 @@ export class RoomAgents {
           (stale < this.threads.length - 1 && this.history.length <= 32))
       ) {
         const [expired] = this.threads.splice(stale, 1);
+        for (const [key, receipt] of this.submissions)
+          if (receipt.id === expired.id) this.submissions.delete(key);
         this.history = this.history.filter(
           (e) => e.discussionId !== expired.id,
         );

@@ -96,7 +96,15 @@ A failed callback names the step and HTTP status when available. It omits
 response text and raw network errors. Check the CI run and current main
 revision for GitHub verification failures. For a GitLab preflight denial,
 check the token expiry, project, and [pipeline permissions](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/#pipeline)
-before running a manual dry run.
+before running a manual dry run. HTTP 401 during preflight means GitLab
+rejected the credential. Check the secret in the GitHub environment,
+including its expiry and whether it was revoked. HTTP 403 can indicate a
+project or permission mismatch. Neither preflight failure creates a pipeline.
+After restoring access, run **Deploy relay through GitLab** manually on
+`main` to validate the credential and build. Check the private project's
+pipeline list and confirm the same commit is still current before rerunning
+the failed automatic job for a pending release. Skip the rerun if that
+revision has already been deployed by an operator.
 
 Read requests retry twice on connection errors, HTTP 408, 429 or server
 errors. Backoff starts at one second, then two seconds. A numeric

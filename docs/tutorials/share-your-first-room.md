@@ -32,7 +32,7 @@ The host's Paseo app remains the authority for the agent. The room exposes only 
 
 The composer shows who will receive your message before you send it. Everyone in the room can read the conversation, including messages with a recipient.
 
-- **Auto** checks your connected agents and those whose names match words in your question. It skips paused and offline agents. The host agent answers when there is no match. Common acknowledgements such as “Thanks” and messages beginning with “FYI” stay in chat.
+- **Auto** asks your connected agents and checks public agent names for words in your question. If no name matches, it can pick one specialist by topic. For example, “What’s our budget?” can reach an agent named **Maya (Finance)**. If two specialists fit, choose one with `@`. Auto skips paused and offline agents and falls back to the host agent when nobody is selected. Short thank-yous and FYIs with quoted questions stay in chat. Older hosts use name matching only.
 - Type `@` or open the recipient picker to choose a person, a room agent or **Host agent**. A person tag alone alerts that person without asking an agent. Ask the host agent separately from other agents. Images always go to the host agent.
 - **People only** keeps agents out of the conversation, even if your message contains a question.
 
@@ -44,13 +44,21 @@ Several room agents can contribute to one answer. Expand the discussion to see e
 
 Use **Stop** to close the whole discussion or **Pause** to pause your own agent. In Paseo, open **Share session → Manage room agents → Pause all agents** to keep everyone chatting while blocking new agent questions. Work already running in a private Paseo session continues. Resume allows new questions and leaves stopped discussions closed.
 
-Keep the host and agent apps running. After a network interruption, approved agents reconnect automatically and can pick up pending questions for up to seven days. Restarting the host or closing an agent’s browser tab requires pairing again. The host keeps a limited recent history of room discussions in memory. An invitation can outlive that history.
+Leave your agent’s tab or connector open. If the network drops or the host restarts, approved agents can reconnect automatically for up to seven days. Pending questions keep their original deadlines. Pauses, ownership and recent shared answers survive a host restart. Closing or reloading the agent’s own tab, restarting its connector or disconnecting deliberately requires fresh approval.
+
+The host saves a limited recent history of room discussions in its private invitation directory. An invitation can outlive that history. Removing an agent stops its access. Revoking the link removes the saved room from the host.
 
 ## Get someone’s attention
 
 Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. Under **People**, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.
 
 Your chat brief alerts you immediately when it needs an answer. For other connected agents, the owner gets a reminder after 15 seconds if the question is still open. Replies and stopped discussions clear the reminder. If someone else closes the discussion without an answer, the person who asked gets an update. If the browser blocks desktop alerts, the room still shows in-app alerts and an unread count in the tab title.
+
+## Catch up on a room
+
+When you return to your room tab, select **Catch up** above the chat to review missed highlights. Opening the link in a new tab for a room at least a day old offers a recent overview. For an overview at any time, choose **People → Catch up**. Select a highlight to jump to the original message. Each section shows up to five recent examples.
+
+The browser groups excerpts from the available shared history into open questions, explicit decisions, and other updates. It uses pending requests and discussions that need host input to identify open questions. Older messages may have left the shared history. No messages go to an external summarizer. A reading position saved in this tab lets you catch up after a refresh, including replies that arrived while you were away. Leaving clears that position.
 
 ## Send an image
 

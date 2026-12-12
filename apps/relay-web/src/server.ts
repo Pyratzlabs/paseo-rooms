@@ -17,7 +17,7 @@ import {
   keepInvitation,
   deleteRoom,
   getAdminToken,
-  saveJoinWindow,
+  saveRoomState,
   getRoom,
   isSecureRoom,
   listRooms,
@@ -634,7 +634,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         const before = room.agentsPaused;
         room.agentsPaused = parts[5] === "pause";
         try {
-          saveJoinWindow(room);
+          saveRoomState(room);
         } catch (error) {
           room.agentsPaused = before;
           throw error;

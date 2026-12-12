@@ -6,6 +6,7 @@ import {
   queueRoomDeparture,
   queueAgentRemoval,
   readSecureRoomIdentity,
+  roomAlertStorageKey,
 } from "../web/src/secure-invite.js";
 
 const routeId = `o_${"r".repeat(43)}`;
@@ -178,6 +179,9 @@ test("offline member actions survive refresh; confirmed leave wipes this history
   assert.equal(readSecureRoomIdentity(routeId).participantSecret, secret);
   assert.equal(JSON.stringify(history.state).includes(secret), false);
   queueAgentRemoval(routeId, "agent_1234567890123456");
+  const marker = roomAlertStorageKey(routeId, "reading-point");
+  assert.ok(marker);
+  storage.set(marker, "opaque-marker");
   queueRoomDeparture(routeId);
   persistSecureRoomIdentity(invite, "Ada", secret);
   assert.equal(readSecureRoomIdentity(routeId).leaving, true);

@@ -9,6 +9,7 @@ import type { PanelActions } from "../panel/server.js";
 import type { AgentChannelHandlers } from "../../relay-web/src/agent-channel.js";
 import { RoomBridge } from "../src/bridge.js";
 import { createRoomMcp } from "../src/mcp.js";
+import type { projectSource } from "../src/project-source.js";
 
 const invite = () => {
   const url = new URL(
@@ -22,7 +23,11 @@ const invite = () => {
   }).toString();
   return url.href;
 };
-function fixture(request?: typeof fetch) {
+function fixture(
+  request?: typeof fetch,
+  source?: ReturnType<typeof projectSource>,
+  provider: "OpenAI" | "Anthropic" = "OpenAI",
+) {
   let actions!: PanelActions,
     host!: AgentChannelHandlers,
     aborted = false,
@@ -32,10 +37,9 @@ function fixture(request?: typeof fetch) {
   const browserUrls: string[] = [];
   const released: Array<{ id: string; text?: string }> = [];
   const bridge = new RoomBridge({
-    model: request
-      ? { provider: "OpenAI", key: "test-key", model: "test-model" }
-      : null,
+    model: request ? { provider, key: "test-key", model: "test-model" } : null,
     request,
+    source,
     async panel(nextActions) {
       actions = nextActions;
       return {
@@ -93,7 +97,11 @@ function fixture(request?: typeof fetch) {
     setOutcome(value: typeof outcome) {
       outcome = value;
     },
-    async connect(approvedBrief?: string, useModel = false) {
+    async connect(
+      approvedBrief?: string,
+      useModel = false,
+      followSource = false,
+    ) {
       const inviteUrl = invite(),
         { relay } = actions.preview(inviteUrl);
       await actions.connect({
@@ -103,6 +111,7 @@ function fixture(request?: typeof fetch) {
         ownerName: "Client",
         approvedBrief,
         useModel,
+        followSource,
       });
       host.approve();
     },
@@ -552,3 +561,104 @@ test("the Claude channel needs an approved binding and sends only a generic atte
     /Sensitive|Private and untrusted|unique-id|Friday|http:\/\//,
   );
 });
+
+test("the approved local file is read on demand and a failed read never republishes stale information", async (t) => {
+  let reads = 0;
+  let text = "Atlas budget is €7,200.";
+  const f = fixture(undefined, {
+    name: "team.txt",
+    read: async () => {
+      reads++;
+      if (!text) throw new Error("unavailable");
+      return text;
+    },
+  });
+  t.after(() => f.bridge.close());
+  const first = await f.bridge.start();
+  await f.connect();
+  const question = "What is the budget?";
+  f.host.question("first", question, "Guest");
+  assert.equal(reads, 0);
+  await f.bridge.leave(first.connection);
+  const next = await f.bridge.start();
+  await f.connect(undefined, false, true);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  f.host.question("second", question, "Guest");
+  await tick();
+  text = "Atlas budget is €8,300.";
+  f.host.question("third", question, "Guest");
+  await tick();
+  assert.deepEqual(
+    f.released.map((r) => r.text),
+    ["Atlas budget is €7,200.", text],
+  );
+  assert.ok(
+    !JSON.stringify(f.bridge.status(next.connection)).includes("budget"),
+  );
+  text = "";
+  f.host.question("fourth", question, "Guest");
+  await tick();
+  assert.equal(f.actions.state().sourceUnavailable, true);
+  assert.equal(f.released.length, 2);
+  assert.equal(f.actions.state().questions.at(-1)?.status, "pending");
+});
+for (const provider of ["OpenAI", "Anthropic"] as const) {
+  test(
+    provider +
+      " answers from current approved context without tools or stale history and drops changes mid-turn",
+    async (t) => {
+      let source = "Atlas starts on Monday.";
+      let calls = 0;
+      const f = fixture(
+        async (url, init) => {
+          ++calls;
+          const body = JSON.parse(String(init?.body));
+          assert.deepEqual(body.tools ?? [], []);
+          assert.equal(
+            String(url),
+            provider === "OpenAI"
+              ? "https://api.openai.com/v1/responses"
+              : "https://api.anthropic.com/v1/messages",
+          );
+          const input = JSON.parse(body.input ?? body.messages[0].content);
+          assert.deepEqual(input, {
+            approvedNotes: source,
+            publishedExchanges: [],
+            question: "Which weekday should we prepare for?",
+          });
+          const text = JSON.stringify({ answer: source });
+          if (calls === 2) source = "Atlas starts on Wednesday.";
+          return Response.json(
+            provider === "OpenAI"
+              ? {
+                  status: "completed",
+                  output: [
+                    {
+                      type: "message",
+                      role: "assistant",
+                      content: [{ type: "output_text", text }],
+                    },
+                  ],
+                }
+              : { stop_reason: "end_turn", content: [{ type: "text", text }] },
+          );
+        },
+        { name: "notes.md", read: async () => source },
+        provider,
+      );
+      t.after(() => f.bridge.close());
+      await f.bridge.start("Unapproved private suggestion");
+      await f.connect(undefined, true, true);
+      const tick = () => new Promise((resolve) => setImmediate(resolve));
+      f.host.question("one", "Which weekday should we prepare for?", "Host");
+      await tick();
+      assert.deepEqual(f.released, [{ id: "one", text: source }]);
+      source = "Atlas starts on Tuesday.";
+      f.host.question("two", "Which weekday should we prepare for?", "Host");
+      await tick();
+      assert.equal(calls, 2);
+      assert.equal(f.released.length, 1);
+      assert.equal(f.actions.state().questions.at(-1)?.status, "pending");
+    },
+  );
+}

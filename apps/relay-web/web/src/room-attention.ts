@@ -7,6 +7,7 @@ import type {
   TimelineItem,
 } from "./api.js";
 import { projectTimeline, type DisplayItem } from "./timeline.js";
+import { readingPoint, type ReadingPoint } from "./room-catch-up.js";
 
 export type RoomNotice = {
   key: string;
@@ -26,6 +27,7 @@ export class RoomAttention {
   private own: Set<string>;
   lastTimestamp: number | null = null;
   private collaboration?: RoomAgentCollaboration;
+  private restored?: ReadingPoint;
   private assistant?: { id: string; text: string; messageId?: string };
   constructor(
     private emit: (notice: RoomNotice) => void,
@@ -36,6 +38,15 @@ export class RoomAttention {
   }
   participants(rows: RoomParticipant[]) {
     this.roster = rows.map((r) => r.name);
+  }
+  position() {
+    return readingPoint(this.selfId, this.lastTimestamp, this.collaboration);
+  }
+  restore(previous?: ReadingPoint) {
+    if (previous && previous.member === this.selfId && !this.collaboration) {
+      this.lastTimestamp = previous.timestamp;
+      this.restored = previous;
+    }
   }
   private tagged(text: string) {
     return mentionsParticipant(text, this.name, this.roster);
@@ -100,17 +111,22 @@ export class RoomAttention {
   }
   agents(state: RoomAgentCollaboration, snapshot: boolean) {
     const freshJoin = snapshot && !this.collaboration;
+    const restored = freshJoin ? this.restored : undefined;
+    this.restored = undefined;
     this.collaboration = state;
     const threads = new Set(state.threads?.map((t) => t.id));
     for (const thread of state.threads ?? []) {
       const mine = thread.authorId === this.selfId;
       const mention = "thread:" + thread.id;
       const result = "reply:" + thread.id;
-      if (freshJoin) {
+      if (freshJoin && (!restored || restored.threads.includes(thread.id)))
         this.remember(mention);
-        if (thread.status !== "pending") this.remember(result);
-        continue;
-      }
+      if (
+        freshJoin &&
+        thread.status !== "pending" &&
+        (!restored || restored.replies.includes(thread.id))
+      )
+        this.remember(result);
       if (!mine && this.selfId && thread.participantIds.includes(this.selfId))
         this.notify({
           key: mention,
@@ -170,7 +186,11 @@ export class RoomAttention {
       // trigger their own mention or answer alerts.
       if (exchange.discussionId && threads.has(exchange.discussionId)) continue;
       const key = "exchange:" + exchange.id + ":" + exchange.status;
-      if (freshJoin) {
+      if (
+        freshJoin &&
+        (!restored ||
+          restored.exchanges.includes(exchange.id + ":" + exchange.status))
+      ) {
         this.remember(key);
       } else if (
         (exchange.status === "pending" &&
