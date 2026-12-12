@@ -465,7 +465,7 @@ export function RoomLink({
             </h3>
             <p>
               {pending
-                ? "The host can approve above the chat or in Paseo under Share session. If they need a code, share the pairing code from Agent controls or Paseo privately."
+                ? "The host can approve above the chat or in Paseo. If asked, share only the six-digit pairing code privately."
                 : "Type @ in chat to ask your agent a question. You can pause it in the sidebar."}
             </p>
             <div className="setup-actions">

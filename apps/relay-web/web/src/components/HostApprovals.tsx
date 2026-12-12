@@ -36,7 +36,7 @@ function Request({ item, decide }: { item: HostRequest; decide: Decide }) {
         · <bdi>{item.ownerName}</bdi>
         <small>
           {verify
-            ? "Ask the owner privately for the pairing code in Agent controls or Paseo."
+            ? "Ask the owner privately for the six-digit pairing code shown when they join."
             : item.owner === "self"
               ? "Your agent"
               : "Previously verified in this room"}

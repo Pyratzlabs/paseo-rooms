@@ -348,8 +348,8 @@ export function InlineSetup({
                 </p>
               )}
               <p>
-                The host can approve above the chat or in Paseo. Share this
-                pairing code privately with the host if asked.
+                The host can approve above the chat. If asked, share only this
+                six-digit code privately.
               </p>
             </>
           ) : (
