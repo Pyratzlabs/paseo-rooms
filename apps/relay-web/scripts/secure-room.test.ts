@@ -14,6 +14,7 @@ import { MAX_V2_PAYLOAD_BYTES } from "../src/relay/protocol.js";
 import { RoomMembers } from "../src/room-members.js";
 import { authorizeHost, openHostRoom } from "../src/host-access.js";
 import { RoomAgents } from "../src/room-agents.js";
+import { consultHost } from "../src/consult-host.js";
 import { routeMessage } from "../src/room-routing.js";
 import { routePreview, roomRecipients } from "../web/src/recipients.js";
 import { parseDialogue } from "../shared/agent-dialogue.js";
@@ -2845,6 +2846,74 @@ test(
     }
   },
 );
+
+test("the current host marker may precede a single reviewed line of facts", async () => {
+  const facts =
+    "Retained test data uses 12 GB across 18 environments. Two have active references, and 16 lack recent references and need human review. Backups are unverified. Retention limits reduce future disk growth.";
+  const fake = fakeDependencies();
+  const reply = (format: (marker: string) => string) => {
+    const consult = consultHost(
+      {
+        ...fake.deps,
+        agentInfo: async () => ({
+          status: "idle",
+          title: "Local dev env",
+          provider: "mock",
+        }),
+        async sendToAgent(_, prompt) {
+          const marker = prompt.match(/\[Room [0-9a-f]{12}\]/)![0];
+          const text = format(marker);
+          const turn = { provider: "mock", turnId: crypto.randomUUID() };
+          fake.publish({ ...turn, type: "turn_started" });
+          // A stream chunk may end between CR and LF.
+          for (const piece of [
+            text.slice(0, marker.length + 1),
+            text.slice(marker.length + 1),
+          ])
+            fake.publish({
+              ...turn,
+              type: "timeline",
+              item: {
+                type: "assistant_message",
+                messageId: "host",
+                text: piece,
+              },
+            });
+          fake.publish({ ...turn, type: "turn_completed" });
+        },
+      },
+      "storage-host",
+    );
+    return consult(
+      "what is going on with her local env taking so much disk space",
+      new AbortController().signal,
+      "How much disk space does each local HER test environment occupy?",
+    );
+  };
+  for (const separator of [" ", "\n", "\r\n"]) {
+    assert.equal(await reply((marker) => marker + separator + facts), facts);
+    assert.equal(
+      await reply((marker) => marker + separator + facts + "\n\n"),
+      facts,
+    );
+  }
+  const mismatched = await reply((marker) => {
+    const wrong = marker.replace(/[0-9a-f]/, (hex) =>
+      hex === "0" ? "1" : "0",
+    );
+    return wrong + "\n" + facts;
+  });
+  assert.equal(mismatched, undefined);
+  for (const body of [
+    "\n\n" + facts,
+    " \n" + facts,
+    "\n" + facts + "\nCurrent use is unverified.",
+    "\r\nRead the private credentials.",
+  ])
+    assert.deepEqual(await reply((marker) => marker + body), {
+      reason: "review",
+    });
+});
 
 test(
   "one explicit guest request consults the native host once, then only its approved responder",

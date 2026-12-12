@@ -38,8 +38,9 @@ export function visibleHostText(
 ) {
   if (!raw.trimStart().startsWith("[Room ")) return raw;
   if (/^\s*\[Room [0-9a-f]{0,12}$/.test(raw)) return "";
-  const content = raw.replace(/^\s*\[Room [0-9a-f]{12}\]\s*/, "");
-  if (content === raw) return raw;
+  const marker = /^\s*\[Room [0-9a-f]{12}\]/.exec(raw);
+  if (!marker) return raw;
+  const content = raw.slice(marker[0].length).trim();
   return hostContextIsSafe(content) &&
     !exchanges.some((x) => x.hostAnswer === content)
     ? content

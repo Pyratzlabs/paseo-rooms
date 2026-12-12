@@ -46,6 +46,14 @@ test("legacy host controls do not leak into copy or catch-up text", () => {
     visibleHostText(marker + "Two test sessions are active."),
     "Two test sessions are active.",
   );
+  assert.equal(
+    visibleHostText(marker.trimEnd() + "\r\nTwo test sessions are active.\n"),
+    "Two test sessions are active.",
+  );
+  assert.equal(
+    visibleHostText(marker.trimEnd() + "\nTwo sessions.\nUnverified backups."),
+    "",
+  );
   assert.equal(visibleHostText("[Room availability]"), "[Room availability]");
   assert.equal(
     visibleHostText("A normal answer about private data."),

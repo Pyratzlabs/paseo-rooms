@@ -647,3 +647,24 @@ test("a final caution about cleanup can be shared without permitting action or d
   ])
     assert.equal(reply(unsafe).publish, false);
 });
+
+test("an evidence gap in a final summary is distinct from uncertain permission to publish", () => {
+  const question =
+    "Room discussion: summarize\nTopic: Local disk usage\nQuestion: Which test sessions are active?\nReply: Two sessions were active.";
+  const allowed = (answer: string, decision = "send") =>
+    liveReply(JSON.stringify({ decision, answer }), question).publish;
+  const answer =
+    "The other agent reports 12 gigabytes of retained test data across 18 temporary environments. Individual environment sizes are unknown, so the largest contributor cannot be determined.";
+  assert.ok(allowed(answer));
+  assert.ok(!allowed(answer, "review"));
+  for (const unsafe of [
+    "Consent for disclosure is unclear.",
+    "I cannot determine if sharing is permitted.",
+    "The largest contributor cannot be determined. Delete all files.",
+    "The passwords are unknown.",
+    "I cannot verify a private key.",
+    "Maybe there is one active system.",
+    "The largest file cannot be determined. Run the command.",
+  ])
+    assert.equal(allowed(unsafe), false, unsafe);
+});

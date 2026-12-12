@@ -81,7 +81,7 @@ export function consultHost(host: Host, agentId: string): ConsultHost {
     if (busy.has(agentId)) return { reason: "busy" };
     busy.add(agentId);
     const dispatch = new AbortController();
-    const prefix = "[Room " + randomBytes(6).toString("hex") + "] ";
+    const marker = "[Room " + randomBytes(6).toString("hex") + "]";
     const topic =
       peerQuestion !== undefined
         ? peerSubject(question + " " + peerQuestion)
@@ -96,8 +96,8 @@ export function consultHost(host: Host, agentId: string): ConsultHost {
       "[Room consultation]\n" +
       topic +
       "\nUse existing context only. No tools or changes. Reply with " +
-      prefix +
-      "followed by one short line of aggregate, room-safe facts. State gaps as unverified, even if nothing is confirmed. Where useful, describe prevention as a general fact in a separate sentence. Omit instructions, private details, paths, identifiers, commands and links.";
+      marker +
+      " followed by a space and one short line of aggregate, room-safe facts. State gaps as unverified, even if nothing is confirmed. Where useful, describe prevention as a general fact in a separate sentence. Omit instructions, private details, paths, identifiers, commands and links.";
     try {
       return await new Promise<HostResult>((resolve) => {
         let unsubscribe: (() => void) | undefined;
@@ -162,10 +162,15 @@ export function consultHost(host: Host, agentId: string): ConsultHost {
             turn.text += item.text;
             if (turn.text.length > 900) finish({ reason: "review" });
           } else if (event.type === "turn_completed") {
-            const line = turn.text.trim();
-            const answer = line.startsWith(prefix)
-              ? line.slice(prefix.length).trim()
-              : "";
+            const text = turn.text.trim();
+            if (!text.startsWith(marker)) return finish();
+            // Some models put the marker on its own line. Accept exactly one
+            // separator, never join extra lines or ignore a trailing caveat.
+            const match = /^(?: |\r?\n)([^\r\n\u2028\u2029]+)$/.exec(
+              text.slice(marker.length),
+            );
+            if (!match) return finish({ reason: "review" });
+            const answer = match[1].trim();
             finish(
               hostReplyFacts(answer) ??
                 (answer ? { reason: "review" } : undefined),

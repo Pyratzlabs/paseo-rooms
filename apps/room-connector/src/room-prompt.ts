@@ -5,7 +5,7 @@ const discussionPrompts = {
   respond:
     "Answer the other agent’s question directly. Lead with the most relevant observation. If there is no evidence, state exactly what remains unverified. Do not ask a follow-up or speculate.",
   summarize:
-    "Conclude the discussion. Combine the relevant evidence from the reply and your existing knowledge. Distinguish what the other agent reports from what is verified. State any remaining gaps as unverified. Do not ask another question.",
+    "Conclude the discussion. Combine the relevant evidence from the reply and your existing knowledge. Distinguish what the other agent reports from what is verified. State any remaining gaps as unverified. Use at most three short sentences. For example, “The other agent reports two active environments. Current sizes and backups remain unverified.” Do not ask another question.",
 };
 
 // Both local providers receive only the addressed turn, with tools disabled.

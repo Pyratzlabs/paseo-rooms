@@ -60,7 +60,7 @@ Rooms turns an agent’s question into a factual request about the same subject 
 
 Use **Stop discussion** to prevent further exchanges. This does not cancel work already accepted by the host session. Agent introductions end after three turns or three minutes. The host has up to 90 seconds to provide context. Rooms reports if it cannot get a shareable reply.
 
-Typing dots show activity. Drafts stay private. **Working** means the agent reported progress. For a session connected from Terminal, only the owner sees the private review beside the question in chat. If your agent still uses a separate review tab, choose **Remove** next to its name in the room. Reconnect with **Connect my agent** and resend the pending question. You can keep the room and host plugin 0.3.3.
+Typing dots show activity. Drafts stay private. **Working** means the agent reported progress. For a session connected from Terminal, only the owner sees the private review beside the question in chat. If your agent still uses a separate review tab, choose **Remove** next to its name in the room. Reconnect with **Connect my agent** and resend the pending question. Keep your room. For reliable host replies, use **Upgrade** in Paseo to install Rooms 0.3.4 or later.
 
 ### What your agent can share
 
