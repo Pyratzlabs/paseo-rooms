@@ -1,5 +1,9 @@
 import { createClientChannel } from "./paseo-e2ee.js";
 import {
+  isHostRequests,
+  type HostRequest,
+} from "../../shared/host-approvals.js";
+import {
   openRoomSocket,
   roomWebSocketTransport,
   toBase64Url,
@@ -58,6 +62,7 @@ export interface ParticipantControls {
 }
 
 export interface SecureWelcome {
+  hostApprovals?: HostRequest[];
   participant?: ParticipantControls;
   room: RoomInfo;
   history: Array<{ item: TimelineItem; timestamp?: string }>;
@@ -69,6 +74,7 @@ export interface SecureWelcome {
 }
 
 export type SecureEvent =
+  | { type: "host_approvals"; requests: HostRequest[] }
   | { type: typeof ROOM_REVOKED }
   | { type: "participant_left" }
   | { type: "collaboration"; collaboration: RoomAgentCollaboration }
@@ -92,6 +98,8 @@ interface Handlers {
 }
 
 export interface SecureRoomSession {
+  decideAgent(agentId: string, approve: boolean, code?: string): Promise<void>;
+  sendTyping?(typing: boolean): void;
   leaveRoom(): Promise<void>;
   pauseMyAgent(agentId: string, paused: boolean): Promise<void>;
   sendRoomMessage(
@@ -192,6 +200,7 @@ function isParticipant(value: unknown): value is RoomParticipant {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
+    (value.typing === undefined || typeof value.typing === "boolean") &&
     (value.role === "host" || value.role === "collaborator")
   );
 }
@@ -283,6 +292,9 @@ function parseWelcome(payload: unknown): SecureWelcome | null {
     ...(isParticipantControls(payload.participant)
       ? { participant: payload.participant }
       : {}),
+    ...(isHostRequests(payload.hostApprovals)
+      ? { hostApprovals: payload.hostApprovals }
+      : {}),
     ...(capabilities?.[ROOM_AGENTS_CAPABILITY] === true &&
     isRoomAgentCollaboration(payload.collaboration)
       ? { collaboration: payload.collaboration }
@@ -331,6 +343,7 @@ export async function connectSecureRoom(
   handlers: Handlers,
   signal?: AbortSignal,
   participantSecret?: string,
+  hostTicket?: string,
 ): Promise<SecureRoomSession> {
   const ws = await openRoomSocket(invite.routeId, invite.relayOrigin, signal);
   let sessionId: string | null = null;
@@ -341,6 +354,10 @@ export async function connectSecureRoom(
   let agentSupport = false;
   let routing = false;
   let participantControls = false;
+  let canApprove = false;
+  let typingSupported = false;
+  let hostConsultation = false;
+  let dialogue = false;
   let answerReceipts = false;
   let closed = false;
   let outgoing = Promise.resolve();
@@ -392,6 +409,15 @@ export async function connectSecureRoom(
           const welcome = parseWelcome(record.payload);
           if (!welcome) throw new Error("invalid secure welcome");
           participantControls = !!welcome.participant;
+          canApprove =
+            !!hostTicket && participantControls && !!welcome.hostApprovals;
+          typingSupported =
+            participantControls &&
+            isObject(record.payload) &&
+            isObject(record.payload.capabilities) &&
+            record.payload.capabilities.typing === true;
+          hostConsultation = welcome.collaboration?.hostConsultation === true;
+          dialogue = welcome.collaboration?.dialogue === true;
           imageSupport = welcome.images;
           agentSupport = welcome.collaboration !== undefined;
           routing = welcome.collaboration?.routing === true;
@@ -406,6 +432,15 @@ export async function connectSecureRoom(
           rejectRequests();
           handlers.onEvent({ type: ROOM_REVOKED });
           channel.close();
+          return;
+        }
+        if (record.kind === "host_approvals") {
+          if (!canApprove || !isHostRequests(record.payload))
+            throw new Error("invalid host approvals");
+          handlers.onEvent({
+            type: "host_approvals",
+            requests: record.payload,
+          });
           return;
         }
         if (record.kind === "collaboration") {
@@ -468,9 +503,11 @@ export async function connectSecureRoom(
       inviteSecret: invite.inviteSecret,
       displayName,
       ...(participantSecret ? { participantSecret } : {}),
+      ...(hostTicket ? { hostTicket } : {}),
       capabilities: {
         routing: true,
         participantControls: true,
+        typing: true,
         messages: true,
         [ROOM_AGENTS_CAPABILITY]: true,
         questions: true,
@@ -674,6 +711,19 @@ export async function connectSecureRoom(
   }
 
   return {
+    sendTyping(typing) {
+      // Ephemeral signals never occupy the last slot needed for a real message.
+      if (typingSupported && queued < 2 && !closed)
+        void send("typing", { typing }).catch(() => {});
+    },
+    async decideAgent(agentId, approve, code) {
+      if (!canApprove) throw new Error("approval_unavailable");
+      await request("host_decision", {
+        agentId,
+        approve,
+        ...(approve && code && { code }),
+      });
+    },
     async pauseMyAgent(agentId, paused) {
       if (!participantControls || !routing)
         throw new Error("routing_unsupported");
@@ -683,6 +733,11 @@ export async function connectSecureRoom(
       if (!routing) throw new Error("routing_unsupported");
       if (textEncoder.encode(message).length > MAX_MESSAGE_BYTES)
         throw new Error("message_too_large");
+      if (
+        (route.hostConsultation && !hostConsultation) ||
+        (route.dialogue && !dialogue)
+      )
+        throw new Error("routing_unsupported");
       const result = await request("room_message", {
         message,
         ...route,

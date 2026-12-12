@@ -382,6 +382,7 @@ test("runtime bundles activate independently and keep room authority server-side
         "connect-room-agent",
         "manage-room-consultation",
         "hosted-room-agents",
+        "open-host-room",
         "manage-hosted-room-agent",
       ].sort(),
     );

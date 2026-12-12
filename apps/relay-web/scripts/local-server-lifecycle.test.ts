@@ -21,6 +21,40 @@ test.after(async () => {
   await fs.rm(dataDirectory, { recursive: true, force: true });
 });
 
+test("only the local admin can mint private links to the trusted browser", async (t) => {
+  const { createRoom, deleteRoom, getAdminToken, publicRoomUrl } =
+    await import("../src/rooms.js");
+  const room = createRoom("host", "Room", {
+    relayOrigin: "wss://paseo-rooms.pyratz.com",
+  });
+  const custom = createRoom("host", "Custom", {
+    relayOrigin: "wss://example.test",
+  });
+  t.after(() => {
+    deleteRoom(room.token);
+    deleteRoom(custom.token);
+  });
+  const access = (credential: string, token = room.token) =>
+    handleApiRequest({
+      method: "POST",
+      path: "/api/rooms/" + token + "/host-access",
+      headers: { authorization: "Bearer " + credential },
+      body: Buffer.alloc(0),
+    });
+  assert.equal((await access("")).status, 401);
+  assert.equal((await access(room.inviteSecret)).status, 401);
+  assert.equal((await access(getAdminToken(), custom.token)).status, 403);
+  const response = await access(getAdminToken());
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["cache-control"], "no-store");
+  const url = new URL(JSON.parse(response.body.toString()).url);
+  assert.equal(url.origin, "https://paseo-rooms.pyratz.com");
+  assert.equal(url.search, "");
+  assert.match(url.hash, /&hostTicket=[\w-]{43}$/);
+  assert.ok(!url.href.includes(getAdminToken()));
+  assert.ok(!publicRoomUrl(room, url.origin).includes("hostTicket"));
+});
+
 test("a managed local room server can start, close, and start again", async () => {
   const first = await startLocalRoomServer({ connectDaemon: false });
   const firstHealth = await fetch(`${first.baseUrl}/healthz`);

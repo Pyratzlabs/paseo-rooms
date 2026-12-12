@@ -2,6 +2,7 @@ export interface RoomParticipant {
   id: string;
   name: string;
   role: "host" | "collaborator";
+  typing?: boolean;
 }
 
 const host: RoomParticipant = { id: "host", name: "Host", role: "host" };
@@ -45,19 +46,31 @@ export class RoomPresence<Socket extends object> {
     return true;
   }
 
+  setTyping(socket: Socket, typing: boolean): boolean {
+    const participant = this.participants.get(socket);
+    if (!participant || !!participant.typing === typing) return false;
+    if (typing) participant.typing = true;
+    else delete participant.typing;
+    return true;
+  }
+
   leave(socket: Socket): boolean {
     const departing = this.participants.get(socket);
     if (!departing) return false;
     this.participants.delete(socket);
     // A resumed browser can overlap its previous connection. Only broadcast a
     // departure once all connections for the same participant have closed.
-    return ![...this.participants.values()].some((p) => p.id === departing.id);
+    return (
+      !!departing.typing ||
+      ![...this.participants.values()].some((p) => p.id === departing.id)
+    );
   }
 
   list(): RoomParticipant[] {
-    const unique = new Map(
-      [...this.participants.values()].map((p) => [p.id, p]),
-    );
+    const unique = new Map<string, RoomParticipant>();
+    for (const p of this.participants.values()) {
+      if (!unique.get(p.id)?.typing) unique.set(p.id, { ...p });
+    }
     return [host, ...unique.values()];
   }
 }

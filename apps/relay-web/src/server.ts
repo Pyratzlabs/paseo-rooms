@@ -31,6 +31,7 @@ import {
   type SecureRoom,
 } from "./rooms.js";
 import { ROOM_DESCRIPTION_LIMIT } from "../shared/room-details.js";
+import { openHostRoom } from "./host-access.js";
 import {
   closeSecureRoom,
   openSecureRoomSocket,
@@ -437,16 +438,34 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       return json(200, { ok: true, daemonConnected: isConnected() });
     }
 
-    // Everything below talks to the daemon: fail fast while it's unreachable.
-    if (url.pathname.startsWith("/api/") && !isConnected()) {
-      return json(503, { error: "daemon unavailable" });
-    }
-
     const checkAdmin = (): boolean => {
       const auth = req.headers.authorization ?? "";
       const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       return timingSafeEqual(bearer, ADMIN_TOKEN);
     };
+
+    if (
+      req.method === "POST" &&
+      parts.length === 4 &&
+      parts[0] === "api" &&
+      parts[1] === "rooms" &&
+      parts[3] === "host-access"
+    ) {
+      if (!checkAdmin()) return json(401, { error: "unauthorized" });
+      const room = getRoom(parts[2]);
+      if (!room || !isSecureRoom(room))
+        return json(404, { error: "unknown room" });
+      const url = openHostRoom(room);
+      if (!url) return json(403, { error: "unavailable" });
+      const response = json(200, { url });
+      response.headers["cache-control"] = "no-store";
+      return response;
+    }
+
+    // Everything below talks to the daemon: fail fast while it's unreachable.
+    if (url.pathname.startsWith("/api/") && !isConnected()) {
+      return json(503, { error: "daemon unavailable" });
+    }
 
     if (
       parts[0] === "api" &&

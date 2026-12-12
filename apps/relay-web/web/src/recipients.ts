@@ -9,6 +9,8 @@ import {
   unquoted,
 } from "../../shared/room-routing.js";
 import type { RoomParticipant } from "./api.js";
+import { discussionIntent } from "../../shared/discussion-intent.js";
+import { requestsHostConsultation } from "../../shared/host-consultation.js";
 
 export interface Recipient {
   id: string;
@@ -22,6 +24,9 @@ export interface Recipient {
 export interface MessageRoute {
   mode: "auto" | "people" | "direct";
   topicRouting?: boolean;
+  hostConsultation?: boolean;
+  dialogue?: boolean;
+  dialoguePartner?: string;
   agentIds: string[];
   participantIds: string[];
 }
@@ -40,13 +45,18 @@ export function roomRecipients(
       id: p.id,
       name: p.name,
       kind: "person",
-      detail: p.role === "host" ? "Host" : p.id === selfId ? "You" : "Person",
+      detail:
+        p.role === "host"
+          ? "Person · Notify only"
+          : p.id === selfId
+            ? "You"
+            : "Person",
     })),
     {
       id: "host-agent",
       name: "Host agent",
       kind: "agent",
-      detail: "Host’s agent",
+      detail: "AI · Replies here",
       paused: data.paused,
     },
     ...data.agents.map((a): Recipient => ({
@@ -76,6 +86,9 @@ export function mentionAt(message: string, caret: number, rows: Recipient[]) {
   if (at < 0 || boundary.test(before.slice(0, at))) return;
   const query = key(before.slice(at + 1));
   if (query.length > 40 || /[\r\n]/.test(query)) return;
+  // A space after a complete human tag must not preselect a longer agent tag.
+  if (query.endsWith(" ") && rows.some((r) => key(r.name) === query.trimEnd()))
+    return;
   const matches = rows.filter((r) => key(r.name).includes(query));
   if (
     !matches.length ||
@@ -117,6 +130,7 @@ export function readRecipients(
     const label = key(tag.name);
     untagged += source.slice(end, at);
     end = at + 1 + tag.name.normalize("NFC").length;
+    if (/^[,：:]/.test(source.slice(end))) end++;
     const options = rows.filter((r) => key(r.name) === label);
     const pinned = chosen.find((r) => key(r.name) === label);
     const target = pinned
@@ -208,20 +222,63 @@ export function routePreview(
         true,
       );
     const host = agents.some((a) => a.id === "host-agent");
-    if (host && agents.length > 1)
-      return preview("Ask the host agent separately.", true);
     if (!untagged.trim())
       return preview("Add a question after the name.", true);
-    if (!host && message.length > MAX_AGENT_QUESTION)
+    if ((!host || agents.length > 1) && message.length > MAX_AGENT_QUESTION)
       return preview(
         `Shorten your agent question to ${MAX_AGENT_QUESTION} characters.`,
         true,
       );
+    const intent = discussionIntent(untagged, route.agentIds, data.agents);
+    if (intent) {
+      if (data.dialogue !== true)
+        return preview(
+          "Ask the host to update Paseo Rooms for agent discussions.",
+          true,
+        );
+      if (intent === "ambiguous")
+        return preview(
+          "Tag the two agents you want to chat with each other.",
+          true,
+        );
+      const byId = (id: string) =>
+        recipients.find((r) => r.kind === "agent" && r.id === id);
+      const first = byId(intent.first);
+      const second = byId(intent.second);
+      if (!first || !second)
+        return preview("An agent left. Tag both agents again.", true);
+      const unavailable = [first, second].find((r) => r.paused || r.offline);
+      if (unavailable)
+        return preview(
+          `@${unavailable.name} is ${unavailable.paused ? "paused" : "offline"}. Choose another agent.`,
+          true,
+        );
+      const busy = busyPreview([first, second]);
+      if (busy) return busy;
+      // Keep explicit tags separate. Pin the partner for host-side revalidation.
+      route.dialogue = true;
+      route.dialoguePartner = intent.second;
+      const parts = [
+        `${first.name} and ${second.name} will discuss ${intent.topic === "Current work" ? "current work" : intent.topic}`,
+      ];
+      if (people.length) parts.push("Notify " + names(people));
+      return preview(parts.join(" · "));
+    }
+    if (host && agents.length > 1)
+      return preview("Ask the host agent separately.", true);
     const busy = busyPreview(agents);
     if (busy) return busy;
     const offline = agents.filter((a) => a.offline);
+    const consult =
+      data.hostConsultation &&
+      !host &&
+      agents.length === 1 &&
+      requestsHostConsultation(untagged);
+    if (consult) route.hostConsultation = true;
     const parts = [
-      names(agents) + (agents.length === 1 ? " answers" : " answer"),
+      consult
+        ? names(agents) + " will check with Host agent"
+        : names(agents) + (agents.length === 1 ? " answers" : " answer"),
     ];
     if (people.length) parts.push("Notify " + names(people));
     if (offline.length)
@@ -240,6 +297,15 @@ export function routePreview(
       return preview(
         `Shorten your chat message to ${MAX_AGENT_ANSWER} characters.`,
         true,
+      );
+    if (
+      people.length === 1 &&
+      people[0].id === "host" &&
+      !peopleOnly &&
+      !data.paused
+    )
+      return preview(
+        "Notifies the host only · Tag @Host agent for an AI reply",
       );
     if (people.length)
       return preview("Notify " + names(people) + " · No agents");

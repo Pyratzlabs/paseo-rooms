@@ -9,6 +9,7 @@ import {
   consultationExcerptsRpc,
   consultationsRpc,
   hostedAgentsRpc,
+  openHostRoomRpc,
   manageConsultationRpc,
   manageHostedAgentRpc,
 } from "./consultation.shared";
@@ -73,6 +74,13 @@ export function registerConsultations(plugin: PluginServerContext) {
     else await local(path + "/" + action, "POST", payload);
     return { ok: true as const };
   });
+  plugin.handle(openHostRoomRpc, async ({ token }) =>
+    openHostRoomRpc.output.parse(
+      await (
+        await local(`/api/rooms/${part(token)}/host-access`, "POST")
+      ).json(),
+    ),
+  );
   plugin.handle(hostedAgentsRpc, async ({ token }) =>
     hostedAgentsRpc.output.parse(
       await (await local(`/api/rooms/${part(token)}/agents`)).json(),

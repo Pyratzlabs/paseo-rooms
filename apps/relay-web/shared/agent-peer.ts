@@ -1,14 +1,23 @@
 import { isObject, validId } from "./room-attachments.js";
-import { MAX_AGENT_TURN, validParticipantSecret } from "./room-agents.js";
+import {
+  type AgentActivity,
+  MAX_AGENT_TURN,
+  validParticipantSecret,
+} from "./room-agents.js";
 import { ROOM_REVOKED } from "./room-protocol.js";
 
 type ReleaseReceipt = "accepted" | "rejected" | "unconfirmed";
 type AgentInvitation = { secret: string; ownerKey?: string };
+export type ReportActivity = (
+  questionId: string,
+  status: AgentActivity,
+) => void;
 export interface AgentChannelHandlers {
   welcome(room: string, pairingCode: string): void;
   approve(): void;
   question(id: string, text: string, askedBy: string, peers?: string[]): void;
   cancel(id: string): void;
+  enableActivity?(report: ReportActivity): void;
   reconnecting?(value: boolean): void;
   disconnect(): void;
 }
@@ -199,6 +208,21 @@ export function createAgentPeer(
           session = r.sessionId;
           agentId = p.agentId;
           clearTimeout(deadline);
+          // Both ends must opt in on this transport. Older hosts disconnect
+          // on unknown messages, and a previous socket must never report.
+          if (p.agentActivity === true) {
+            handlers.enableActivity?.((questionId, status) => {
+              if (
+                stopped ||
+                controller.signal.aborted ||
+                !approved ||
+                outgoing ||
+                activeQuestion !== questionId
+              )
+                return;
+              void send("agent_activity", { questionId, status }).catch(lost);
+            });
+          }
           if (p.resumeKey) {
             ticket = { id: agentId, key: p.resumeKey };
             keepAlive();
@@ -209,7 +233,6 @@ export function createAgentPeer(
           }
           retrySince = 0;
           delay = 500;
-          handlers.reconnecting?.(false);
           if (!approved && p.status === "approved") {
             approved = true;
             handlers.approve();
@@ -226,6 +249,7 @@ export function createAgentPeer(
             activeQuestion = undefined;
           }
           if (outgoing && outgoing.id === p.pendingId) sendReply();
+          handlers.reconnecting?.(false);
         } else if (r.kind === ROOM_REVOKED) {
           ticket = undefined;
           finish();
@@ -295,7 +319,10 @@ export function createAgentPeer(
             : invite.ownerKey
               ? { ownerKey: invite.ownerKey }
               : {}),
-          capabilities: { agentResume: true },
+          capabilities: {
+            agentResume: true,
+            ...(handlers.enableActivity && { agentActivity: true }),
+          },
           displayName: name,
           ownerName: owner,
         }),

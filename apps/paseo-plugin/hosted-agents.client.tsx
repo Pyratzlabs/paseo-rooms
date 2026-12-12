@@ -1,8 +1,12 @@
 import React, { useState } from "react";
-import { useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { View } from "react-native";
-import { hostedAgentsRpc, manageHostedAgentRpc } from "./consultation.shared";
+import {
+  hostedAgentsRpc,
+  manageHostedAgentRpc,
+  openHostRoomRpc,
+} from "./consultation.shared";
 import {
   Action,
   Detail,
@@ -15,14 +19,33 @@ export function HostedAgents({
   colors,
   token,
   hostId,
+  canOpenHost,
 }: {
   colors: Colors;
   token: string;
   hostId: string;
+  canOpenHost: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [question, setQuestion] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const launch = useRpc(openHostRoomRpc);
+  async function openHost() {
+    setOpening(true);
+    setFailed(false);
+    try {
+      // Avoid caching the private launch URL in the shared room list, mutation
+      // results or clipboard. The admin token stays on the local server.
+      const { url } = await launch({ token });
+      await openExternalUrl(url);
+    } catch {
+      setFailed(true);
+    } finally {
+      setOpening(false);
+    }
+  }
   const list = useRpc(hostedAgentsRpc),
     manage = useRpc(manageHostedAgentRpc);
   const roster = useQuery({
@@ -45,11 +68,28 @@ export function HostedAgents({
   });
   return (
     <View style={{ gap: 8 }}>
-      <Action
-        colors={colors}
-        label={open ? "Hide room agents" : "Manage room agents"}
-        onPress={() => setOpen(!open)}
-      />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {canOpenHost && (
+          <Action
+            colors={colors}
+            label={opening ? "Opening…" : "Open as host"}
+            primary
+            disabled={opening}
+            onPress={() => void openHost()}
+          />
+        )}
+        <Action
+          colors={colors}
+          label={open ? "Hide room agents" : "Manage room agents"}
+          onPress={() => setOpen(!open)}
+        />
+      </View>
+      {failed && (
+        <Detail colors={colors} error>
+          Couldn’t open the room. You can still approve requests in Manage room
+          agents.
+        </Detail>
+      )}
       {open && (
         <>
           {roster.isPending && (

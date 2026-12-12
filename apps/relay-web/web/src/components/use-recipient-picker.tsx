@@ -30,6 +30,13 @@ interface PickerProps {
 type Choice = Recipient | "people" | "auto";
 const noRecipients: Recipient[] = [];
 
+// Keep an explicitly selected person distinct from @Host agent, even when
+// the next word in the message happens to be "agent".
+function mentionText(recipient: Pick<Recipient, "id" | "kind" | "name">) {
+  const person = recipient.kind === "person" && recipient.id === "host";
+  return "@" + recipient.name + (person ? ", " : " ");
+}
+
 export function useRecipientPicker({
   routing,
   textarea,
@@ -103,7 +110,7 @@ export function useRecipientPicker({
     const before = query && !showAll ? message.slice(0, query.at) : "";
     const after =
       query && !showAll && caret !== null ? message.slice(caret) : message;
-    const prefix = before + "@" + choice.name + " ";
+    const prefix = before + mentionText(choice);
     setPeopleOnly(false);
     setChosen([
       choice,
@@ -139,9 +146,7 @@ export function useRecipientPicker({
     close();
     setMessage(
       (message && !/\s$/.test(message) ? message + " " : message) +
-        "@" +
-        mention.name +
-        " ",
+        mentionText(mention),
     );
     textarea.current?.focus();
   }, [mention, locked, message, rows, setMessage, textarea]);
@@ -218,7 +223,7 @@ export function useRecipientPicker({
           const mode = typeof option === "string";
           const detail = mode
             ? option === "auto"
-              ? "Clear tags · Host coordinates"
+              ? "Clear tags · Choose relevant agents"
               : "Agents stay quiet"
             : option.detail +
               (option.paused

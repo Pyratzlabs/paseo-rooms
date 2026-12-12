@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   IMAGE_MIME_TYPES,
   MAX_IMAGE_BYTES,
@@ -10,8 +10,44 @@ import type { MessageRoute, Routing, Recipient } from "../recipients";
 import { useRecipientPicker } from "./use-recipient-picker";
 import "./composer.css";
 
+// Only report that a person is editing. Drafts and programmatic tag changes
+// stay local. Throttle refreshes while the person continues to type.
+function useTyping(connected: boolean, send?: (typing: boolean) => void) {
+  const idleTimer = useRef<number | undefined>(undefined);
+  const lastSent = useRef(0);
+  const stop = useCallback(() => {
+    if (idleTimer.current === undefined) return;
+    window.clearTimeout(idleTimer.current);
+    idleTimer.current = undefined;
+    send?.(false);
+  }, [send]);
+  useEffect(() => {
+    if (!connected || !send) return;
+    function onVisibilityChange() {
+      if (document.hidden) stop();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stop();
+    };
+  }, [connected, send, stop]);
+  function update(hasText: boolean) {
+    if (!hasText || !connected || !send) return stop();
+    const now = performance.now();
+    if (idleTimer.current === undefined || now - lastSent.current >= 2000) {
+      send(true);
+      lastSent.current = now;
+    }
+    window.clearTimeout(idleTimer.current);
+    idleTimer.current = window.setTimeout(stop, 3000);
+  }
+  return { update, stop };
+}
+
 export function Composer({
   onSend,
+  sendTyping,
   error,
   images = false,
   connected = true,
@@ -25,6 +61,7 @@ export function Composer({
     progress: (value: number) => void,
     route?: MessageRoute,
   ) => Promise<SubmissionReceipt | void>;
+  sendTyping?: (typing: boolean) => void;
   error: string | null;
   images?: boolean;
   connected?: boolean;
@@ -47,6 +84,7 @@ export function Composer({
     sendingRef = useRef(false);
   const helpId = useId();
   const locked = sending || uncertain || validating;
+  const typing = useTyping(connected, sendTyping);
   const recipients = useRecipientPicker({
     routing,
     textarea,
@@ -124,6 +162,7 @@ export function Composer({
       return;
     // Keep focus through delivery, including button submits. Refocusing on
     // receipt would interrupt someone who moved on to another control.
+    typing.stop();
     textarea.current?.focus({ preventScroll: true });
     sendingRef.current = true;
     setSending(true);
@@ -281,9 +320,11 @@ export function Composer({
           ref={textarea}
           value={message}
           readOnly={locked}
-          onChange={(event) =>
-            recipients.onInput(event.target.value, event.target.selectionStart)
-          }
+          onBlur={typing.stop}
+          onChange={(event) => {
+            typing.update(!!event.target.value.trim());
+            recipients.onInput(event.target.value, event.target.selectionStart);
+          }}
           onPaste={(event) => {
             if (!images || locked) return;
             const image = Array.from(event.clipboardData.items).find(

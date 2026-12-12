@@ -8,7 +8,7 @@ import type {
   RoomThread,
 } from "../../../shared/room-agents";
 import { RoomImage } from "./RoomImage";
-import { ParticipantAvatar } from "./Participants";
+import { AgentActivity, ParticipantAvatar } from "./Participants";
 import { AgentName, ExchangeByline } from "./AgentAvatar";
 import type { RoomImageCache } from "../image-cache";
 
@@ -103,7 +103,8 @@ export function Timeline({
             </article>
           );
         }
-        if (item.kind === "assistant")
+        if (item.kind === "assistant") {
+          const content = item.text.replace(/^\[Room [0-9a-f]{12}\] /, "");
           return (
             <article
               className="message assistant-message"
@@ -116,10 +117,11 @@ export function Timeline({
                   name={collaboration?.routing ? "Host agent" : "Agent"}
                 />
               </span>
-              <Markdown text={item.text} />
-              {allowCopy && item.text && <CopyRoomText text={item.text} />}
+              <Markdown text={content} />
+              {allowCopy && content && <CopyRoomText text={content} />}
             </article>
           );
+        }
         if (item.kind === "reasoning")
           return (
             <details className="activity work-detail" key={item.id}>
@@ -229,6 +231,22 @@ function Discussion({
         <Markdown text={thread.message} />
         <CopyRoomText text={thread.message} />
       </article>
+      {thread.dialogue &&
+        exchanges
+          .filter(
+            (x) =>
+              x.answer &&
+              !(x.agentName === thread.speaker && x.answer === thread.answer),
+          )
+          .map((x) => (
+            <article className="message assistant-message" key={x.id}>
+              <span className="author">
+                <AgentName name={x.agentName} />
+              </span>
+              <p className="agent-plain-text">{x.answer}</p>
+              <CopyRoomText text={x.answer!} />
+            </article>
+          ))}
       {thread.status !== "sent" && (
         <article
           className="message assistant-message"
@@ -241,7 +259,7 @@ function Discussion({
             collaboration={collaboration}
             stop={stop}
           />
-          {exchanges.length > 0 && (
+          {!thread.dialogue && exchanges.length > 0 && (
             <details
               className="discussion-details work-detail"
               onToggle={(event) => {
@@ -295,23 +313,40 @@ function DiscussionReply({
   const [stopping, setStopping] = useState(false);
   const [failed, setFailed] = useState(false);
   const waiting = exchanges.filter((x) => x.status === "pending");
-  const offline = waiting.some(
-    (x) => collaboration.agents.find((a) => a.id === x.agentId)?.offline,
-  );
   const pending = entry.status === "pending";
   return (
     <>
       {pending && (
         <div className="discussion-progress">
-          <span role="status">
-            {offline
-              ? "Waiting for an agent to reconnect"
-              : waiting.length
-                ? "Checking with " +
-                  waiting.map((x) => x.agentName).join(", ") +
-                  "…"
-                : "Gathering replies…"}
-          </span>
+          <div className="discussion-states" role="status">
+            {waiting.length
+              ? waiting.map((x) => {
+                  const agent = collaboration.agents.find(
+                    (a) => a.id === x.agentId,
+                  );
+                  return (
+                    <div className="discussion-state" key={x.id}>
+                      <AgentName name={x.agentName} />
+                      {agent?.offline ? (
+                        "Waiting to reconnect"
+                      ) : agent?.paused || collaboration.paused ? (
+                        "Paused"
+                      ) : (
+                        <AgentActivity
+                          exchange={x}
+                          owned={
+                            !!collaboration.ownedAgents?.some(
+                              (a) => a.id === x.agentId,
+                            )
+                          }
+                          inChat
+                        />
+                      )}
+                    </div>
+                  );
+                })
+              : "Gathering replies…"}
+          </div>
           <button
             type="button"
             className="discussion-stop"

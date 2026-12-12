@@ -40,6 +40,22 @@ function privateMcpName(value: unknown): string | undefined {
 export function publicTimelineItem(item: unknown): unknown {
   if (!item || typeof item !== "object") return item;
   const message = item as { type?: unknown; text?: unknown };
+  // Keep the factual query visible without exposing response formatting
+  // instructions or the short-lived correlation label in the shared UI.
+  if (
+    message.type === "user_message" &&
+    typeof message.text === "string" &&
+    message.text.startsWith("[Room consultation]\n")
+  ) {
+    const [label, topic, format] = message.text.split("\n");
+    if (
+      topic &&
+      format?.startsWith(
+        "Use existing context only. No tools or changes. Reply with [Room ",
+      )
+    )
+      return { ...item, text: label + "\n" + topic };
+  }
   // Paseo 0.20.3 records the Codex async follow-up as unmarked user text.
   if (
     message.type === "user_message" &&

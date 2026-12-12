@@ -94,7 +94,7 @@ export const html = `
         <p id="private-session" hidden><span id="session-label">Local Codex session</span> · <bdi id="session-title"></bdi></p>
         <div id="pairing" hidden>
           <label for="host-code">Pairing code</label><output class="code" id="host-code"></output>
-          <p>Compare this code with the host. If it matches, they can select <strong>Approve agent</strong> in Paseo.</p>
+          <p>The host can approve in the room or in Paseo. If asked, share this code privately with the host.</p>
         </div>
         <p id="guidance"></p>
         <p id="attention" role="status" hidden></p>

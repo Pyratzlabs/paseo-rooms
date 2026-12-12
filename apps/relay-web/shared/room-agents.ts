@@ -20,7 +20,19 @@ export interface RoomAgentRegistration extends RoomAgent {
   pairingCode: string;
 }
 
+export const agentActivities = [
+  "working",
+  "review",
+  "draft",
+  "failed",
+] as const;
+export type AgentActivity = (typeof agentActivities)[number];
+export function isAgentActivity(value: unknown): value is AgentActivity {
+  return agentActivities.some((status) => value === status);
+}
+
 export interface RoomAgentExchange {
+  activity?: AgentActivity | "consulting";
   id: string;
   timestamp?: string;
   sourceMessageId?: string;
@@ -42,6 +54,7 @@ export const validParticipantSecret = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
 export interface RoomThread {
+  dialogue?: boolean;
   id: string;
   author: string;
   authorId: string;
@@ -56,6 +69,8 @@ export interface RoomThread {
 export interface RoomAgentCollaboration {
   routing?: boolean;
   topicRouting?: boolean;
+  dialogue?: boolean;
+  hostConsultation?: boolean;
   paused?: boolean;
   threads?: RoomThread[];
   ownedAgents?: OwnedRoomAgent[];
@@ -78,6 +93,9 @@ export function isRoomAgentCollaboration(
     return false;
   return (
     (value.routing === undefined || typeof value.routing === "boolean") &&
+    (value.dialogue === undefined || typeof value.dialogue === "boolean") &&
+    (value.hostConsultation === undefined ||
+      typeof value.hostConsultation === "boolean") &&
     (value.topicRouting === undefined ||
       typeof value.topicRouting === "boolean") &&
     (value.paused === undefined || typeof value.paused === "boolean") &&
@@ -89,6 +107,7 @@ export function isRoomAgentCollaboration(
             isObject(t) &&
             validId(t.id) &&
             validId(t.authorId) &&
+            (t.dialogue === undefined || typeof t.dialogue === "boolean") &&
             shortName(t.author) &&
             typeof t.timestamp === "string" &&
             Number.isFinite(Date.parse(t.timestamp)) &&
@@ -138,6 +157,9 @@ export function isRoomAgentCollaboration(
         (e.sourceMessageId === undefined ||
           isSourceMessageId(e.sourceMessageId)) &&
         validId(e.agentId) &&
+        (e.activity === undefined ||
+          e.activity === "consulting" ||
+          isAgentActivity(e.activity)) &&
         shortName(e.agentName) &&
         shortName(e.ownerName) &&
         shortName(e.askedBy) &&

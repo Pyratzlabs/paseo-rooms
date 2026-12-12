@@ -5,6 +5,9 @@ import {
   MAX_MESSAGE_BYTES,
 } from "../shared/room-attachments.js";
 import { isQuietMessage, suggestedAgents } from "../shared/room-routing.js";
+import { discussionIntent } from "../shared/discussion-intent.js";
+import type { ConsultHost } from "./consult-host.js";
+import { requestsHostConsultation } from "../shared/host-consultation.js";
 import type { RoomAgents } from "./room-agents.js";
 import type { RoomMember } from "./room-members.js";
 import type { RoomParticipant } from "./presence.js";
@@ -89,6 +92,7 @@ export async function routeMessage(
   rateLimit: () => boolean,
   native: (message: string, id: string) => Promise<void>,
   mentionHost: (message: string) => void,
+  consult?: ConsultHost,
 ): Promise<string> {
   if (
     !isObject(input) ||
@@ -102,23 +106,43 @@ export async function routeMessage(
   const message = input.message.trim();
   const agentIds = targetIds(input.agentIds, "host-agent", 4);
   const participantIds = targetIds(input.participantIds, "host", 32);
+  const dialogue = input.dialogue === true;
   if (
+    (dialogue &&
+      (mode !== "direct" ||
+        agentIds.length < 1 ||
+        agentIds.length > 2 ||
+        input.hostConsultation === true ||
+        typeof input.dialoguePartner !== "string")) ||
     !(mode === "auto" || mode === "direct" || mode === "people") ||
     (mode !== "direct" && agentIds.length) ||
     (mode === "auto" && participantIds.length) ||
     (mode === "direct" && !agentIds.length && !participantIds.length) ||
-    (agentIds.includes("host-agent") && agentIds.length > 1)
+    (!dialogue && agentIds.includes("host-agent") && agentIds.length > 1)
   )
     throw new Error("invalid_recipient");
   // Legacy composers previewed label matches only. Use topic suggestions
   // when the sender echoed this host’s routing capability.
   const topicRouting = mode === "auto" && input.topicRouting === true;
+  const mayConsult =
+    input.hostConsultation === true &&
+    mode === "direct" &&
+    agentIds.length === 1 &&
+    agentIds[0] !== "host-agent";
   const key = createHash("sha256")
     .update(member.id + ":" + input.submissionKey)
     .digest("base64url");
   const fingerprint = createHash("sha256")
     .update(
-      JSON.stringify([mode, message, agentIds, participantIds, topicRouting]),
+      JSON.stringify([
+        mode,
+        message,
+        agentIds,
+        participantIds,
+        topicRouting,
+        ...(mayConsult ? [true] : []),
+        ...(dialogue ? ["dialogue", input.dialoguePartner] : []),
+      ]),
     )
     .digest("hex");
   let seen = receipts.get(agents);
@@ -153,7 +177,7 @@ export async function routeMessage(
             return target;
           });
   const toHost =
-    explicitlyHost ||
+    (explicitlyHost && !dialogue) ||
     (mode === "auto" &&
       !agents.paused &&
       !isQuietMessage(message, topicRouting) &&
@@ -177,20 +201,52 @@ export async function routeMessage(
       mode === "direct"
         ? stripAddresses(
             message.normalize("NFC"),
-            [...recipients, ...people].map((a) => a.name),
+            [...recipients, ...people]
+              .map((a) => a.name)
+              .concat(explicitlyHost ? ["Host agent"] : []),
           )
         : message;
+    const introduction = dialogue
+      ? discussionIntent(question, agentIds, available)
+      : undefined;
+    if (
+      introduction === "ambiguous" ||
+      (dialogue &&
+        (!introduction ||
+          introduction.second !== input.dialoguePartner ||
+          (introduction.second === "host-agent" && !consult)))
+    )
+      throw new Error("invalid_recipient");
+    // Resolve again against the live roster, including an implicitly named partner.
+    // If the preview is stale, never replace either participant.
+    const audience = introduction
+      ? [introduction.first, introduction.second]
+          .filter((id) => id !== "host-agent")
+          .map((id) => {
+            const target = available.find((agent) => agent.id === id);
+            if (!target || target.paused || target.offline)
+              throw new Error("agent_unavailable");
+            return target;
+          })
+      : recipients;
     result = Promise.resolve(
       agents.post(
         member.id,
         member.name,
         message,
         participantIds,
-        recipients,
+        audience,
         question,
         mode === "direct",
         admit,
         { key, fingerprint },
+        mayConsult && requestsHostConsultation(question) ? consult : undefined,
+        introduction
+          ? {
+              topic: introduction.topic,
+              host: introduction.second === "host-agent" ? consult : undefined,
+            }
+          : undefined,
       ),
     );
   }

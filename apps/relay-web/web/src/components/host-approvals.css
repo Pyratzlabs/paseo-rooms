@@ -1,0 +1,53 @@
+.host-approvals {
+  max-width: var(--frame-width);
+  max-height: 32dvh;
+  margin: 8px auto 0;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-0);
+  font-size: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.host-approvals > strong {
+  color: var(--accent);
+}
+.host-request {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 4px;
+}
+.host-request + .host-request {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 8px;
+}
+.host-request > div {
+  flex: 1 1 250px;
+  overflow-wrap: anywhere;
+}
+.host-request small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.host-request [role="alert"] {
+  color: var(--danger);
+}
+.host-request input {
+  width: 116px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.host-request input,
+.host-request button {
+  min-height: 42px;
+}

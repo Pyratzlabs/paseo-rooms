@@ -33,6 +33,7 @@ export interface RoomInfo {
 }
 
 export interface RoomParticipant {
+  typing?: boolean;
   id: string;
   name: string;
   role: "host" | "collaborator";

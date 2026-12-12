@@ -8,10 +8,13 @@ import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import { RoomLink } from "./RoomLink";
 import { AgentAvatar, AgentName, ExchangeByline } from "./AgentAvatar";
+import { ActivityLabel, AgentActivity } from "./Participants";
 import "./room-agents.css";
 
 export function AgentDirectory({
   agents,
+  exchanges = [],
+  working = false,
   owned,
   removing,
   online,
@@ -22,6 +25,8 @@ export function AgentDirectory({
   open,
 }: {
   agents: RoomAgent[];
+  exchanges?: RoomAgentCollaboration["exchanges"];
+  working?: boolean;
   owned: NonNullable<RoomAgentCollaboration["ownedAgents"]>;
   removing: string | null;
   online: boolean;
@@ -33,6 +38,7 @@ export function AgentDirectory({
 }) {
   const [updating, setUpdating] = useState<string>();
   const [pauseError, setPauseError] = useState(false);
+  const statusPrefix = useId();
   const removeButton = (id: string, name: string) => (
     <button
       className="agent-remove"
@@ -51,80 +57,126 @@ export function AgentDirectory({
   return (
     <section className="agent-directory" aria-label="Room agents">
       <div className="participants-heading">
-        Agents <span className="participant-count">{agents.length}</span>
+        Agents <span className="participant-count">{agents.length + 1}</span>
       </div>
       {paused && (
         <small className="agent-context-note" role="status">
           Agents paused by host
         </small>
       )}
-      {agents.map((agent) => (
-        <div className="directory-entry" key={agent.id}>
-          <button
-            type="button"
-            className="agent-directory-row"
-            title={`${agent.name} · ${agent.ownerName}`}
-            aria-label={
-              pause
-                ? `Mention ${agent.name}, ${agent.ownerName}’s agent`
-                : undefined
-            }
-            onClick={() => open(agent.id)}
-          >
-            <AgentAvatar />
-            <span>
-              <bdi>{agent.name}</bdi>
-              <small>
-                <bdi>{agent.ownerName}</bdi>
-                {agent.paused ? " · Paused" : agent.offline ? " · Offline" : ""}
-              </small>
-            </span>
-          </button>
-          {owned.some((a) => a.id === agent.id) && (
-            <div className="agent-actions">
-              {pause && (
-                <button
-                  type="button"
-                  className="agent-pause"
-                  aria-label={`${agent.paused ? "Resume" : "Pause"} my agent ${agent.name}`}
-                  disabled={!online || !!updating || removing !== null}
-                  onClick={async () => {
-                    setPauseError(false);
-                    setUpdating(agent.id);
-                    try {
-                      await pause(agent.id, !agent.paused);
-                    } catch {
-                      setPauseError(true);
-                    } finally {
-                      setUpdating(undefined);
-                    }
-                  }}
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="currentColor"
-                  >
-                    {agent.paused ? (
-                      <path d="M4 2 14 8 4 14Z" />
-                    ) : (
-                      <path d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z" />
-                    )}
-                  </svg>
-                  {updating === agent.id
-                    ? "Saving…"
-                    : agent.paused
-                      ? "Resume"
-                      : "Pause"}
-                </button>
+      <div className="directory-entry">
+        <button
+          type="button"
+          className="agent-directory-row"
+          disabled={!pause}
+          title={pause ? "Mention @Host agent" : undefined}
+          aria-label={pause ? "Mention Host agent" : undefined}
+          aria-describedby={`${statusPrefix}-host`}
+          onClick={() => open("host-agent")}
+        >
+          <AgentAvatar />
+          <span>
+            <bdi>Host agent</bdi>
+            <small id={`${statusPrefix}-host`}>
+              {online && working ? (
+                <ActivityLabel active>Working</ActivityLabel>
+              ) : paused ? (
+                "Paused"
+              ) : (
+                "AI assistant"
               )}
-              {removeButton(agent.id, agent.name)}
-            </div>
-          )}
-        </div>
-      ))}
+            </small>
+          </span>
+        </button>
+      </div>
+      {agents.map((agent) => {
+        const pending =
+          online &&
+          exchanges.find(
+            (exchange) =>
+              exchange.agentId === agent.id && exchange.status === "pending",
+          );
+        const mine = owned.some((a) => a.id === agent.id);
+        return (
+          <div className="directory-entry" key={agent.id}>
+            <button
+              type="button"
+              className="agent-directory-row"
+              title={`${pause ? "Mention @" : ""}${agent.name} · ${agent.ownerName}`}
+              aria-describedby={`${statusPrefix}-${agent.id}`}
+              aria-label={
+                pause
+                  ? `Mention ${agent.name}, ${agent.ownerName}’s agent`
+                  : undefined
+              }
+              onClick={() => open(agent.id)}
+            >
+              <AgentAvatar />
+              <span>
+                <bdi>{agent.name}</bdi>
+                <span id={`${statusPrefix}-${agent.id}`}>
+                  <small>
+                    <bdi>{agent.ownerName}</bdi>
+                    {agent.paused
+                      ? " · Paused"
+                      : agent.offline
+                        ? " · Offline"
+                        : ""}
+                  </small>
+                  {pending && !paused && !agent.paused && !agent.offline && (
+                    <small>
+                      <AgentActivity exchange={pending} owned={mine} />
+                    </small>
+                  )}
+                </span>
+              </span>
+            </button>
+            {mine && (
+              <div className="agent-actions">
+                {pause && (
+                  <button
+                    type="button"
+                    className="agent-pause"
+                    aria-label={`${agent.paused ? "Resume" : "Pause"} my agent ${agent.name}`}
+                    disabled={!online || !!updating || removing !== null}
+                    onClick={async () => {
+                      setPauseError(false);
+                      setUpdating(agent.id);
+                      try {
+                        await pause(agent.id, !agent.paused);
+                      } catch {
+                        setPauseError(true);
+                      } finally {
+                        setUpdating(undefined);
+                      }
+                    }}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      fill="currentColor"
+                    >
+                      {agent.paused ? (
+                        <path d="M4 2 14 8 4 14Z" />
+                      ) : (
+                        <path d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z" />
+                      )}
+                    </svg>
+                    {updating === agent.id
+                      ? "Saving…"
+                      : agent.paused
+                        ? "Resume"
+                        : "Pause"}
+                  </button>
+                )}
+                {removeButton(agent.id, agent.name)}
+              </div>
+            )}
+          </div>
+        );
+      })}
       {owned
         .filter((agent) => agent.status === "pending")
         .map((agent) => (
@@ -133,7 +185,7 @@ export function AgentDirectory({
               <AgentAvatar />
               <span>
                 <bdi>{agent.name}</bdi>
-                <small>Awaiting approval</small>
+                <small>Waiting for host approval</small>
               </span>
             </div>
             {removeButton(agent.id, agent.name)}
@@ -268,7 +320,15 @@ export function AgentConversation({
               </div>
             ) : (
               <small>
-                {x.status === "closed" ? "Closed" : "Waiting for a reply…"}
+                {x.status === "closed" ? (
+                  "Closed"
+                ) : (
+                  <AgentActivity
+                    exchange={x}
+                    owned={!!data.ownedAgents?.some((a) => a.id === x.agentId)}
+                    inChat
+                  />
+                )}
               </small>
             )}
             {x.status === "pending" && (

@@ -25,6 +25,7 @@ import {
   roomAgents,
 } from "../src/secure-room.js";
 import { connectSecureRoom } from "../web/src/secure-room-client.js";
+import { openHostRoom } from "../src/host-access.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -84,6 +85,69 @@ async function localRoom(
   });
   return { origin, room, invite, server };
 }
+
+test(
+  "the browser host can approve its own real agent channel in one step",
+  { timeout: 5000 },
+  async (t) => {
+    const { room, invite, origin } = await localRoom(t);
+    // The trusted destination is only used to construct the host launch fragment.
+    // Both encrypted transports below stay on the fixture's loopback server.
+    room.relayOrigin = "wss://paseo-rooms.pyratz.com";
+    const launch = new URL(openHostRoom(room)!);
+    const ticket = new URLSearchParams(launch.hash.slice(1)).get("hostTicket")!;
+    const owner = deferred<string>();
+    const pending = deferred<string>();
+    const approved = deferred<void>();
+    const browser = await connectSecureRoom(
+      {
+        routeId: room.token,
+        inviteSecret: invite.secret,
+        hostPublicKey: invite.key,
+        relayOrigin: origin,
+      },
+      "Jo",
+      {
+        onWelcome(w) {
+          assert.deepEqual(w.hostApprovals, []);
+          owner.resolve(w.participant!.agentKey);
+        },
+        onEvent(e) {
+          if (e.type !== "host_approvals" || !e.requests.length) return;
+          const [request] = e.requests;
+          assert.equal(request.owner, "self");
+          assert.equal(request.ownerName, "Jo");
+          pending.resolve(request.id);
+        },
+        onClose() {},
+        onError: (e) => pending.reject(e),
+      },
+      undefined,
+      undefined,
+      ticket,
+    );
+    t.after(() => browser.close());
+    const ownerKey = await owner.promise;
+    const abort = new AbortController();
+    t.after(() => abort.abort());
+    await connectAgentChannel(
+      { ...invite, ownerKey, secret: ownerKey },
+      "Design",
+      "An untrusted label",
+      {
+        welcome() {},
+        approve: () => approved.resolve(),
+        question() {},
+        cancel() {},
+        disconnect() {},
+      },
+      abort.signal,
+    );
+    await browser.decideAgent(await pending.promise, true);
+    await approved.promise;
+    assert.equal(roomAgents(room).registrations()[0].status, "approved");
+  },
+);
 
 test(
   "only an encrypted host revoke ends live browser and agent sessions, even with a leave in flight",

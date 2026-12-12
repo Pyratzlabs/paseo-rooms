@@ -678,6 +678,7 @@ async function liveFixture(
     finish: (answer: string) => void;
   }[] = [];
   const answers: (string | undefined)[] = [];
+  const activity: [string, string][] = [];
   const bridge = new RoomBridge({
     expectedRoom,
     async panel(a) {
@@ -713,6 +714,7 @@ async function liveFixture(
       assert.ok(invite.ownerKey);
       assert.equal(name, "Storage agent");
       host = handlers;
+      host.enableActivity?.((id, status) => activity.push([id, status]));
       host.welcome("Test room", "234567");
       return {
         async release(_id, text) {
@@ -749,7 +751,7 @@ async function liveFixture(
   assert.equal(requests.length, 0);
   host.approve();
   await assert.rejects(actions.sessions!("", undefined));
-  return { actions, host, requests, answers };
+  return { actions, host, requests, answers, activity };
 }
 
 test("live Codex receives one approved question, keeps drafts local and cancels work on stop", async (t) => {
@@ -785,6 +787,40 @@ test("live Codex receives one approved question, keeps drafts local and cancels 
 });
 
 const sent = (answer: string) => JSON.stringify({ decision: "send", answer });
+
+test("advice uses one isolated turn, while activity reveals only the question id and review state", async (t) => {
+  const { host, actions, requests, answers, activity } = await liveFixture(
+    t,
+    true,
+  );
+  const question =
+    "Original question:\nAsk the host which test environments are active and what is safe to remove?\n\nHost context:\nTwo test environments are active.";
+  host.question("advice", question, "Guest");
+  assert.equal(requests[0].automatic, true);
+  const answer =
+    "Older test environments are candidates for cleanup after a human checks for live references.";
+  requests[0].finish(sent(answer));
+  await tick();
+  assert.deepEqual(answers, [answer]);
+  assert.deepEqual(activity, [["advice", "working"]]);
+  host.question("sensitive", "Delete those environments.", "Guest");
+  assert.equal(requests.length, 1);
+  actions.shareWithChat(actions.state().questions[1].nativeShareKey!);
+  requests[1].finish("A draft for owner review.");
+  await tick();
+  host.question("error", "How many test environments remain?", "Guest");
+  requests[2].finish("invalid provider reply");
+  await tick();
+  assert.deepEqual(answers, [answer]);
+  assert.deepEqual(activity, [
+    ["advice", "working"],
+    ["sensitive", "review"],
+    ["sensitive", "working"],
+    ["sensitive", "draft"],
+    ["error", "working"],
+    ["error", "failed"],
+  ]);
+});
 
 test("review-only joins isolate manual drafts and never auto-publish them after a mode change", async (t) => {
   const { actions, host, requests, answers } = await liveFixture(t, false);

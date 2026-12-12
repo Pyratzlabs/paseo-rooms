@@ -6,6 +6,22 @@ import {
   requiresRoomSnapshot,
 } from "../src/public-events.js";
 
+test("room consultations show the question without provider formatting or correlation data", () => {
+  const question = "[Room consultation]\nWhich sessions are active?";
+  const item = {
+    type: "user_message",
+    messageId: "room-turn",
+    text:
+      question +
+      "\nUse existing context only. No tools or changes. Reply with [Room abc] followed by one line.",
+  };
+  assert.deepEqual(publicTimelineItem(item), { ...item, text: question });
+  assert.deepEqual(publicTimelineItem({ ...item, text: question }), {
+    ...item,
+    text: question,
+  });
+});
+
 test("redacts host-only daemon permission fields from shared stream events", () => {
   const event = publicStreamEvent({
     type: "permission_requested",

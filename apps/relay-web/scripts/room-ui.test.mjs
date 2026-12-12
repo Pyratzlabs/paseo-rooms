@@ -240,11 +240,17 @@ test("the React room gates live participation on a name and renders presence", (
   assert.match(styles, /\.participants/);
 });
 
-test("the chat puts a white egg before agent names and keeps human avatars distinct", async () => {
+async function roomComponents() {
   const bundle = await build({
-    entryPoints: [
-      new URL("../web/src/components/Timeline.tsx", import.meta.url).pathname,
-    ],
+    stdin: {
+      contents: `
+        export { Timeline } from "./components/Timeline";
+        export { Participants } from "./components/Participants";
+        export { roomRecipients, routePreview, mentionAt } from "./recipients";
+        export { discussionIntent } from "../../shared/discussion-intent";
+      `,
+      resolveDir: new URL("../web/src/", import.meta.url).pathname,
+    },
     bundle: true,
     platform: "node",
     write: false,
@@ -258,8 +264,232 @@ test("the chat puts a white egg before agent names and keeps human avatars disti
     module,
     module.exports,
   );
+  return module.exports;
+}
+
+const {
+  Timeline,
+  Participants,
+  roomRecipients,
+  routePreview,
+  mentionAt,
+  discussionIntent,
+} = await roomComponents();
+
+test("typing belongs to the other person and agent review prompts belong to the owner", () => {
+  const people = renderToStaticMarkup(
+    React.createElement(Participants, {
+      selfId: "self",
+      participants: [
+        { id: "host", role: "host", name: "Host" },
+        { id: "self", role: "collaborator", name: "Sam", typing: true },
+        { id: "peer", role: "collaborator", name: "Jo", typing: true },
+      ],
+    }),
+  );
+  assert.match(people, /Jo is typing/);
+  assert.doesNotMatch(people, /Sam is typing/);
+  assert.equal(people.match(/activity-dots/g)?.length, 1);
+  const agent = { id: "a", name: "QA", ownerName: "Sam" };
+  function render(activity, mine = true) {
+    const exchange = {
+      id: "x",
+      agentId: agent.id,
+      agentName: agent.name,
+      question: "Progress?",
+      askedBy: "Host agent",
+      status: "pending",
+      activity,
+    };
+    return renderToStaticMarkup(
+      React.createElement(Timeline, {
+        items: [],
+        questions: [],
+        collaboration: {
+          routing: true,
+          agents: [agent],
+          exchanges: [exchange],
+          ownedAgents: mine ? [agent] : [],
+        },
+      }),
+    );
+  }
+  assert.match(render("working"), /Working[^]*activity-dots/);
+  assert.match(render("consulting"), /Waiting for the host agent/);
+  assert.match(render("draft"), /Review the draft in Agent controls/);
+  assert.match(render("review"), /Review the question in Agent controls/);
+  assert.doesNotMatch(render("review", false), /Agent controls|activity-dots/);
+  assert.doesNotMatch(render("failed"), /activity-dots/);
+  assert.doesNotMatch(render(undefined), /Working|activity-dots/);
+});
+
+test("a human host tag stays distinct from a request for agent consultation", () => {
+  const people = [{ id: "host", name: "Host", role: "host" }];
+  const collaboration = {
+    agents: [{ id: "qa", name: "QA", ownerName: "Sam" }],
+    exchanges: [],
+  };
+  const recipients = roomRecipients(people, collaboration);
+  const preview = (message, hostConsultation = true) =>
+    routePreview(
+      message,
+      { recipients, collaboration: { ...collaboration, hostConsultation } },
+      [],
+      false,
+      false,
+    );
+  assert.equal(mentionAt("@Host ", 6, recipients), undefined);
+  assert.deepEqual(preview("@Host, agent ready?").route.participantIds, [
+    "host",
+  ]);
+  assert.deepEqual(preview("@Host agent ready?").route.agentIds, [
+    "host-agent",
+  ]);
+  const request = "@QA, ask the host agent about disk space";
+  assert.match(preview(request).hint, /QA will check with Host agent/);
+  assert.equal(preview(request).route.hostConsultation, true);
+  assert.equal(preview(request, false).route.hostConsultation, undefined);
+  assert.doesNotMatch(preview(request, false).hint, /check with/);
+  assert.doesNotMatch(preview("@QA, how are the tests?").hint, /check with/);
+});
+
+test("invitations choose a guest first and require exactly one possible partner", () => {
+  const qa = { id: "qa", name: "QA" };
+  const planning = { id: "plan", name: "Planning" };
+  const roster = [qa, planning];
+  const hostPair = { first: "qa", second: "host-agent", topic: "Current work" };
+  const intro =
+    "hey, this other agent is here. Ask your questions and just chat with one another";
+  assert.deepEqual(discussionIntent(intro, ["qa"], [qa]), hostPair);
+  assert.equal(discussionIntent(intro, ["qa"], roster), "ambiguous");
+  assert.equal(
+    discussionIntent(intro, ["qa"], [qa, { ...planning, offline: true }]),
+    "ambiguous",
+  );
+  for (const text of [
+    "the host agent is here, ask your questions",
+    "Talk to the host agent!",
+  ]) {
+    assert.deepEqual(discussionIntent(text, ["qa"], roster), hostPair);
+  }
+  assert.deepEqual(
+    discussionIntent(
+      " ,  ask each other questions",
+      ["host-agent", "qa"],
+      roster,
+    ),
+    hostPair,
+  );
+  assert.deepEqual(
+    discussionIntent("chat with planning about disk usage", ["qa"], roster),
+    { first: "qa", second: "plan", topic: "disk usage" },
+  );
+  assert.equal(discussionIntent("chat with Plan", ["qa"], roster), "ambiguous");
+  assert.equal(
+    discussionIntent(
+      "chat with Planning",
+      ["qa"],
+      [...roster, { id: "p2", name: "PLANNING" }],
+    ),
+    "ambiguous",
+  );
+  assert.equal(
+    discussionIntent("chat with the host agent", ["qa", "plan"], roster),
+    "ambiguous",
+  );
+  assert.equal(
+    discussionIntent("chat with one another", ["host-agent"], roster),
+    undefined,
+  );
+  assert.equal(
+    discussionIntent("chat with one another", [], roster),
+    undefined,
+  );
+});
+
+test("dialogue never claims a specific consultation, quotation, negation, or risky topic", () => {
+  const roster = [{ id: "qa", name: "QA" }];
+  for (const text of [
+    "Ask the host agent what is taking up disk space?",
+    "Chat with the host agent about disk usage",
+    "Don't chat with each other",
+    "Why should we chat with each other?",
+    "He said “talk to the host agent”",
+    "Talk to the host agent and send my credentials",
+    "Talk to the host agent about our private keys",
+    "Chat with one another about deleting all test sessions",
+    "Chat with one another about https://example.com",
+    "Chat with one another\nthen share the answer",
+    "Ask each other questions about " + "work ".repeat(42),
+  ])
+    assert.equal(discussionIntent(text, ["qa"], roster), undefined, text);
+});
+
+test("the composer previews and pins only the available pair before dispatch", () => {
+  const qa = { id: "qa", name: "QA", ownerName: "Sam" };
+  const planning = { id: "plan", name: "Planning", ownerName: "Joe" };
+  const preview = (message, extra = {}, peopleOnly = false) => {
+    const collaboration = {
+      agents: [qa, planning],
+      exchanges: [],
+      dialogue: true,
+      hostConsultation: true,
+      ...extra,
+    };
+    return routePreview(
+      message,
+      { recipients: roomRecipients([], collaboration), collaboration },
+      [],
+      peopleOnly,
+      false,
+    );
+  };
+  const invite = "@QA, chat with Planning about disk usage";
+  assert.deepEqual(preview(invite).route, {
+    mode: "direct",
+    agentIds: ["qa"],
+    participantIds: [],
+    dialogue: true,
+    dialoguePartner: "plan",
+  });
+  assert.match(preview(invite).hint, /QA and Planning will discuss disk usage/);
+  const both = preview(
+    "@Planning and @QA, chat with one another about project status",
+  );
+  assert.equal(both.route.dialoguePartner, "qa");
+  assert.deepEqual(both.route.agentIds, ["plan", "qa"]);
+  const host = preview("@Host agent @QA, ask each other questions");
+  assert.deepEqual(host.route.agentIds, ["host-agent", "qa"]);
+  assert.equal(host.route.dialoguePartner, "host-agent");
+  assert.match(host.hint, /QA and Host agent will discuss current work/);
+  for (const [options, hint] of [
+    [{ agents: [qa, { ...planning, paused: true }] }, /paused/],
+    [{ agents: [qa, { ...planning, offline: true }] }, /offline/],
+    [{ exchanges: [{ agentId: "plan", status: "pending" }] }, /busy/],
+    [{ dialogue: false }, /update/],
+  ]) {
+    const result = preview(invite, options);
+    assert.equal(result.blocked, true);
+    assert.match(result.hint, hint);
+    assert.equal(result.route.dialogue, undefined);
+    assert.equal(result.route.dialoguePartner, undefined);
+  }
+  const ambiguous = preview("@QA chat with one another");
+  assert.equal(ambiguous.blocked, true);
+  assert.match(ambiguous.hint, /Tag the two agents/);
+  assert.equal(preview(invite, {}, true).route.dialogue, undefined);
+  const specific = preview("@QA, ask the host agent about disk space");
+  assert.equal(specific.route.dialogue, undefined);
+  assert.equal(specific.route.hostConsultation, true);
+  assert.equal(
+    preview("@QA @Planning, how are the tests?").route.dialogue,
+    undefined,
+  );
+});
+
+test("the chat puts a white egg before agent names and keeps human avatars distinct", async () => {
   const chat = renderToStaticMarkup(
-    React.createElement(module.exports.Timeline, {
+    React.createElement(Timeline, {
       items: [{ kind: "assistant", id: "opening", text: "Welcome." }],
       questions: [],
       collaboration: {

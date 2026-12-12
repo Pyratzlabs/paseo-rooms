@@ -22,6 +22,8 @@ interface InviteEntry {
 
 interface RoomIdentity {
   invite: SecureInvite | null;
+  /** Memory only. This field must never enter a guest invitation or storage. */
+  hostTicket?: string;
   name: string | null;
   missingInvite: boolean;
   participantSecret?: string;
@@ -123,7 +125,21 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
     if (new URLSearchParams(location.hash.slice(1)).has("owner"))
       return { invite: null, name: null, missingInvite: true, agentOnly: true };
     const invite = secureInviteFromLocation(routeId);
-    return { invite, name: null, missingInvite: !invite };
+    const ticket = new URLSearchParams(location.hash.slice(1)).get(
+      "hostTicket",
+    );
+    const hostTicket =
+      invite?.relayOrigin === "wss://paseo-rooms.pyratz.com" &&
+      location.origin === "https://paseo-rooms.pyratz.com" &&
+      validParticipantSecret(ticket)
+        ? ticket
+        : undefined;
+    return {
+      invite,
+      name: null,
+      missingInvite: !invite,
+      ...(hostTicket && { hostTicket }),
+    };
   }
   if (isObject(history.state) && history.state[LEFT_KEY] === routeId) {
     const reason = history.state[EXIT_REASON];
@@ -150,6 +166,19 @@ export function readSecureRoomIdentity(routeId: string | null): RoomIdentity {
     // The browser may have cleared storage or made it unavailable.
   }
   return { invite: null, name: null, missingInvite: true };
+}
+
+// Drop the extra privilege even if session storage is disabled and the guest
+// invitation needs to stay in the address bar for reloads.
+export function scrubHostTicket(): void {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (!hash.has("hostTicket")) return;
+  hash.delete("hostTicket");
+  history.replaceState(
+    history.state,
+    "",
+    currentPath() + "#" + hash.toString(),
+  );
 }
 
 /** Call with a display name only after the host welcomes the guest. */

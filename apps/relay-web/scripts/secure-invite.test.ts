@@ -6,6 +6,7 @@ import {
   queueRoomDeparture,
   queueAgentRemoval,
   readSecureRoomIdentity,
+  scrubHostTicket,
   roomAlertStorageKey,
 } from "../web/src/secure-invite.js";
 
@@ -43,6 +44,28 @@ function browser(t: TestContext) {
   }
   return { url, storage, history, sessionStorage };
 }
+
+test("a private launch ticket never enters a guest invite, history state or browser storage", (t) => {
+  const { url, history, storage } = browser(t);
+  const ticket = "t".repeat(43);
+  url.href =
+    "https://paseo-rooms.pyratz.com/r/" +
+    routeId +
+    "#v=2&i=guest&hp=public&relay=wss://paseo-rooms.pyratz.com&hostTicket=" +
+    ticket;
+  const initial = readSecureRoomIdentity(routeId);
+  assert.ok(initial.invite);
+  assert.equal(initial.hostTicket, ticket);
+  assert.ok(!JSON.stringify(initial.invite).includes(ticket));
+  scrubHostTicket();
+  assert.ok(!url.href.includes(ticket));
+  persistSecureRoomIdentity(initial.invite, "Robin");
+  assert.equal(storage.size, 1);
+  assert.ok(
+    !JSON.stringify([history.state, ...storage.values()]).includes(ticket),
+  );
+  assert.equal(readSecureRoomIdentity(routeId).hostTicket, undefined);
+});
 
 test("the same history entry restores its encrypted invite and accepted name after refresh", (t) => {
   const { url, history, storage } = browser(t);

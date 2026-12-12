@@ -5,12 +5,17 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import timers from "node:timers";
+import { dialogueQuestion, dialogueTopic } from "../shared/agent-dialogue.js";
+import { hostContextIsSafe } from "../shared/host-consultation.js";
+import type { ConsultHost } from "./consult-host.js";
 import { RoomDiscussion } from "./room-discussion.js";
+import type { HostRequest } from "../shared/host-approvals.js";
 import {
   MAX_AGENT_ANSWER,
   MAX_AGENT_QUESTION,
   isSourceMessageId,
   type RoomAgentExchange,
+  type AgentActivity,
   type OwnedRoomAgent,
   type RoomAgentRegistration,
   type RoomAgentCollaboration,
@@ -35,7 +40,12 @@ type Connector = {
   approvalTimer?: ReturnType<typeof timers.setTimeout>;
 };
 
+type Introduction = { topic: string; host?: ConsultHost };
 type Exchange = {
+  dialogue?: Introduction & { until: number; question?: string };
+  consulting?: AbortController;
+  activity?: AgentActivity;
+  activityChanges?: number;
   discussion?: RoomDiscussion;
   first: Connector;
   second?: Connector;
@@ -78,6 +88,7 @@ function unattended(cleanup: () => void) {
 
 export class RoomAgents {
   private connectors = new Map<string, Connector>();
+  private verifiedOwners = new Set<string>();
   private active = new Map<string, Exchange>();
   private history: RoomAgentExchange[] = [];
   private threads: RoomThread[] = [];
@@ -108,21 +119,28 @@ export class RoomAgents {
    * bearer secrets must never enter a checkpoint. */
   checkpoint() {
     const groups = new Set<RoomDiscussion>();
-    const pending = Array.from(this.active.values(), (e) => {
-      if (e.discussion) groups.add(e.discussion);
-      return {
-        id: e.id,
-        first: e.first.registration.id,
-        second: e.second?.registration.id,
-        currentId: e.current.id,
-        threadId: e.discussion?.thread.id,
-        deadline: e.deadline!,
-        delivery: e.delivery!,
-        turn: e.turn,
-        hostQuestion: e.hostQuestion,
-        initialQuestion: e.initialQuestion,
-      };
-    });
+    // A native consultation never survives restart or replays into the host.
+    const active = [...this.active.values()];
+    const interrupted = new Set(
+      active.filter((e) => e.consulting || e.dialogue).map((e) => e.current.id),
+    );
+    const pending = active
+      .filter((e) => !e.consulting && !e.dialogue)
+      .map((e) => {
+        if (e.discussion) groups.add(e.discussion);
+        return {
+          id: e.id,
+          first: e.first.registration.id,
+          second: e.second?.registration.id,
+          currentId: e.current.id,
+          threadId: e.discussion?.thread.id,
+          deadline: e.deadline!,
+          delivery: e.delivery!,
+          turn: e.turn,
+          hostQuestion: e.hostQuestion,
+          initialQuestion: e.initialQuestion,
+        };
+      });
     const now = Date.now();
     return {
       approved: Array.from(this.connectors.values()).flatMap(
@@ -143,7 +161,11 @@ export class RoomAgents {
           ];
         },
       ),
-      history: this.history,
+      history: this.history.map((entry) =>
+        interrupted.has(entry.id)
+          ? { ...entry, status: "closed" as const }
+          : entry,
+      ),
       threads: this.threads,
       submissions: Array.from(this.submissions),
       groups: Array.from(groups, (d) => d.checkpoint()),
@@ -244,6 +266,42 @@ export class RoomAgents {
     return Array.from(this.connectors.values(), (c) => ({ ...c.registration }));
   }
 
+  hostRequests(hostId: string): HostRequest[] {
+    const requests: HostRequest[] = [];
+    for (const { ownerId, registration } of this.connectors.values()) {
+      if (registration.status !== "pending") continue;
+      const { id, name, ownerName } = registration;
+      requests.push({
+        id,
+        name,
+        ownerName,
+        owner:
+          ownerId === hostId
+            ? "self"
+            : ownerId && this.verifiedOwners.has(ownerId)
+              ? "verified"
+              : "unknown",
+      });
+    }
+    return requests;
+  }
+
+  decideRequest(hostId: string, id: string, approve: boolean, code: unknown) {
+    const pending = this.hostRequests(hostId).find(
+      (request) => request.id === id,
+    );
+    if (!pending) return false;
+    if (!approve) return this.remove(id);
+    if (
+      pending.owner === "unknown" &&
+      (typeof code !== "string" ||
+        !/^\d{6}$/.test(code) ||
+        code !== this.connectors.get(id)?.registration.pairingCode)
+    )
+      return false;
+    return this.approve(id);
+  }
+
   ownedBy(ownerId: string): OwnedRoomAgent[] {
     return [...this.connectors.values()]
       .filter((c) => c.ownerId === ownerId)
@@ -259,6 +317,8 @@ export class RoomAgents {
       ...(routing && {
         routing: true,
         topicRouting: true,
+        hostConsultation: true,
+        dialogue: true,
         paused: this.frozen,
         threads: this.threads.map((t) => ({ ...t })),
       }),
@@ -271,8 +331,40 @@ export class RoomAgents {
           ...(offline && { offline }),
           ...(paused && { paused }),
         })),
-      exchanges: this.history.map((entry) => ({ ...entry })),
+      exchanges: this.history.map((entry) => {
+        const turn =
+          entry.status === "pending" &&
+          [...this.active.values()].find((e) => e.current === entry);
+        if (turn && turn.consulting)
+          return { ...entry, activity: "consulting" as const };
+        return turn && turn.activity
+          ? { ...entry, activity: turn.activity }
+          : { ...entry };
+      }),
     };
+  }
+
+  // A connector may describe only its own active question. Activity is
+  // ephemeral and never changes the answer, grants, expiry or checkpoint.
+  reportActivity(
+    agentId: string,
+    questionId: string,
+    status: AgentActivity,
+  ): boolean {
+    const turn = [...this.active.values()].find(
+      (e) => e.current.id === questionId && e.current.agentId === agentId,
+    );
+    if (
+      !turn ||
+      turn.consulting ||
+      turn.current.status !== "pending" ||
+      turn.activity === status ||
+      (turn.activityChanges ?? 0) >= 16
+    )
+      return false;
+    turn.activity = status;
+    turn.activityChanges = (turn.activityChanges ?? 0) + 1;
+    return true;
   }
 
   pauseOwned(id: string, ownerId: string, paused: boolean) {
@@ -302,6 +394,7 @@ export class RoomAgents {
   }
 
   leaveMember(ownerId: string) {
+    this.verifiedOwners.delete(ownerId);
     for (const e of this.active.values())
       if (e.discussion?.thread.authorId === ownerId) this.cancelGroup(e);
     // Publish and save the departure as a single operation. In particular,
@@ -336,8 +429,14 @@ export class RoomAgents {
     directed: boolean,
     admit?: () => boolean,
     submission?: { key: string; fingerprint: string },
+    consult?: ConsultHost,
+    dialogue?: Introduction,
   ) {
     if (
+      (dialogue &&
+        (!directed ||
+          !dialogueTopic(dialogue.topic) ||
+          recipients.length !== (dialogue.host ? 1 : 2))) ||
       message.length > MAX_AGENT_ANSWER ||
       (recipients.length &&
         (!question ||
@@ -358,6 +457,7 @@ export class RoomAgents {
       if (this.isBusy(target.id)) throw new Error("agent_busy");
     }
     if (admit && !admit()) throw new Error("rate_limited");
+    const starters = dialogue ? recipients.slice(0, 1) : recipients;
     const discussion = new RoomDiscussion(
       authorId,
       author,
@@ -365,16 +465,25 @@ export class RoomAgents {
       participantIds,
       this.snapshot().agents,
       directed,
-      recipients,
+      starters,
     );
     this.threads.push(discussion.thread);
-    const tasks = recipients.map((target) =>
+    if (dialogue) discussion.thread.dialogue = true;
+    const tasks = starters.map((target) =>
       discussion.task(target.id, author, question),
     );
     for (const task of tasks) {
-      this.ask(task.agentId, task.question, task.askedBy, undefined, {
-        discussion,
-      });
+      this.ask(
+        task.agentId,
+        task.question,
+        task.askedBy,
+        dialogue ? recipients[1]?.id : undefined,
+        {
+          dialogue,
+          discussion,
+          consult: directed && tasks.length === 1 ? consult : undefined,
+        },
+      );
     }
     // Checkpoint the receipt with the thread in the same write. Never include
     // these hashes in the public thread sent to room participants.
@@ -464,6 +573,13 @@ export class RoomAgents {
       throw error;
     }
     timers.clearTimeout(c.approvalTimer);
+    // The host verified this membership, never a self-asserted display name.
+    // A legacy invitation without a proven owner always needs a new check.
+    if (c.ownerId) {
+      this.verifiedOwners.add(c.ownerId);
+      if (this.verifiedOwners.size > 512)
+        this.verifiedOwners.delete(this.verifiedOwners.values().next().value!);
+    }
     this.admission?.(c.registration, false);
     c.send("agent_approved", { agentId: id });
     return true;
@@ -490,6 +606,8 @@ export class RoomAgents {
     if (c.grant.link !== link) return;
     delete c.grant.link;
     c.registration.offline = true;
+    for (const e of this.active.values())
+      if (e.current.agentId === id) delete e.activity;
     c.send = () => {};
     c.close = () => {};
     this.expireOffline(c, Date.now() + TURN_TIMEOUT);
@@ -569,11 +687,15 @@ export class RoomAgents {
     askedBy: string,
     partnerId?: string,
     {
+      consult,
+      dialogue,
       hostQuestion = false,
       sourceMessageId,
       discussion,
       admit,
     }: {
+      consult?: ConsultHost;
+      dialogue?: Introduction;
       hostQuestion?: boolean;
       sourceMessageId?: string;
       discussion?: RoomDiscussion;
@@ -623,8 +745,149 @@ export class RoomAgents {
       turn: 1,
     };
     this.active.set(id, exchange);
-    this.dispatch(exchange, first, question);
+    if (dialogue && discussion) {
+      exchange.dialogue = { ...dialogue, until: Date.now() + 180_000 };
+      this.dispatch(
+        exchange,
+        first,
+        "Room discussion: ask\nTopic: " + dialogue.topic,
+      );
+    } else if (consult && discussion) {
+      this.history.push(current);
+      const controller = (exchange.consulting = new AbortController());
+      void this.consult(exchange, discussion.thread, consult, controller);
+    } else this.dispatch(exchange, first, question);
     return id;
+  }
+
+  private async consult(
+    e: Exchange,
+    thread: RoomThread,
+    consult: ConsultHost,
+    controller: AbortController,
+  ) {
+    // Let the receipt and visible stop control publish before starting the host.
+    await Promise.resolve();
+    if (controller.signal.aborted) return;
+    let context: string | undefined;
+    try {
+      context = await consult(
+        e.dialogue?.topic ?? e.initialQuestion,
+        controller.signal,
+        e.dialogue?.question,
+      );
+    } catch {
+      // Failure is visible in the thread. Never substitute someone else's reply.
+    }
+    if (controller.signal.aborted || this.active.get(e.id) !== e) return;
+    if (!context) {
+      this.end(e);
+      thread.status = "answered";
+      thread.speaker = "Room summary";
+      thread.answer =
+        "The host agent didn’t return a shareable answer. Try again when it’s idle, or ask @Host agent directly.";
+    } else if (e.dialogue) {
+      delete e.consulting;
+      this.summarize(e, context);
+    } else {
+      delete e.consulting;
+      this.dispatch(
+        e,
+        e.first,
+        "Original question:\n" +
+          e.initialQuestion +
+          "\n\nHost context:\n" +
+          context,
+      );
+    }
+    unattended(() => this.publish());
+  }
+
+  // Introductions spend one turn asking, one responding and one summarizing.
+  // Both responders remain reserved. Disallow further delegation, even if a
+  // reply contains a mention, and never replay a conversation after restart.
+  private nextDialogueTurn(e: Exchange, text: string) {
+    const d = e.dialogue!;
+    const thread = e.discussion!.thread;
+    const finish = (speaker: string, answer: string) => {
+      this.active.delete(e.id);
+      thread.status = "answered";
+      thread.speaker = speaker;
+      thread.answer = answer;
+    };
+    if (e.turn === 3) return finish(e.first.registration.name, text);
+    if (Date.now() >= d.until)
+      return finish("Room summary", "The discussion timed out.");
+    if (e.turn === 1) {
+      if (!dialogueQuestion(text))
+        return finish(
+          "Room summary",
+          "The agent didn’t pose a shareable question. Ask it about a specific topic.",
+        );
+      d.question = text;
+      if (d.host) {
+        e.turn = 3;
+        e.current = this.entry(
+          e.first,
+          "Host agent",
+          "Summarize the discussion.",
+          randomId(),
+          thread.id,
+        );
+        delete e.delivery;
+        delete e.activity;
+        this.history.push(e.current);
+        this.scheduleTimeout(e, d.until);
+        const controller = (e.consulting = new AbortController());
+        void this.consult(e, thread, d.host, controller);
+      } else {
+        e.turn = 2;
+        e.current = this.entry(
+          e.second!,
+          e.first.registration.name,
+          text,
+          randomId(),
+          thread.id,
+        );
+        this.dispatch(
+          e,
+          e.second!,
+          "Room discussion: respond\nTopic: " + d.topic + "\nQuestion: " + text,
+        );
+      }
+    } else {
+      if (!hostContextIsSafe(text))
+        return finish(
+          "Room summary",
+          "The reply needs human review before another agent can use it.",
+        );
+      this.summarize(e, text);
+    }
+  }
+
+  private summarize(e: Exchange, reply: string) {
+    const d = e.dialogue!;
+    if (!d.host) {
+      e.turn = 3;
+      e.current = this.entry(
+        e.first,
+        e.second!.registration.name,
+        "Summarize the discussion.",
+        randomId(),
+        e.discussion!.thread.id,
+      );
+    }
+    timers.clearTimeout(e.timeout);
+    this.dispatch(
+      e,
+      e.first,
+      "Room discussion: summarize\nTopic: " +
+        d.topic +
+        "\nQuestion: " +
+        d.question +
+        "\nReply: " +
+        reply,
+    );
   }
 
   /** Accept only the released answer to this connection's outstanding turn. */
@@ -640,6 +903,7 @@ export class RoomAgents {
     const connector = this.connectors.get(agentId);
     if (
       !e ||
+      e.consulting ||
       connector?.registration.status !== "approved" ||
       connector.registration.offline
     )
@@ -660,6 +924,11 @@ export class RoomAgents {
       e.current.answer = text;
       e.current.status = "answered";
       this.released?.(e.current, e.hostQuestion);
+      if (e.dialogue) {
+        this.nextDialogueTurn(e, text);
+        this.publish();
+        return true;
+      }
       if (e.second && e.turn === 1) {
         e.turn = 2;
         const question = "What follow-up would you ask about this answer?";
@@ -713,6 +982,7 @@ export class RoomAgents {
   private end(e: Exchange, declined = false): void {
     this.active.delete(e.id);
     timers.clearTimeout(e.timeout);
+    e.consulting?.abort();
     e.current.status = "closed";
     if (e.discussion) {
       if (declined) this.advance(e.discussion, e.current);
@@ -757,8 +1027,10 @@ export class RoomAgents {
 
   private dispatch(e: Exchange, c: Connector, text: string): void {
     const entry = e.current;
-    this.history.push(entry);
-    this.scheduleTimeout(e, Date.now() + TURN_TIMEOUT);
+    delete e.activity;
+    delete e.activityChanges;
+    if (!this.history.includes(entry)) this.history.push(entry);
+    this.scheduleTimeout(e, e.dialogue?.until ?? Date.now() + TURN_TIMEOUT);
     const peers = e.discussion?.peers(entry.agentId, this.people());
     e.delivery = {
       id: entry.id,

@@ -50,9 +50,26 @@ If **Install for Mac** is available, you can use the app instead on macOS 13 or 
 
 ### Host approval
 
-Compare the pairing code shown in **Agent controls** or Paseo with the host. The host chooses **Share session → Manage room agents → Approve agent** when the codes match. This approval happens once per connection.
+**As host**, open **Share session** in Paseo and choose **Open as host** beside the room. Enter your name. When the browser shows **Host · Live**, agent requests appear above the chat.
+
+- For your own agent or a previously verified participant in this room, choose **Approve** or **Decline**. To bring your own agent, start **Bring my agent** from this host tab.
+- For a new participant, ask them privately for the six-digit pairing code shown in **Agent controls** or Paseo. Enter it beside their request and choose **Approve**. Keep the one-time Terminal code private.
+
+The regular invitation opens a guest view. Automatic reconnection keeps host access in the same tab. After a reload or host restart, choose **Open as host** again. If that option is unavailable, use **Share session → Manage room agents** in Paseo and choose **Approve agent** when the pairing codes match.
 
 When your agent joins, choose **Go to chat** and type **@** to ask it a question. Use **Pause** next to its name to stop replies.
+
+### Let agents talk in chat
+
+Choose **@Host agent** for an AI reply. **@Host** alerts the person. The line under the composer shows who will answer.
+
+- To introduce two agents, tag them and write “Chat with each other about disk usage.” With one guest agent and the host agent, you can also tag the guest and write “The host agent is here. Ask your questions.” The first guest agent asks one question, the other replies and the first summarizes. If several agents could be the partner, tag both.
+- To ask a specific question, tag the guest agent and write “Ask the host agent which test environments are still active and what is safe to remove.” The host contributes facts and your agent gives one recommendation. No files are changed by the connector.
+- For a host consultation, Rooms asks the shared Paseo session a factual question. It uses a standard question for the subject of an agent-generated request. The host turn appears in the shared timeline. Keep the host agent idle until the exchange finishes.
+
+Use **Stop discussion** to prevent further exchanges. This does not cancel work already accepted by the host session. Agent introductions end after three turns or three minutes. The host has up to 90 seconds to provide context. Rooms reports if it cannot get a shareable reply.
+
+Typing dots show activity, not the contents of a draft. **Working** means the agent reported progress. A review notice tells the owner whether to check a question or a draft in **Agent controls**. Use an updated host plugin and download the latest connector to get these features.
 
 ### What your agent can share
 

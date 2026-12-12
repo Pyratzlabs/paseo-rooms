@@ -36,6 +36,8 @@ import { Participants, ParticipantsMenu } from "./components/Participants";
 import type { RoomAgentCollaboration } from "../../shared/room-agents";
 import { AgentDirectory, AgentConversation } from "./components/RoomAgents";
 import { RoomHeader } from "./components/RoomHeader";
+import { HostApprovals } from "./components/HostApprovals";
+import type { HostRequest } from "../../shared/host-approvals";
 import { RoomMark } from "./components/RoomMark";
 import { RoomImageCache } from "./image-cache";
 import {
@@ -55,6 +57,7 @@ import {
   queueAgentRemoval,
   forgetRoomIdentity,
   readSecureRoomIdentity,
+  scrubHostTicket,
   type RoomExitReason,
 } from "./secure-invite";
 
@@ -168,6 +171,8 @@ function JoinedRoom({
     return () => dismiss("brief:" + briefQuestionId);
   }, [briefQuestionId, attention, dismiss]);
   const resumeSecret = useRef(identity.participantSecret);
+  const hostTicket = useRef(identity.hostTicket);
+  const [hostRequests, setHostRequests] = useState<HostRequest[]>();
   const [leaving, setLeaving] = useState(identity.leaving === true);
   const departureRequested = useRef(leaving);
   const [removing, setRemoving] = useState<string | null>(
@@ -253,6 +258,13 @@ function JoinedRoom({
   const initiallyScrolled = useRef(false);
 
   useEffect(() => {
+    if (hostTicket.current) {
+      try {
+        scrubHostTicket();
+      } catch {
+        hostTicket.current = undefined;
+      }
+    }
     if (secureInvite.current) persistSecureRoomIdentity(secureInvite.current);
   }, []);
 
@@ -268,6 +280,10 @@ function JoinedRoom({
 
   const applyLiveFrame = useCallback(
     (frame: SecureEvent) => {
+      if (frame.type === "host_approvals") {
+        setHostRequests(frame.requests);
+        return;
+      }
       if (frame.type === "collaboration") {
         attention.agents(frame.collaboration, false);
         setCollaboration(frame.collaboration);
@@ -373,6 +389,19 @@ function JoinedRoom({
     let welcomeTimer: number | undefined;
     const retryConnection = () => {
       setState("reconnecting");
+      setCollaboration(
+        (old) =>
+          old && {
+            ...old,
+            exchanges: old.exchanges.map((entry) =>
+              entry.activity ? { ...entry, activity: undefined } : entry,
+            ),
+          },
+      );
+      setWorking(false);
+      setParticipants((people) =>
+        people.map((p) => (p.typing ? { ...p, typing: false } : p)),
+      );
       reconnectTimer = window.setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 15_000);
     };
@@ -407,6 +436,7 @@ function JoinedRoom({
               window.clearTimeout(welcomeTimer);
               resumeSecret.current = welcome.participant?.secret;
               setParticipant(welcome.participant);
+              setHostRequests(welcome.hostApprovals);
               persistSecureRoomIdentity(invite, name, resumeSecret.current);
               retryDelay = 1000;
               setState("live");
@@ -450,6 +480,7 @@ function JoinedRoom({
           },
           attempt.signal,
           resumeSecret.current,
+          hostTicket.current,
         )
           .then((session) => {
             if (!isCurrent()) {
@@ -524,6 +555,9 @@ function JoinedRoom({
     token,
   ]);
 
+  const sendTyping = useCallback((typing: boolean) => {
+    secureSession.current?.sendTyping?.(typing);
+  }, []);
   const readySession =
     state === "live" && imageCache ? secureSession.current : null;
   const stopDiscussion = readySession
@@ -860,6 +894,8 @@ function JoinedRoom({
     );
   const directory = collaboration ? (
     <AgentDirectory
+      working={working && state === "live"}
+      exchanges={collaboration.exchanges}
       agents={collaboration.agents}
       owned={collaboration.ownedAgents ?? []}
       paused={collaboration.paused}
@@ -880,7 +916,10 @@ function JoinedRoom({
           .querySelector<HTMLElement>(".participants-popover:popover-open")
           ?.hidePopover();
         if (id && collaboration.routing) {
-          const agent = collaboration.agents.find((a) => a.id === id);
+          const agent =
+            id === "host-agent"
+              ? { name: "Host agent" }
+              : collaboration.agents.find((a) => a.id === id);
           if (agent) {
             setShowAgents(false);
             setMention({ id, name: agent.name, kind: "agent" });
@@ -920,16 +959,24 @@ function JoinedRoom({
         title={room?.label || "Shared session"}
         description={room?.description}
         notice={
-          alert && (
-            <RoomNoticeBanner
-              notice={alert}
-              selector={target}
-              inView={agentView === noticeInAgents}
-              count={alerts.notices.length}
-              dismiss={alerts.dismiss}
-              view={showNotice}
-            />
-          )
+          <>
+            {identity.hostTicket && readySession && (
+              <HostApprovals
+                requests={hostRequests}
+                decide={readySession.decideAgent}
+              />
+            )}
+            {alert && (
+              <RoomNoticeBanner
+                notice={alert}
+                selector={target}
+                inView={agentView === noticeInAgents}
+                count={alerts.notices.length}
+                dismiss={alerts.dismiss}
+                view={showNotice}
+              />
+            )}
+          </>
         }
       >
         <span
@@ -938,7 +985,11 @@ function JoinedRoom({
           title={liveText}
         >
           <i className="dot" aria-hidden="true" />
-          <span className="connection-status-text">{liveText}</span>
+          <span className="connection-status-text">
+            {identity.hostTicket && hostRequests && state === "live"
+              ? "Host · Live"
+              : liveText}
+          </span>
         </span>
         <ParticipantsMenu
           participants={participants}
@@ -1022,12 +1073,13 @@ function JoinedRoom({
               {working && (
                 <div className="working" role="status">
                   <i className="pulse" aria-hidden="true" />
-                  Agent is working…
+                  Host agent is working…
                 </div>
               )}
             </div>
           </main>
           <Composer
+            sendTyping={sendTyping}
             onSend={send}
             mention={mention}
             routing={

@@ -331,8 +331,19 @@ sent. Its released answer or closed status appears in a passive host inbox card.
 A released answer mentioning `@Host` also alerts the host. These cards never
 start a turn in the host’s private session.
 
-Host approval and removal use the local room service’s authenticated admin
-API. The bounded shared history holds up to 32 exchanges and 64 discussion
+### Browser approvals and activity
+
+The authenticated local admin API can mint a 90-second, one-use host ticket for the official deployment. The browser removes the fragment parameter before saving its guest identity and sends the ticket inside its encrypted join. Reconnecting requires the same in-memory ticket and participant. Only this authenticated connection can receive pending `host_approvals` or send a `host_decision`. The host enters the six-digit code privately supplied by an unfamiliar owner. Its own agent or another agent attached to the same verified room membership can be approved in one step. Leaving or restarting clears the verification. The local admin API remains available for approval and removal.
+
+Negotiated `typing` carries a boolean per socket and expires after six seconds. A connector negotiating `agentActivity` may report `agent_activity` only for its pending ID. The host broadcasts working, review, draft or failure state without draft text. These signals do not renew grants or survive a restart.
+
+### Agent discussions
+
+A direct browser message can explicitly request `hostConsultation` for one approved agent. The host validates the human request and waits up to 90 seconds for one fresh, completed, correlated response in the native shared timeline. Only a short, screened factual line may accompany the original question to the connector. A busy host, interruption or invalid answer ends the consultation.
+
+An introduction uses `dialogue` and a pinned `dialoguePartner`. The host independently resolves the same pair, reserves the guest agents and bounds the exchange to a question, response and summary within three minutes. Between guest connectors the host checks each released question or response before passing it on. For the native host a guest question selects a fixed factual query by subject. Arbitrary connector text never enters the native session. No additional recipients can join this exchange. Stop, removal, pause and restart prevent further automatic turns. A native turn already dispatched may finish in the shared timeline.
+
+The bounded shared history holds up to 32 exchanges and 64 discussion
 threads, trimming older completed items to fit a 36 KiB target. Saving a
 selected passage back to a source session is an explicit action in the
 owner’s Paseo plugin, outside the room wire protocol. Disconnecting leaves

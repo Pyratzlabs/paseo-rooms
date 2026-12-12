@@ -822,6 +822,10 @@ export function SharePanel({
                   colors={theme.colors}
                   token={room.token}
                   hostId={host.id}
+                  canOpenHost={
+                    new URLSearchParams(room.url.split("#")[1]).get("relay") ===
+                    DEFAULT_RELAY_ORIGIN
+                  }
                 />
               )}
               {confirmingToken === room.token ? (

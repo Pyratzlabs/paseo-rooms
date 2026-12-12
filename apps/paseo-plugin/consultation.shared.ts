@@ -106,6 +106,13 @@ const hostedAgent = z.object({
   status: z.enum(["pending", "approved"]),
   pairingCode: z.string().optional(),
 });
+export const openHostRoomRpc = defineRpc({
+  name: "open-host-room",
+  input: z.object({ token: id }),
+  output: z.object({
+    url: z.string().startsWith("https://paseo-rooms.pyratz.com/r/"),
+  }),
+});
 export const hostedAgentsRpc = defineRpc({
   name: "hosted-room-agents",
   input: z.object({ token: id }),

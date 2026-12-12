@@ -4,12 +4,15 @@ import crypto from "node:crypto";
 import { MAX_REPLAY_IDS, trackRoomState } from "./room-store.js";
 import { agentNameKey, HostAgentQuestions } from "./host-agent-questions.js";
 import { RoomAgents, unref } from "./room-agents.js";
+import { consultHost } from "./consult-host.js";
 import { routeMessage } from "./room-routing.js";
 import {
   ROOM_AGENTS_CAPABILITY,
+  isAgentActivity,
   validParticipantSecret,
 } from "../shared/room-agents.js";
 import { RoomMembers, type RoomMember } from "./room-members.js";
+import { authorizeHost } from "./host-access.js";
 import { createDaemonChannel, type EncryptedChannel } from "./paseo-e2ee.js";
 import {
   agentInfo,
@@ -81,11 +84,16 @@ interface SecureClient {
   room: SecureRoom;
   memberId: string;
   participant?: RoomMember;
+  hostApprovals: boolean;
   name: string;
   clientSeq: number;
   hostSeq: number;
   images: boolean;
   connector: boolean;
+  activitySupported: boolean;
+  typingSupported: boolean;
+  lastTyping?: number;
+  typingExpiry?: ReturnType<typeof setTimeout>;
   roomAgents: boolean;
   routing: boolean;
   readWindow: number;
@@ -125,6 +133,7 @@ type JoinRecord = {
   ownerName?: string;
   ownerKey?: string;
   participantSecret?: string;
+  hostTicket?: string;
   joinAttemptId: string;
   inviteSecret: string;
   displayName: string;
@@ -288,6 +297,8 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
       (value.participantSecret !== undefined &&
         (value.kind !== "join" ||
           !validParticipantSecret(value.participantSecret))) ||
+      (value.hostTicket !== undefined &&
+        (value.kind !== "join" || !validParticipantSecret(value.hostTicket))) ||
       typeof value.joinAttemptId !== "string" ||
       typeof value.inviteSecret !== "string" ||
       typeof value.displayName !== "string"
@@ -307,6 +318,9 @@ function parseJoinRecord(data: string | ArrayBuffer): JoinRecord | null {
         : {}),
       ...(typeof value.participantSecret === "string"
         ? { participantSecret: value.participantSecret }
+        : {}),
+      ...(typeof value.hostTicket === "string"
+        ? { hostTicket: value.hostTicket }
         : {}),
       joinAttemptId: value.joinAttemptId,
       inviteSecret: value.inviteSecret,
@@ -336,6 +350,7 @@ function parseClientRecord(data: string | ArrayBuffer): ClientRecord | null {
         "message",
         "ask_agent",
         "pause_my_agent",
+        "host_decision",
         "room_message",
         "leave_room",
         "remove_my_agent",
@@ -343,6 +358,8 @@ function parseClientRecord(data: string | ArrayBuffer): ClientRecord | null {
         "agent_reply",
         "agent_decline",
         "agent_ping",
+        "typing",
+        "agent_activity",
         "agent_disconnect",
         "answer",
         "answer_prompts",
@@ -532,6 +549,22 @@ export function roomAgents(room: SecureRoom): RoomAgents {
     agents = new RoomAgents(
       () => checkpoint(room, true),
       (request, pending) => {
+        const live = liveSecureRooms.get(room.token);
+        if (live) {
+          for (const client of live.clients) {
+            if (
+              client.hostApprovals &&
+              client.participant &&
+              !client.participant.left
+            )
+              deliverUpdate(
+                live,
+                client,
+                "host_approvals",
+                roomAgents(room).hostRequests(client.participant.id),
+              );
+          }
+        }
         if (!pending || !request.pairingCode) {
           clearRoomAttention(room.token, request.id);
           return;
@@ -849,6 +882,37 @@ async function clientOperation<T>(
   }
 }
 
+// Presence only carries the authenticated member's activity, never draft text.
+// A missing blur event (e.g. suspended tab) must not leave the indicator on.
+function updateTyping(
+  live: SecureLiveRoom,
+  client: SecureClient,
+  typing: boolean,
+) {
+  const now = Date.now();
+  if (
+    typing &&
+    client.lastTyping !== undefined &&
+    now - client.lastTyping < 900
+  )
+    return;
+  clearTimeout(client.typingExpiry);
+  if (typing) {
+    client.lastTyping = now;
+    client.typingExpiry = setTimeout(
+      () => updateTyping(live, client, false),
+      6000,
+    );
+    unref(client.typingExpiry);
+  }
+  if (live.presence.setTyping(client, typing)) {
+    broadcastSecure(live, "presence", {
+      type: "presence",
+      participants: live.presence.list(),
+    });
+  }
+}
+
 async function handleClientRecord(
   live: SecureLiveRoom,
   client: SecureClient,
@@ -881,6 +945,42 @@ async function handleClientRecord(
     client.participant?.left
   )
     return;
+  if (record.kind === "typing") {
+    const input = record.payload;
+    if (
+      !client.typingSupported ||
+      !isObject(input) ||
+      typeof input.typing !== "boolean"
+    ) {
+      client.close();
+      return;
+    }
+    updateTyping(live, client, input.typing);
+    return;
+  }
+  if (record.kind === "agent_activity") {
+    const input = record.payload;
+    if (
+      !client.activitySupported ||
+      !isObject(input) ||
+      !validId(input.questionId) ||
+      !isAgentActivity(input.status)
+    ) {
+      client.close();
+      return;
+    }
+    if (
+      roomAgents(client.room).reportActivity(
+        client.memberId,
+        input.questionId,
+        input.status,
+      )
+    ) {
+      const browsers = liveSecureRooms.get(client.room.token);
+      if (browsers) broadcastCollaboration(client.room, browsers);
+    }
+    return;
+  }
   if (record.kind === "agent_ping" || record.kind === "agent_disconnect") {
     if (!client.connector) client.close();
     else if (record.kind === "agent_disconnect")
@@ -916,6 +1016,32 @@ async function handleClientRecord(
       requestId: id,
       ok,
       ...(!ok && { code: "turn_closed" }),
+    });
+    return;
+  }
+  if (record.kind === "host_decision") {
+    const { participant, room } = client;
+    const payload = record.payload;
+    if (!isObject(payload) || !validId(payload.requestId)) {
+      client.close();
+      return;
+    }
+    // Never use a supplied name, participant id or agent capability as host proof.
+    const ok =
+      client.hostApprovals &&
+      !!participant &&
+      validId(payload.agentId) &&
+      typeof payload.approve === "boolean" &&
+      roomAgents(room).decideRequest(
+        participant.id,
+        payload.agentId,
+        payload.approve,
+        payload.code,
+      );
+    await sendSecure(live, client, "response", {
+      requestId: payload.requestId,
+      ok,
+      ...(!ok && { code: "approval_unavailable" }),
     });
     return;
   }
@@ -1024,6 +1150,7 @@ async function handleClientRecord(
                 },
                 () => {},
               ),
+            consultHost(deps, room.agentId),
           );
           result = { ok: true, value: { id } };
         }
@@ -1275,6 +1402,7 @@ export async function openSecureRoomSocket(
     if (getRoom(room.token) === room && !leaving.participant?.left)
       reconnectUntil = Date.now() + 60_000;
     leaving.closed = true;
+    clearTimeout(leaving.typingExpiry);
     if (leaving.participant) leaving.participant.connections--;
     if (leaving.connector) roomAgents(room).detach(leaving.memberId, leaving);
     else disconnectAttachments(room, leaving.memberId);
@@ -1432,8 +1560,20 @@ export async function openSecureRoomSocket(
       room,
       memberId: join.resumeAgent ?? randomId(),
       participant,
+      hostApprovals:
+        !!participant &&
+        !!join.hostTicket &&
+        authorizeHost(room, participant, join.hostTicket),
       name: participant?.name ?? name,
       connector: join.kind === "join_agent",
+      activitySupported:
+        join.kind === "join_agent" &&
+        isObject(join.capabilities) &&
+        join.capabilities.agentActivity === true,
+      typingSupported:
+        !!participant &&
+        isObject(join.capabilities) &&
+        join.capabilities.typing === true,
       routing:
         !!participant &&
         isObject(join.capabilities) &&
@@ -1573,6 +1713,7 @@ export async function openSecureRoomSocket(
       }
       const welcome = sendSecure(live, client, "agent_welcome", {
         agentId: client.memberId,
+        ...(client.activitySupported && { agentActivity: true }),
         status,
         roomLabel: room.label,
         pairingCode,
@@ -1638,6 +1779,10 @@ export async function openSecureRoomSocket(
     const snapshot = await roomSnapshot(room, live.presence.list(), deps);
     if (client.closed || participant?.left) return;
     const welcomePayload = boundedWelcomePayload(live, client, {
+      ...(client.hostApprovals &&
+        participant && {
+          hostApprovals: roomAgents(room).hostRequests(participant.id),
+        }),
       ...(participant && {
         participant: {
           id: participant.id,
@@ -1651,6 +1796,7 @@ export async function openSecureRoomSocket(
       capabilities: {
         [ANSWER_RECEIPTS_CAPABILITY]: true,
         ...(participant && { participantControls: true }),
+        ...(client.typingSupported && { typing: true }),
         ...(client.roomAgents ? { [ROOM_AGENTS_CAPABILITY]: true } : {}),
         ...(client.images ? { [IMAGE_CAPABILITY]: true } : {}),
       },

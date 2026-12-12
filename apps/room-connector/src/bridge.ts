@@ -4,7 +4,11 @@ import {
   connectAgentChannel,
   parseAgentInvitation,
 } from "../../relay-web/src/agent-channel.js";
-import { MAX_AGENT_ANSWER } from "../../relay-web/shared/room-agents.js";
+import {
+  type AgentActivity,
+  MAX_AGENT_ANSWER,
+} from "../../relay-web/shared/room-agents.js";
+import type { ReportActivity } from "../../relay-web/shared/agent-peer.js";
 import {
   startApprovalPanel,
   type PanelActions,
@@ -79,6 +83,8 @@ class Binding {
   private readonly investigating = new Map<string, AbortController>();
   private readonly liveQueue = new Set<PanelQuestion>();
   private readonly allowance = new LiveAllowance();
+  private report?: ReportActivity;
+  private readonly progress = new WeakMap<PanelQuestion, AgentActivity>();
   constructor(
     private readonly deps: Dependencies,
     brief: string,
@@ -92,6 +98,12 @@ class Binding {
     this.state.sourceName = deps.source?.name;
     if (deps.model)
       this.state.modelLabel = deps.model.provider + " · " + deps.model.model;
+  }
+
+  private activity(q: PanelQuestion, status: AgentActivity) {
+    if (q.status !== "pending" || this.progress.get(q) === status) return;
+    this.progress.set(q, status);
+    this.report?.(q.id, status);
   }
 
   private setAutomatic(enabled: boolean) {
@@ -110,6 +122,7 @@ class Binding {
       this.investigating.get(q.id)?.abort();
       delete q.working;
       q.liveError = message + " Review this question before asking again.";
+      this.activity(q, "review");
       q.nativeShareKey = randomBytes(16).toString("base64url");
     }
     this.liveQueue.clear();
@@ -135,6 +148,7 @@ class Binding {
       if (reason) {
         delete q.working;
         q.liveError = reason;
+        this.activity(q, "review");
         this.attention();
         continue;
       }
@@ -146,12 +160,14 @@ class Binding {
   private async answerFromBrief(q: PanelQuestion, peers?: string[]) {
     const responder = this.responder;
     if (!this.state.automatic || !responder) {
+      this.activity(q, "review");
       this.attention();
       return;
     }
     const controller = new AbortController();
     this.investigating.set(q.id, controller);
     q.working = true;
+    this.activity(q, "working");
     try {
       const source = this.state.followingSource ? this.deps.source : undefined;
       const read = async (local: NonNullable<Dependencies["source"]>) => {
@@ -189,10 +205,11 @@ class Binding {
         await this.release(q.id, answer, answer);
       }
     } catch {
-      /* Leave unresolved questions visible even when the provider is unavailable. */
+      if (!controller.signal.aborted) this.activity(q, "failed");
     } finally {
       this.investigating.delete(q.id);
       delete q.working;
+      if (this.progress.get(q) === "working") this.activity(q, "review");
       if (
         this.state.status === "approved" &&
         (q.status === "pending" || q.status === "unconfirmed")
@@ -210,6 +227,7 @@ class Binding {
     const controller = new AbortController();
     this.investigating.set(q.id, controller);
     q.working = true;
+    this.activity(q, "working");
     delete q.liveError;
     try {
       const raw = await session.ask(
@@ -225,11 +243,15 @@ class Binding {
       q.proposal = answer.trim();
       if (publish && this.state.automatic && !this.state.reconnecting)
         await this.release(q.id, answer, answer);
-      else if (automatic)
-        q.liveError =
-          "Check this draft before sharing it with everyone in the room.";
+      else {
+        this.activity(q, "draft");
+        if (automatic)
+          q.liveError =
+            "Check this draft before sharing it with everyone in the room.";
+      }
     } catch {
       if (!controller.signal.aborted && q.status === "pending") {
+        this.activity(q, "failed");
         q.liveError = this.state.canAutomate
           ? "No usable reply received. Check that the selected session is ready, then try again."
           : "No draft received. Check the original session for activity or a reply before trying again.";
@@ -380,6 +402,9 @@ class Binding {
             delete this.state.pairingCode;
             clearTimeout(this.expiry);
           },
+          enableActivity: (report) => {
+            this.report = report;
+          },
           question: (id, text, askedBy, peers) => {
             if (
               this.state.status !== "approved" ||
@@ -436,6 +461,13 @@ class Binding {
           },
           reconnecting: (value) => {
             this.state.reconnecting = value;
+            if (value) this.report = undefined;
+            else if (this.report) {
+              for (const q of this.state.questions) {
+                const status = this.progress.get(q);
+                if (q.status === "pending" && status) this.report(q.id, status);
+              }
+            }
             if (this.session && value) this.stopLive("Connection interrupted.");
             this.changes.emit("change");
           },
@@ -462,6 +494,7 @@ class Binding {
     clearTimeout(this.expiry);
     delete this.state.pairingCode;
     this.channel = undefined;
+    this.report = undefined;
     this.state.automatic = false;
     delete this.state.followingSource;
     delete this.state.sourceUnavailable;
@@ -570,6 +603,7 @@ class Binding {
         "The owner is already reviewing a draft for this question.",
       );
     q.proposal = text.trim();
+    this.activity(q, "draft");
     return { status: "awaiting_owner_review" };
   }
 
