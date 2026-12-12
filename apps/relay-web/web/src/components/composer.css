@@ -291,17 +291,20 @@
   color: var(--text-muted);
 }
 .recipient-mode,
-.recipient-option .participant-avatar {
+.recipient-option .participant-avatar,
+.recipient-option .agent-avatar {
   flex: 0 0 26px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   color: var(--accent);
-  background: var(--surface-2);
   width: 26px;
   height: 26px;
 }
-.recipient-option .participant-avatar img {
+.recipient-mode {
+  background: var(--surface-2);
+}
+.recipient-option .participant-avatar svg {
   width: 15px;
   height: 18px;
 }

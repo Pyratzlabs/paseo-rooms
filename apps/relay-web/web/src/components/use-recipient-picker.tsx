@@ -15,6 +15,7 @@ import {
   type Recipient,
 } from "../recipients";
 import { ParticipantAvatar } from "./Participants";
+import { AgentAvatar } from "./AgentAvatar";
 
 interface PickerProps {
   routing?: Routing;
@@ -244,9 +245,7 @@ export function useRecipientPicker({
                   {option === "auto" ? "✦" : "●"}
                 </span>
               ) : option.kind === "agent" ? (
-                <span className="recipient-mode" aria-hidden="true">
-                  ✦
-                </span>
+                <AgentAvatar />
               ) : (
                 <ParticipantAvatar seed={option.id} />
               )}

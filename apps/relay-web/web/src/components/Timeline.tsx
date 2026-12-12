@@ -9,6 +9,7 @@ import type {
 } from "../../../shared/room-agents";
 import { RoomImage } from "./RoomImage";
 import { ParticipantAvatar } from "./Participants";
+import { AgentName, ExchangeByline } from "./AgentAvatar";
 import type { RoomImageCache } from "../image-cache";
 
 export function Timeline({
@@ -54,8 +55,7 @@ export function Timeline({
               {showQuestion && (
                 <div className="message assistant-message">
                   <span className="author">
-                    <bdi>{exchange.askedBy}</bdi> →{" "}
-                    <bdi>{exchange.agentName}</bdi>
+                    <ExchangeByline exchange={exchange} />
                   </span>
                   <p className="agent-plain-text">{exchange.question}</p>
                   <CopyRoomText text={exchange.question} />
@@ -112,7 +112,9 @@ export function Timeline({
               tabIndex={-1}
             >
               <span className="author">
-                {collaboration?.routing ? "Host agent" : "Agent"}
+                <AgentName
+                  name={collaboration?.routing ? "Host agent" : "Agent"}
+                />
               </span>
               <Markdown text={item.text} />
               {allowCopy && item.text && <CopyRoomText text={item.text} />}
@@ -221,7 +223,7 @@ function Discussion({
         tabIndex={-1}
       >
         <div className="message-author">
-          <ParticipantAvatar seed={thread.author} />
+          <ParticipantAvatar seed={thread.authorId} />
           <bdi>{thread.author}</bdi>
         </div>
         <Markdown text={thread.message} />
@@ -254,13 +256,13 @@ function Discussion({
               {exchanges.map((x) => (
                 <div key={x.id} className="discussion-turn">
                   <strong>
-                    <bdi>{x.askedBy}</bdi> → <bdi>{x.agentName}</bdi>
+                    <ExchangeByline exchange={x} thread={thread} />
                   </strong>
                   <p className="agent-plain-text">{x.question}</p>
                   {x.answer ? (
                     <>
                       <strong>
-                        <bdi>{x.agentName}</bdi>
+                        <AgentName name={x.agentName} />
                       </strong>
                       <p className="agent-plain-text">{x.answer}</p>
                     </>
@@ -343,11 +345,13 @@ function DiscussionReply({
           <span className="author">
             {"agentName" in entry ? (
               <>
-                <bdi>{entry.agentName}</bdi> · Reply to{" "}
+                <AgentName name={entry.agentName} /> · Reply to{" "}
                 <bdi>{entry.askedBy}</bdi>
               </>
+            ) : entry.speaker && entry.speaker !== "Room summary" ? (
+              <AgentName name={entry.speaker} />
             ) : (
-              <bdi>{entry.speaker ?? "Room summary"}</bdi>
+              "Room summary"
             )}
           </span>
           <p className="agent-plain-text">{entry.answer}</p>

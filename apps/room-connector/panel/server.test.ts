@@ -87,12 +87,8 @@ test("local controls require the same origin and panel capability; the shell con
   await check({ "sec-fetch-site": "cross-site" }, 403);
 });
 
-test("owner reviews the relay and original draft before releasing the edited text", async (t) => {
-  const { actions, state, published } = fixture();
-  const panel = await startApprovalPanel(actions);
-  t.after(() => panel.close());
-  const url = new URL(panel.url);
-  const call = (action: string, value: unknown) =>
+function panelClient(url: URL) {
+  return (action: string, value: unknown) =>
     fetch(url.origin + "/api/" + action, {
       method: "POST",
       headers: {
@@ -102,6 +98,95 @@ test("owner reviews the relay and original draft before releasing the edited tex
       },
       body: JSON.stringify(value),
     });
+}
+
+test("quick join binds the invitation on the server and requires an explicit automation choice", async (t) => {
+  const { actions, state } = fixture();
+  state.liveCodex = true;
+  actions.sessions = async () => ({ sessions: [] });
+  const destination = {
+    room: "Local environment",
+    ownerName: "Jo",
+    provider: "claude" as const,
+  };
+  const inviteUrl = "https://room.example/r/test#private-owner-capability";
+  const relay = "wss://relay.example";
+  const connected: Parameters<PanelActions["connect"]>[0][] = [];
+  actions.connect = async (input) => {
+    connected.push(input);
+    state.status = "pending";
+  };
+  const panel = await startApprovalPanel(actions, {
+    ...destination,
+    inviteUrl,
+  });
+  t.after(() => panel.close());
+  const url = new URL(panel.url);
+  const call = panelClient(url);
+  for (const path of ["/", "/panel.js"]) {
+    const text = await (await fetch(url.origin + path)).text();
+    assert.doesNotMatch(text, /private-owner-capability/);
+  }
+  assert.deepEqual(await (await call("state", {})).json(), {
+    ...state,
+    destination: { ...destination, relay },
+  });
+  const join = {
+    agentName: " Disk agent ",
+    sessionKey: "chosen",
+    consent: true,
+    automatic: true,
+  };
+  assert.equal((await call("preview", { inviteUrl })).status, 409);
+  for (const override of [
+    { inviteUrl: "https://elsewhere.example" },
+    { relay: "wss://elsewhere.example" },
+    { ownerName: "Other owner" },
+    { provider: "codex" },
+    { room: "Other room" },
+    { consent: false },
+    { automatic: undefined },
+    { automatic: "false" },
+    { automatic: 0 },
+    { automatic: null },
+  ]) {
+    assert.equal((await call("connect", { ...join, ...override })).status, 409);
+  }
+  assert.equal(
+    (await call("connect", { ...join, sessionKey: "" })).status,
+    400,
+  );
+  assert.deepEqual(connected, []);
+  assert.deepEqual(await (await call("connect", join)).json(), { ok: true });
+  assert.deepEqual(connected, [
+    {
+      inviteUrl,
+      relay,
+      ownerName: destination.ownerName,
+      agentName: "Disk agent",
+      sessionKey: "chosen",
+      automatic: true,
+    },
+  ]);
+  assert.equal((await call("connect", join)).status, 409);
+
+  const changes: boolean[] = [];
+  actions.setAutomatic = (enabled) => {
+    changes.push(enabled);
+  };
+  assert.equal((await call("automatic", { enabled: false })).status, 409);
+  state.status = "approved";
+  assert.equal((await call("automatic", { enabled: "false" })).status, 409);
+  assert.equal((await call("automatic", { enabled: false })).status, 200);
+  assert.deepEqual(changes, [false]);
+});
+
+test("owner reviews the relay and original draft before releasing the edited text", async (t) => {
+  const { actions, state, published } = fixture();
+  const panel = await startApprovalPanel(actions);
+  t.after(() => panel.close());
+  const url = new URL(panel.url);
+  const call = panelClient(url);
   const connect = {
     inviteUrl: "https://example.test/first",
     relay: "wss://relay.example",
@@ -158,6 +243,7 @@ test("owner reviews the relay and original draft before releasing the edited tex
       await call("release", {
         id: "turn1",
         proposed: "old answer",
+        shareKey: "local-key",
         text: "Today",
       })
     ).status,
@@ -170,6 +256,7 @@ test("owner reviews the relay and original draft before releasing the edited tex
         id: "turn1",
         proposed: "At renewal.",
         text: "Your credits roll over at renewal.",
+        shareKey: "local-key",
       })
     ).status,
     200,

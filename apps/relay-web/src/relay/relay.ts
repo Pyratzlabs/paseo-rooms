@@ -12,6 +12,8 @@ import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { verifyRouteOwnership } from "./route-ownership.js";
+import { handoffStore } from "./handoff.js";
+import { HANDOFF_ENDPOINT, HANDOFF_LIMIT } from "./connector-handoff.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -616,7 +618,11 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
 
   // ---- browser side: HTTP --------------------------------------------------
 
-  function readBody(req: http.IncomingMessage): Promise<Buffer | null> {
+  const handoffs = handoffStore();
+  function readBody(
+    req: http.IncomingMessage,
+    limit = MAX_BODY_BYTES,
+  ): Promise<Buffer | null> {
     return new Promise((resolve) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -624,7 +630,7 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
       req.on("data", (chunk: Buffer) => {
         if (done) return;
         size += chunk.length;
-        if (size > MAX_BODY_BYTES) {
+        if (size > limit) {
           done = true;
           resolve(null); // caller answers 413
           return;
@@ -666,6 +672,19 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
           options.admissionEnabled === false ? 503 : 429,
           "relay admission limited",
         );
+      if (req.method === "POST" && req.url === HANDOFF_ENDPOINT) {
+        res.setHeader("Cache-Control", "no-store");
+        if (
+          req.headers["content-type"] !== "application/octet-stream" ||
+          (req.headers["sec-fetch-site"] &&
+            !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
+        )
+          return plain(res, 403, "");
+        const body = await readBody(req, HANDOFF_LIMIT);
+        if (!req.complete || !body) return plain(res, 413, "");
+        const [status, payload] = handoffs.exchange(body.toString("utf8"));
+        return plain(res, status, payload);
+      }
       if (req.method === "GET" && url.pathname === "/.well-known/paseo-rooms") {
         res.writeHead(200, {
           "content-type": "application/json",
@@ -968,6 +987,7 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
   const maintenance = setInterval(
     () => {
       const now = Date.now();
+      handoffs.expire(now);
       for (const [source, state] of sources) {
         if (!state.hosts && !state.browsers && now - state.since >= 60_000)
           sources.delete(source);

@@ -7,7 +7,7 @@ import { MAX_AGENT_QUESTION } from "../../../shared/room-agents";
 import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import { RoomLink } from "./RoomLink";
-import { ParticipantAvatar } from "./Participants";
+import { AgentAvatar, AgentName, ExchangeByline } from "./AgentAvatar";
 import "./room-agents.css";
 
 export function AgentDirectory({
@@ -71,7 +71,7 @@ export function AgentDirectory({
             }
             onClick={() => open(agent.id)}
           >
-            <ParticipantAvatar seed={agent.id} />
+            <AgentAvatar />
             <span>
               <bdi>{agent.name}</bdi>
               <small>
@@ -85,7 +85,7 @@ export function AgentDirectory({
               {pause && (
                 <button
                   type="button"
-                  className="agent-link"
+                  className="agent-pause"
                   aria-label={`${agent.paused ? "Resume" : "Pause"} my agent ${agent.name}`}
                   disabled={!online || !!updating || removing !== null}
                   onClick={async () => {
@@ -100,6 +100,19 @@ export function AgentDirectory({
                     }
                   }}
                 >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    width="13"
+                    height="13"
+                    fill="currentColor"
+                  >
+                    {agent.paused ? (
+                      <path d="M4 2 14 8 4 14Z" />
+                    ) : (
+                      <path d="M3 2h3.5v12H3zm6.5 0H13v12H9.5z" />
+                    )}
+                  </svg>
                   {updating === agent.id
                     ? "Saving…"
                     : agent.paused
@@ -117,7 +130,7 @@ export function AgentDirectory({
         .map((agent) => (
           <div className="directory-entry" key={agent.id}>
             <div className="agent-directory-row">
-              <ParticipantAvatar seed={agent.id} />
+              <AgentAvatar />
               <span>
                 <bdi>{agent.name}</bdi>
                 <small>Awaiting approval</small>
@@ -143,6 +156,7 @@ export function AgentDirectory({
   );
 }
 export function AgentConversation({
+  roomName,
   data,
   selected,
   onSelect,
@@ -155,6 +169,7 @@ export function AgentConversation({
   enabled,
   back,
 }: {
+  roomName: string;
   data: RoomAgentCollaboration;
   selected: string;
   onSelect: (id: string) => void;
@@ -218,10 +233,9 @@ export function AgentConversation({
         </button>
       </div>
       <div className="consultation-history">
-        {data.agents.length === 0 && (
-          <p>Bring an agent to ask it a question here.</p>
-        )}
         <RoomLink
+          roomName={roomName}
+          online={enabled}
           invite={invite}
           participantName={participantName}
           briefAgent={briefAgent}
@@ -235,15 +249,18 @@ export function AgentConversation({
             tabIndex={-1}
           >
             <p className="agent-byline">
-              <bdi>{x.askedBy}</bdi>
-              <span aria-hidden="true"> → </span>
-              <bdi>{x.agentName}</bdi>
+              <ExchangeByline
+                exchange={x}
+                thread={data.threads?.find(
+                  (thread) => thread.id === x.discussionId,
+                )}
+              />
             </p>
             <p className="agent-plain-text">{x.question}</p>
             {x.status === "answered" ? (
               <div className="agent-reply">
                 <strong>
-                  <bdi>{x.agentName}</bdi>
+                  <AgentName name={x.agentName} />
                 </strong>
                 <p className="agent-plain-text">{x.answer}</p>
               </div>

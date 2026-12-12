@@ -252,7 +252,8 @@ button {
   gap: 9px;
   min-width: 0;
 }
-.participant-avatar {
+.participant-avatar,
+.agent-avatar {
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -260,7 +261,28 @@ button {
   height: 34px;
   border-radius: 50%;
 }
-.participant-avatar img {
+.agent-avatar svg {
+  display: block;
+  width: 70%;
+  height: 92%;
+}
+.agent-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  vertical-align: middle;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.agent-name .agent-avatar {
+  width: 18px;
+  height: 18px;
+}
+.agent-name bdi {
+  min-width: 0;
+}
+.participant-avatar svg {
   display: block;
   width: 19px;
   height: 25px;
@@ -320,7 +342,7 @@ button {
     width: 24px;
     height: 24px;
   }
-  .participants-trigger .participant-avatar img {
+  .participants-trigger .participant-avatar svg {
     width: 13px;
     height: 18px;
   }
@@ -444,7 +466,7 @@ button {
   width: 18px;
   height: 18px;
 }
-.message-author .participant-avatar img {
+.message-author .participant-avatar svg {
   width: 10px;
   height: 13px;
 }
@@ -461,6 +483,7 @@ button {
   line-height: 1.4;
 }
 .assistant-message .author {
+  font-size: 12px;
   margin-bottom: 5px;
   color: var(--accent);
 }

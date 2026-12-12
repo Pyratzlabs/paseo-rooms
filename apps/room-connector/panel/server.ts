@@ -17,7 +17,21 @@ export interface PanelQuestion {
   working?: boolean;
   nativeShareKey?: string;
   sharedWithChat?: boolean;
+  liveError?: string;
 }
+
+export interface SessionPage {
+  sessions: {
+    key: string;
+    title: string;
+    project: string;
+    updatedAt: number;
+  }[];
+  nextCursor?: string;
+}
+
+import type { RoomJoin } from "../../relay-web/src/relay/connector-handoff.js";
+export type { RoomJoin };
 
 export interface PanelState {
   status: "idle" | "connecting" | "pending" | "approved" | "disconnected";
@@ -27,6 +41,8 @@ export interface PanelState {
   agentName?: string;
   ownerName?: string;
   sessionCode?: string;
+  liveCodex?: boolean;
+  sessionTitle?: string;
   questions: PanelQuestion[];
   suggestedBrief?: string;
   modelLabel?: string;
@@ -39,12 +55,15 @@ export interface PanelState {
 
 export interface PanelActions {
   state(): PanelState;
+  sessions?(query: string, cursor?: string): Promise<SessionPage>;
   preview(inviteUrl: string): { relay: string };
   connect(input: {
     inviteUrl: string;
     relay: string;
     agentName: string;
     ownerName: string;
+    sessionKey?: string;
+    automatic?: boolean;
     approvedBrief?: string;
     followSource?: boolean;
     useModel?: boolean;
@@ -119,11 +138,24 @@ function signature(invitation: string, relay: string) {
     .digest("hex");
 }
 
-export async function startApprovalPanel(actions: PanelActions): Promise<{
+export async function startApprovalPanel(
+  actions: PanelActions,
+  join?: RoomJoin,
+): Promise<{
   url: string;
   close(): Promise<void>;
 }> {
   const token = randomBytes(32).toString("base64url");
+  // Keep the pairing capability in the native process. The web panel may only
+  // choose a session and a display name for this one prevalidated destination.
+  const destination = join && {
+    room: join.room,
+    ownerName: join.ownerName,
+    provider: join.provider,
+    relay: actions.preview(join.inviteUrl).relay,
+  };
+  if (join && (!actions.state().liveCodex || !actions.sessions))
+    throw new Error("Missing session provider.");
   const bearer = Buffer.from("Bearer " + token);
   let host = "";
   let reviewedInvitation = "";
@@ -174,10 +206,42 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
             "Reopen the approval panel from your chat.",
           );
         const input = await bodyOf(request);
+        if (["/api/release", "/api/answer", "/api/decline"].includes(path)) {
+          const current = actions
+            .state()
+            .questions.find((q) => q.id === input.id);
+          if (
+            !current?.nativeShareKey ||
+            current.nativeShareKey !== input.shareKey
+          )
+            throw new PanelError(
+              409,
+              "This question has changed. Review it again.",
+            );
+        }
         switch (path) {
           case "/api/state":
-            return json(response, 200, actions.state());
+            return json(response, 200, { ...actions.state(), destination });
+          case "/api/sessions": {
+            if (!actions.sessions || actions.state().status !== "idle")
+              throw new PanelError(409, "Session selection is unavailable.");
+            const query = input.query === "" ? "" : text(input.query, 200);
+            const cursor =
+              input.cursor === undefined ? undefined : text(input.cursor, 2048);
+            try {
+              return json(response, 200, await actions.sessions(query, cursor));
+            } catch {
+              throw new PanelError(
+                409,
+                destination?.provider === "claude"
+                  ? "Couldn’t load Claude Code sessions. Check that Claude Code is installed and signed in."
+                  : "Couldn’t load local sessions. Check that the Codex CLI is installed and signed in.",
+              );
+            }
+          }
           case "/api/preview": {
+            if (destination)
+              throw new PanelError(409, "Room already selected.");
             if (actions.state().status !== "idle")
               throw new PanelError(409, "This chat is already attached.");
             const invitation = text(input.inviteUrl, 4096);
@@ -188,13 +252,44 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
             } catch {
               throw new PanelError(
                 400,
-                "Paste the complete room invitation, including the part after #.",
+                actions.state().liveCodex
+                  ? "In the room tab, choose Bring my agent → ChatGPT → Setup help → Manual Codex setup → Copy my agent invitation. Paste that private link here."
+                  : "Paste the complete room invitation, including the part after #.",
               );
             }
             reviewedInvitation = signature(invitation, relay);
             return json(response, 200, { relay });
           }
           case "/api/connect": {
+            if (destination && join) {
+              if (
+                actions.state().status !== "idle" ||
+                input.consent !== true ||
+                typeof input.automatic !== "boolean" ||
+                Object.keys(input).some(
+                  (key) =>
+                    ![
+                      "agentName",
+                      "sessionKey",
+                      "consent",
+                      "automatic",
+                    ].includes(key),
+                )
+              )
+                throw new PanelError(
+                  409,
+                  "Choose a session and confirm joining this room.",
+                );
+              await actions.connect({
+                inviteUrl: join.inviteUrl,
+                relay: destination.relay,
+                ownerName: destination.ownerName,
+                agentName: text(input.agentName, 40).trim(),
+                sessionKey: text(input.sessionKey, 128),
+                automatic: input.automatic,
+              });
+              break;
+            }
             const inviteUrl = text(input.inviteUrl, 4096);
             const relay = text(input.relay, 2048);
             const ownerName = text(input.ownerName, 40).trim(),
@@ -209,6 +304,16 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
                 409,
                 "Review the invitation and confirm the chat before connecting.",
               );
+            const live = actions.state().liveCodex === true;
+            if (
+              live &&
+              (input.automatic ||
+                input.approvedBrief ||
+                input.useModel ||
+                input.followSource)
+            )
+              throw new PanelError(400, "Live sessions require local review.");
+            const sessionKey = live ? text(input.sessionKey, 128) : undefined;
             reviewedInvitation = "";
             const followSource =
               input.automatic === true && input.followSource === true;
@@ -223,6 +328,7 @@ export async function startApprovalPanel(actions: PanelActions): Promise<{
               relay,
               ownerName,
               agentName,
+              ...(sessionKey ? { sessionKey } : {}),
               approvedBrief,
               followSource,
               useModel:
