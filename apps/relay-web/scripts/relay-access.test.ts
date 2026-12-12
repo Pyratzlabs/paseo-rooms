@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { WebSocket } from "ws";
 import { createRelay, type Relay } from "../src/relay/relay.js";
 import * as relayRuntime from "../src/relay/relay.js";
+import { HANDOFF_ORIGIN, launchKey } from "../src/relay/connector-handoff.js";
+import { MAX_V2_RECORD_BYTES } from "../src/relay/protocol.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -501,3 +503,201 @@ test("open v2 hosts cannot reach legacy HTTP response forwarding", async () => {
     await relay.close();
   }
 });
+
+async function openControl(
+  relay: Relay,
+  options: WebSocket.ClientOptions = {},
+  suffix = "",
+) {
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${relay.port}/api/agent-control${suffix}`,
+    options,
+  );
+  await once(socket, "open");
+  return socket;
+}
+
+async function pairControl(
+  relay: Relay,
+  ticket = launchKey(),
+  autoPong = true,
+) {
+  const browser = await openControl(relay, { origin: HANDOFF_ORIGIN });
+  const connector = await openControl(relay, { autoPong });
+  const messages = [browser, connector].map((socket) =>
+    once(socket, "message"),
+  );
+  connector.send("connector." + ticket);
+  browser.send("browser." + ticket);
+  for (const [data, binary] of await Promise.all(messages)) {
+    assert.equal(String(data), "paired");
+    assert.equal(binary, false);
+  }
+  return { browser, connector };
+}
+
+test(
+  "owner control pairs opposite roles once, relays opaque frames and permits fresh reconnects",
+  { timeout: 5000 },
+  async (t) => {
+    const logs: string[] = [];
+    const relay = await createRelay({
+      port: 0,
+      authMode: "open",
+      log: (line) => logs.push(line),
+    });
+    t.after(() => relay.close());
+    const ticket = launchKey();
+    const { browser, connector } = await pairControl(relay, ticket);
+    for (const role of ["connector", "browser"]) {
+      const duplicate = await openControl(relay);
+      const closed = once(duplicate, "close");
+      duplicate.send(role + "." + ticket);
+      await closed;
+    }
+    for (const [from, to] of [
+      [browser, connector],
+      [connector, browser],
+    ]) {
+      const read = once(to, "message");
+      const payload = Buffer.alloc(MAX_V2_RECORD_BYTES, 0xff);
+      from.send(payload);
+      const [frame, binary] = await read;
+      assert.equal(binary, true);
+      assert.deepEqual(frame, payload);
+    }
+    const closed = Promise.all([
+      once(browser, "close"),
+      once(connector, "close"),
+    ]);
+    browser.close();
+    await closed;
+    const again = await pairControl(relay, ticket);
+    const ended = Promise.all([
+      once(again.browser, "close"),
+      once(again.connector, "close"),
+    ]);
+    again.connector.send("unexpected text");
+    await ended;
+    assert.ok(logs.every((line) => !line.includes(ticket)));
+  },
+);
+
+test(
+  "owner control rejects query strings, unrelated origins, disabled admissions and key-mode relays",
+  { timeout: 5000 },
+  async (t) => {
+    const relay = await createRelay({
+      port: 0,
+      authMode: "open",
+      limits: { attemptsPerMinute: 4 },
+      log: () => {},
+    });
+    t.after(() => relay.close());
+    await assert.rejects(openControl(relay, {}, "?code=abc"), /404/);
+    await assert.rejects(openControl(relay, {}, "/"), /404/);
+    await assert.rejects(
+      openControl(relay, { origin: "https://other.example" }),
+      /403/,
+    );
+    await assert.rejects(openControl(relay, { origin: "null" }), /403/);
+    await assert.rejects(openControl(relay), /429/);
+    const key = await createRelay({ port: 0, relayKey: "key", log: () => {} });
+    t.after(() => key.close());
+    await assert.rejects(openControl(key), /404/);
+    const disabled = await createRelay({
+      port: 0,
+      authMode: "open",
+      admissionEnabled: false,
+      log: () => {},
+    });
+    t.after(() => disabled.close());
+    await assert.rejects(openControl(disabled), /503/);
+  },
+);
+
+test(
+  "owner control rejects malformed, duplicate or unpaired records and releases idle slots",
+  { timeout: 5000 },
+  async (t) => {
+    const relay = await createRelay({
+      port: 0,
+      authMode: "open",
+      limits: { maxBrowsersPerSource: 2, browserIdleMs: 200 },
+      log: () => {},
+    });
+    t.after(() => relay.close());
+    const ticket = launchKey();
+    const hello = "browser." + ticket;
+    for (const first of [
+      "invalid",
+      "connector." + ticket,
+      hello + "x",
+      Buffer.from(hello),
+    ]) {
+      const socket = await openControl(relay, { origin: HANDOFF_ORIGIN });
+      const closed = once(socket, "close");
+      socket.send(first);
+      await closed;
+    }
+    const waiting = await openControl(relay);
+    const idleClose = once(waiting, "close");
+    waiting.send(hello);
+    const duplicate = await openControl(relay);
+    const refused = once(duplicate, "close");
+    duplicate.send(hello);
+    await refused;
+    const stranger = await openControl(relay);
+    const strangerClose = once(stranger, "close");
+    stranger.send("connector." + launchKey());
+    await assert.rejects(openControl(relay), /503/);
+    stranger.send(Buffer.from("premature"));
+    await strangerClose;
+    await idleClose;
+    const { browser, connector } = await pairControl(relay, ticket);
+    const oversized = Promise.all([
+      once(browser, "close"),
+      once(connector, "close"),
+    ]);
+    connector.send(Buffer.alloc(MAX_V2_RECORD_BYTES + 1));
+    await oversized;
+  },
+);
+
+test(
+  "owner control tears down both sockets for traffic, global, buffer and heartbeat limits",
+  { timeout: 5000 },
+  async () => {
+    for (const limits of [
+      { messagesPerMinute: 1 },
+      { bytesPerMinute: 60 },
+      { totalBytesPerMinute: 110 },
+      { maxBufferedBytes: 8 },
+      {},
+    ]) {
+      const heartbeat = Object.keys(limits).length === 0;
+      const relay = await createRelay({
+        port: 0,
+        authMode: "open",
+        limits,
+        pingIntervalMs: heartbeat ? 30 : undefined,
+        log: () => {},
+      });
+      try {
+        const { browser, connector } = await pairControl(
+          relay,
+          launchKey(),
+          !heartbeat,
+        );
+        const closed = Promise.all([
+          once(browser, "close"),
+          once(connector, "close"),
+        ]);
+        if (!heartbeat) browser.send(Buffer.alloc(20));
+        await closed;
+      } finally {
+        await relay.close();
+      }
+    }
+  },
+);

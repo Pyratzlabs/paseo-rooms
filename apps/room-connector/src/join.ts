@@ -27,15 +27,24 @@ const destination = z
   })
   .strict();
 
-export async function receiveJoin(
-  key: string,
-  request: typeof fetch = fetch,
-): Promise<RoomJoin> {
+const inlineDestination = destination.extend({
+  control: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+
+export function receiveJoin(key: string, request: typeof fetch = fetch) {
+  return pickup(key, request, false) as Promise<RoomJoin>;
+}
+
+export function receiveInlineJoin(key: string, request: typeof fetch = fetch) {
+  return pickup(key, request, true) as Promise<RoomJoin & { control: string }>;
+}
+
+async function pickup(key: string, request: typeof fetch, inline: boolean) {
   const id = await ticket(key);
   // A launch may race the encrypted upload. Never follow redirects, select
   // a relay from a deep link or send the one-time decryption key to the relay.
-  const signal = AbortSignal.timeout(12000);
-  for (let attempt = 0; attempt < 7; attempt++) {
+  const signal = AbortSignal.timeout(inline ? 100_000 : 12000);
+  for (let attempt = 0; attempt < (inline ? 53 : 7); attempt++) {
     if (attempt)
       await sleep(Math.min(200 * 2 ** attempt, 1800), undefined, { signal });
     const response = await request(HANDOFF_ORIGIN + HANDOFF_ENDPOINT, {
@@ -55,7 +64,9 @@ export async function receiveJoin(
       Number(response.headers.get("content-length")) > HANDOFF_LIMIT
     )
       break;
-    const join = destination.parse(await openJoin(key, await response.text()));
+    const join = (inline ? inlineDestination : destination).parse(
+      await openJoin(key, await response.text()),
+    );
     const url = new URL(join.inviteUrl);
     const invite = parseAgentInvitation(join.inviteUrl, HANDOFF_ORIGIN);
     if (

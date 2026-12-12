@@ -1,5 +1,6 @@
 import type { OwnedRoomAgent } from "../../../shared/room-agents";
-import { HANDOFF_TTL } from "../../../src/relay/connector-handoff";
+import { useInlineAgents } from "../inline-agent";
+import { InlineSetup, PairingField } from "./InlineAgent";
 import { useEffect, useRef, useState } from "react";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import type { SecureInvite } from "../secure-room-client";
@@ -9,7 +10,11 @@ import { ChatBriefForm, ConnectedBrief } from "./ChatBriefForm";
 import stdioConnector from "../../../../room-connector/dist/paseo-rooms-connector.cjs?url";
 import desktopExtension from "../../../../room-connector/dist/paseo-rooms.mcpb?url";
 
-import { prepareLaunch, supportsLauncher } from "../launch-connector";
+import {
+  prepareLaunch,
+  roomDestination,
+  supportsLauncher,
+} from "../launch-connector";
 
 const apps = ["Paseo", "ChatGPT", "Claude"] as const;
 type App = (typeof apps)[number];
@@ -34,13 +39,16 @@ const macDownload =
 const connector = connectorDownload(stdioConnector);
 
 function useCopy() {
-  const [status, setStatus] = useState<"idle" | "done" | "manual">("idle");
+  const [status, setStatus] = useState<"idle" | "copying" | "done" | "manual">(
+    "idle",
+  );
   useEffect(() => {
     if (status !== "done") return;
     const timer = window.setTimeout(() => setStatus("idle"), 1800);
     return () => window.clearTimeout(timer);
   }, [status]);
   async function copy(value: string) {
+    setStatus("copying");
     try {
       await navigator.clipboard.writeText(value);
       setStatus("done");
@@ -100,206 +108,93 @@ function AgentInvitation({ invite }: { invite: SecureInvite }) {
   );
 }
 
-type Launch = ReturnType<typeof prepareLaunch>;
-
 function TerminalSetup({
   app,
-  launch,
+  pair,
 }: {
   app: ExternalApp;
-  launch: () => Launch;
+  pair: (key: string) => void;
 }) {
-  const [step, setStep] = useState<"download" | "command" | "code" | "picker">(
-    "download",
-  );
-  const [pass, setPass] = useState<
-    { key: string; expires: number } | "loading" | "failed" | "expired"
-  >();
-  const attempt = useRef(0);
+  const [started, setStarted] = useState(false);
   const command = useCopy();
-  const code = useCopy();
   const provider = sessions[app].name;
-  useEffect(() => {
-    if (typeof pass !== "object") return;
-    const timeout = window.setTimeout(
-      () => setPass("expired"),
-      Math.max(0, pass.expires - Date.now()),
+  const join = connector.join;
+  if (!join)
+    return (
+      <p role="alert">
+        This page can’t verify the connector. Reopen your room on the official
+        Paseo Rooms site or choose another way to connect below.
+      </p>
     );
-    return () => window.clearTimeout(timeout);
-  }, [pass]);
 
-  async function prepareCode() {
-    const id = ++attempt.current;
-    setStep("code");
-    setPass("loading");
-    try {
-      const expires = Date.now() + HANDOFF_TTL;
-      const { key, ready } = launch();
-      await ready;
-      if (id === attempt.current) setPass({ key, expires });
-    } catch {
-      if (id === attempt.current) setPass("failed");
-    }
-  }
+  const commandField = (
+    <textarea
+      className="setup-command"
+      aria-label="Terminal command"
+      dir="ltr"
+      readOnly
+      spellCheck={false}
+      rows={5}
+      value={join}
+      onFocus={(event) => event.currentTarget.select()}
+    />
+  );
 
   return (
     <section className="setup-step" aria-label={provider + " setup"}>
-      {step === "download" ? (
+      {!started ? (
         <>
-          <small>1 of 3</small>
-          <h3>Get the connector for {provider}</h3>
+          <h3>Connect {provider}</h3>
           <p>
-            Save <strong>{connector.filename}</strong> in Downloads. Leave it
-            unopened.
-            {app === "ChatGPT" &&
-              " For regular ChatGPT chats, see Other ways to connect."}
+            This copies a Terminal command. It verifies your connector and
+            downloads a new copy only when needed.
           </p>
-          <div className="setup-actions">
-            <a
-              className="agent-primary"
-              href={stdioConnector}
-              download={connector.filename}
-              onClick={() => setStep("command")}
-            >
-              Download connector
-            </a>
-            <button
-              type="button"
-              className="agent-link"
-              onClick={() => setStep("command")}
-            >
-              I have this version
-            </button>
-          </div>
+          <button
+            type="button"
+            className="agent-primary"
+            onClick={() => {
+              void command.copy(join);
+              setStarted(true);
+            }}
+          >
+            Connect my agent
+          </button>
+          <details className="setup-preview">
+            <summary>View command</summary>
+            {commandField}
+          </details>
           <p className="agent-context-note">
             Requires Node.js 22.16+ and{" "}
             {app === "ChatGPT" ? "the Codex CLI" : "Claude Code"} signed in on
             this computer.
+            {app === "ChatGPT" &&
+              " For regular ChatGPT chats, see Other ways to connect."}
           </p>
         </>
-      ) : step === "picker" ? (
-        <>
-          <h3>Choose your {provider} session</h3>
-          <p role="status">
-            Paste the code at the connector prompt in Terminal and press Return.
-            In Agent controls, choose a session and select{" "}
-            <strong>Join room</strong>.
-          </p>
-          <button
-            type="button"
-            className="agent-link"
-            onClick={() => void prepareCode()}
-          >
-            Get a new code
-          </button>
-        </>
+      ) : command.status === "copying" ? (
+        <p role="status">Copying your Terminal command…</p>
       ) : (
         <>
-          <small>{step === "command" ? "2 of 3" : "3 of 3"}</small>
-          <h3>
-            {step === "command" ? "Start the connector" : "Pair with this room"}
-          </h3>
-          {step === "command" ? (
+          <h3>Pair {provider} with this room</h3>
+          {command.status === "manual" && (
             <>
-              <p>Paste in Terminal and press Return. Keep Terminal open.</p>
-              <code dir="ltr">{connector.join}</code>
-              <button
-                type="button"
-                className="agent-primary"
-                onClick={async () => {
-                  if (await command.copy(connector.join)) void prepareCode();
-                }}
-              >
-                Copy command
-              </button>
-              {command.status === "manual" && (
-                <p role="status">
-                  Select the command above and copy it manually.
-                </p>
-              )}
-              <button
-                type="button"
-                className="agent-link"
-                onClick={() => void prepareCode()}
-              >
-                Terminal is asking for a code
-              </button>
-            </>
-          ) : (
-            <>
-              <p>
-                {command.status === "done" &&
-                  "Command copied. Paste it in Terminal and press Return. "}
-                When Terminal asks for a code, paste it there and press Return.
-              </p>
-              {typeof pass === "object" ? (
-                <>
-                  <button
-                    type="button"
-                    className="agent-primary"
-                    onClick={async () => {
-                      if (Date.now() >= pass.expires) {
-                        setPass("expired");
-                        return;
-                      }
-                      if (await code.copy(pass.key)) setStep("picker");
-                    }}
-                  >
-                    Copy one-time code
-                  </button>
-                  {code.status === "manual" && (
-                    <>
-                      <input
-                        readOnly
-                        aria-label="Private one-time code"
-                        value={pass.key}
-                        onFocus={(e) => e.target.select()}
-                      />
-                      <p role="status">
-                        Copy this code manually. After pairing, choose your
-                        session in Agent controls and select{" "}
-                        <strong>Join room</strong>.
-                      </p>
-                    </>
-                  )}
-                  <p className="agent-context-note">
-                    Keep this code private. It expires in 90 seconds.
-                  </p>
-                </>
-              ) : pass === "loading" ? (
-                <p role="status">Preparing your code…</p>
-              ) : (
-                <>
-                  <p role="status">
-                    {pass === "expired"
-                      ? "Your code expired."
-                      : "Couldn’t create a code. Check your connection."}
-                  </p>
-                  <button
-                    type="button"
-                    className="agent-primary"
-                    onClick={() => void prepareCode()}
-                  >
-                    Get a new code
-                  </button>
-                </>
-              )}
+              <p role="status">Copy this command manually.</p>
+              {commandField}
             </>
           )}
+          <p role="status">
+            {command.status === "done" && "Command copied. "}
+            Paste the command in Terminal and press Return. Keep Terminal open.
+          </p>
+          <PairingField pair={pair} />
+          <button
+            type="button"
+            className="agent-link setup-back"
+            onClick={() => setStarted(false)}
+          >
+            Show command again
+          </button>
         </>
-      )}
-      {step !== "download" && (
-        <button
-          type="button"
-          className="agent-link setup-back"
-          onClick={() => {
-            ++attempt.current;
-            setPass(undefined);
-            setStep(step === "command" ? "download" : "command");
-          }}
-        >
-          {step === "command" ? "Back to download" : "Show command again"}
-        </button>
       )}
     </section>
   );
@@ -453,15 +348,6 @@ type SetupProps = {
   back: () => void;
 };
 
-const launcherPreference = "paseo-rooms:mac-launcher";
-function hasLauncher() {
-  try {
-    return localStorage.getItem(launcherPreference) === "ready";
-  } catch {
-    return false;
-  }
-}
-
 export function RoomLink({
   roomName,
   online,
@@ -472,10 +358,20 @@ export function RoomLink({
   owned,
   back,
 }: SetupProps) {
+  const { agents, pair, forget } = useInlineAgents();
+  const [setupId, setSetupId] = useState<string | undefined>(
+    () =>
+      agents.find(
+        ({ state }) =>
+          !state ||
+          state.status === "idle" ||
+          state.status === "connecting" ||
+          state.status === "pending",
+      )?.id,
+  );
+  const setup = agents.find((agent) => agent.id === setupId);
   const [selected, setSelected] = useState<App | null>(null);
-  const [stage, setStage] = useState<
-    "opening" | "sent" | "error" | "setup" | null
-  >(null);
+  const [stage, setStage] = useState<"opening" | "sent" | "error" | null>(null);
   const [before, setBefore] = useState<string[]>([]);
   const current = useRef(0);
   const relay = invite.relayOrigin ?? configuredRelayTarget();
@@ -489,16 +385,21 @@ export function RoomLink({
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints >= 2);
   const added = selected && owned.find((agent) => !before.includes(agent.id));
   const pending = added && added.status === "pending";
-  useEffect(() => {
-    // Remember only a successful native setup, never a room, session or key.
-    if (added && stage === "sent") {
-      try {
-        localStorage.setItem(launcherPreference, "ready");
-      } catch {
-        /* Private browser */
-      }
-    }
-  }, [added, stage]);
+  function pairSession(key: string, app: ExternalApp) {
+    const join = roomDestination(
+      invite,
+      relay,
+      roomName,
+      participantName,
+      sessions[app].provider,
+    );
+    setSetupId(pair(key, join));
+  }
+  function resetSetup() {
+    setSetupId(undefined);
+    setSelected(null);
+    setStage(null);
+  }
   function launch(app: ExternalApp) {
     return prepareLaunch(
       invite,
@@ -508,7 +409,7 @@ export function RoomLink({
       sessions[app].provider,
     );
   }
-  function selectApp(app: App, installed = hasLauncher()) {
+  function selectApp(app: App, installed = false) {
     const id = ++current.current;
     setSelected(app);
     setBefore(owned.map((agent) => agent.id));
@@ -546,7 +447,17 @@ export function RoomLink({
         <p role="status">Reconnecting to the room. Keep this tab open.</p>
       )}
       <div hidden={!online}>
-        {added ? (
+        {setup ? (
+          <InlineSetup
+            key={setup.id}
+            agent={setup}
+            back={back}
+            reset={() => {
+              if (setup.state?.status !== "approved") forget(setup.id);
+              resetSetup();
+            }}
+          />
+        ) : added ? (
           <div className="setup-step" role="status">
             <h3>
               <bdi>{added.name}</bdi>
@@ -561,14 +472,7 @@ export function RoomLink({
               <button className="agent-primary" type="button" onClick={back}>
                 Go to chat
               </button>
-              <button
-                className="agent-link"
-                type="button"
-                onClick={() => {
-                  setSelected(null);
-                  setStage(null);
-                }}
-              >
+              <button className="agent-link" type="button" onClick={resetSetup}>
                 Add another agent
               </button>
             </div>
@@ -621,108 +525,46 @@ export function RoomLink({
                       : "Ask your host to update Paseo Rooms to enable the session picker."}
                   </p>
                 ) : (
-                  <>
-                    {mac && (stage === "opening" || stage === "sent") ? (
-                      <div className="setup-step">
-                        <h3>{sessions[external].name} on this Mac</h3>
-                        <p role="status">
-                          {stage === "opening" ? (
-                            "Opening Agent controls…"
-                          ) : (
-                            <>
-                              In Agent controls, choose a session and click{" "}
-                              <strong>Join room</strong>.
-                            </>
-                          )}
-                        </p>
-                        {stage === "sent" && (
-                          <button
-                            className="agent-link"
-                            type="button"
-                            onClick={() => setStage("setup")}
-                          >
-                            Didn’t open? Show setup
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <>
-                        {stage === "error" && (
-                          <p role="alert">
-                            Couldn’t open Agent controls. Try again or use the
-                            setup below.
-                          </p>
-                        )}
-                        {mac && macDownload && (
-                          <div className="setup-step">
-                            <h3>{sessions[external].name} on this Mac</h3>
-                            <p>
-                              Choose your session in Agent controls, then click{" "}
-                              <strong>Join room</strong>.
-                            </p>
-                            <div className="setup-actions">
-                              <button
-                                type="button"
-                                className="agent-primary"
-                                onClick={() => selectApp(external, true)}
-                              >
-                                Open Agent controls
-                              </button>
-                              {macDownload && (
-                                <a
-                                  href={macDownload}
-                                  className="agent-link"
-                                  download="Paseo-Rooms-Mac.zip"
-                                  onClick={() => setStage("setup")}
-                                >
-                                  Install for Mac
-                                </a>
-                              )}
-                            </div>
-                            {macDownload && stage === "setup" && (
-                              <p>
-                                Unzip the download, move Paseo Rooms to
-                                Applications and open it once. Then open Agent
-                                controls above.
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {mac && macDownload ? (
-                          <details className="connector-install">
-                            <summary>Use Terminal instead</summary>
-                            <TerminalSetup
-                              app={external}
-                              launch={() => launch(external)}
-                            />
-                          </details>
-                        ) : (
-                          <>
-                            <TerminalSetup
-                              app={external}
-                              launch={() => launch(external)}
-                            />
-                            {mac && (
-                              <p className="agent-context-note">
-                                Already installed the Mac app?{" "}
-                                <button
-                                  type="button"
-                                  className="agent-link"
-                                  onClick={() => selectApp(external, true)}
-                                >
-                                  Open Agent controls
-                                </button>
-                              </p>
-                            )}
-                          </>
-                        )}
-                      </>
-                    )}
-                  </>
+                  <TerminalSetup
+                    app={external}
+                    pair={(key) => pairSession(key, external)}
+                  />
                 )}
                 {!mobile && (
                   <details className="connector-install" open={!trusted}>
                     <summary>Other ways to connect</summary>
+                    {mac && (
+                      <div className="setup-step">
+                        <h3>Use the separate Mac app</h3>
+                        <div className="setup-actions">
+                          <button
+                            type="button"
+                            className="agent-link"
+                            disabled={stage === "opening"}
+                            onClick={() => selectApp(external, true)}
+                          >
+                            Open Agent controls
+                          </button>
+                          {macDownload && (
+                            <a
+                              className="agent-link"
+                              href={macDownload}
+                              download="Paseo-Rooms-Mac.zip"
+                            >
+                              Install for Mac
+                            </a>
+                          )}
+                        </div>
+                        {stage === "error" && (
+                          <p role="alert">
+                            Couldn’t open the app. Connect here instead.
+                          </p>
+                        )}
+                        {stage === "sent" && (
+                          <p role="status">Choose a session in the Mac app.</p>
+                        )}
+                      </div>
+                    )}
                     <DirectConnection app={external} invite={invite} />
                     {external === "ChatGPT" && invite.ownerKey && (
                       <ManualCodex invite={invite} />

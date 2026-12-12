@@ -39,6 +39,7 @@ export interface PanelState {
   room?: string;
   pairingCode?: string;
   agentName?: string;
+  agentId?: string;
   ownerName?: string;
   sessionCode?: string;
   liveCodex?: boolean;

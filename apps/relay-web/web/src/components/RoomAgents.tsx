@@ -6,6 +6,7 @@ import type {
 import { MAX_AGENT_QUESTION } from "../../../shared/room-agents";
 import type { SecureInvite, SecureRoomSession } from "../secure-room-client";
 import type { ChatBriefAgent } from "../chat-brief-agent";
+import { ExchangeReview } from "./InlineAgent";
 import { RoomLink } from "./RoomLink";
 import { AgentAvatar, AgentName, ExchangeByline } from "./AgentAvatar";
 import { ActivityLabel, AgentActivity } from "./Participants";
@@ -331,6 +332,7 @@ export function AgentConversation({
                 )}
               </small>
             )}
+            <ExchangeReview exchange={x} collaboration={data} />
             {x.status === "pending" && (
               <button
                 className="agent-link"

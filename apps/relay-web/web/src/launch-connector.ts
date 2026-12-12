@@ -14,18 +14,16 @@ export function supportsLauncher(origin: string, relay: string) {
   );
 }
 
-export function prepareLaunch(
+export function roomDestination(
   invite: SecureInvite,
   relay: string,
   room: string,
   ownerName: string,
   provider: RoomJoin["provider"],
   origin = location.origin,
-  request: typeof fetch = fetch,
-) {
+): RoomJoin {
   if (!invite.ownerKey || !supportsLauncher(origin, relay))
     throw new Error("Personal room sharing is unavailable.");
-  const key = launchKey();
   // Never send the browser's guest/resume secret, a session title, or the
   // raw invitation through the system URL handler.
   const link = new URL("/r/" + invite.routeId, origin);
@@ -36,12 +34,28 @@ export function prepareLaunch(
     hp: invite.hostPublicKey,
     relay,
   }).toString();
-  const ready = sealJoin(key, {
-    inviteUrl: link.href,
+  return { inviteUrl: link.href, room, ownerName, provider };
+}
+
+export function prepareLaunch(
+  invite: SecureInvite,
+  relay: string,
+  room: string,
+  ownerName: string,
+  provider: RoomJoin["provider"],
+  origin = location.origin,
+  request: typeof fetch = fetch,
+) {
+  const join = roomDestination(
+    invite,
+    relay,
     room,
     ownerName,
     provider,
-  }).then(async (body) => {
+    origin,
+  );
+  const key = launchKey();
+  const ready = sealJoin(key, join).then(async (body) => {
     const res = await request(HANDOFF_ENDPOINT, {
       method: "POST",
       body,

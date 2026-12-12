@@ -3,6 +3,7 @@ import { RoomBridge } from "./bridge.js";
 import { createRoomMcp } from "./mcp.js";
 import { liveCodex } from "./live-codex.js";
 
+import { runInline } from "./inline.js";
 import { liveClaude } from "./live-claude.js";
 import { promptJoin, readLaunchKey, receiveJoin } from "./join.js";
 import type { RoomJoin } from "../panel/server.js";
@@ -32,6 +33,7 @@ async function runCodexPanel(join?: RoomJoin) {
 }
 
 async function main() {
+  if (process.argv[2] === "--room") return runInline();
   if (process.argv[2] === "--join") {
     if (!process.stdin.isTTY)
       return runCodexPanel(

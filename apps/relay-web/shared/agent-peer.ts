@@ -13,7 +13,7 @@ export type ReportActivity = (
   status: AgentActivity,
 ) => void;
 export interface AgentChannelHandlers {
-  welcome(room: string, pairingCode: string): void;
+  welcome(room: string, pairingCode: string, agentId?: string): void;
   approve(): void;
   question(id: string, text: string, askedBy: string, peers?: string[]): void;
   cancel(id: string): void;
@@ -228,7 +228,7 @@ export function createAgentPeer(
             keepAlive();
           }
           if (!resuming) {
-            handlers.welcome(p.roomLabel.slice(0, 200), p.pairingCode);
+            handlers.welcome(p.roomLabel.slice(0, 200), p.pairingCode, agentId);
             return;
           }
           retrySince = 0;

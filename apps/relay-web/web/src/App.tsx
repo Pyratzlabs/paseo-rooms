@@ -29,6 +29,7 @@ import {
   type CatchUpScope,
   type Source,
 } from "./room-catch-up";
+import { InlineAgents, useRoomControls } from "./inline-agent";
 import { Composer } from "./components/Composer";
 import { useChatBriefAgent } from "./chat-brief-agent";
 import { NameGate } from "./components/NameGate";
@@ -174,7 +175,13 @@ function JoinedRoom({
   const hostTicket = useRef(identity.hostTicket);
   const [hostRequests, setHostRequests] = useState<HostRequest[]>();
   const [leaving, setLeaving] = useState(identity.leaving === true);
+  const controls = useRoomControls(
+    token && participant ? token + "." + participant.id : "",
+  );
   const departureRequested = useRef(leaving);
+  useEffect(() => {
+    if (leaving) controls.clear();
+  }, [leaving, controls.clear]);
   const [removing, setRemoving] = useState<string | null>(
     identity.pendingRemoval ?? null,
   );
@@ -356,6 +363,7 @@ function JoinedRoom({
     working,
     collaboration?.threads,
     collaboration?.exchanges,
+    controls.agents,
     showAgents,
   ]);
 
@@ -954,165 +962,167 @@ function JoinedRoom({
         ? "Reconnecting…"
         : "Connecting…";
   return (
-    <div className="app live-room">
-      <RoomHeader
-        title={room?.label || "Shared session"}
-        description={room?.description}
-        notice={
-          <>
-            {identity.hostTicket && readySession && (
-              <HostApprovals
-                requests={hostRequests}
-                decide={readySession.decideAgent}
-              />
-            )}
-            {alert && (
-              <RoomNoticeBanner
-                notice={alert}
-                selector={target}
-                inView={agentView === noticeInAgents}
-                count={alerts.notices.length}
-                dismiss={alerts.dismiss}
-                view={showNotice}
-              />
-            )}
-          </>
-        }
-      >
-        <span
-          className={`connection-status ${state}`}
-          aria-live="polite"
-          title={liveText}
+    <InlineAgents.Provider value={controls}>
+      <div className="app live-room">
+        <RoomHeader
+          title={room?.label || "Shared session"}
+          description={room?.description}
+          notice={
+            <>
+              {identity.hostTicket && readySession && (
+                <HostApprovals
+                  requests={hostRequests}
+                  decide={readySession.decideAgent}
+                />
+              )}
+              {alert && (
+                <RoomNoticeBanner
+                  notice={alert}
+                  selector={target}
+                  inView={agentView === noticeInAgents}
+                  count={alerts.notices.length}
+                  dismiss={alerts.dismiss}
+                  view={showNotice}
+                />
+              )}
+            </>
+          }
         >
-          <i className="dot" aria-hidden="true" />
-          <span className="connection-status-text">
-            {identity.hostTicket && hostRequests && state === "live"
-              ? "Host · Live"
-              : liveText}
+          <span
+            className={`connection-status ${state}`}
+            aria-live="polite"
+            title={liveText}
+          >
+            <i className="dot" aria-hidden="true" />
+            <span className="connection-status-text">
+              {identity.hostTicket && hostRequests && state === "live"
+                ? "Host · Live"
+                : liveText}
+            </span>
           </span>
-        </span>
-        <ParticipantsMenu
-          participants={participants}
-          selfId={participant?.id}
-          onMention={mentionPerson}
-        >
-          {directory}
-          {catchUp}
-          {alertSettings}
-          {exitControl}
-        </ParticipantsMenu>
-      </RoomHeader>
-      <div className="room-body">
-        <Participants
-          participants={participants}
-          selfId={participant?.id}
-          onMention={mentionPerson}
-        >
-          {directory}
-          {catchUp}
-          {alertSettings}
-          {exitControl}
-        </Participants>
-        {agentView && collaboration && secureInvite.current && (
-          <AgentConversation
-            roomName={room?.label || "Shared session"}
-            data={collaboration}
-            invite={{
-              ...secureInvite.current,
-              ownerKey: collaboration.agentKey ?? participant?.agentKey,
-            }}
-            participantName={name}
-            briefAgent={briefAgent}
-            selected={recipient}
-            onSelect={setRecipient}
-            onAsked={(id) => attention.requested(id)}
-            session={secureSession.current}
-            stop={stopDiscussion}
-            enabled={state === "live"}
-            back={() => setShowAgents(false)}
-          />
-        )}
-        <div className="room-thread" hidden={agentView}>
-          {missed && collaboration && (
-            <CatchUpBar
-              count={missed.count}
-              open={() => {
-                setRecap(missed.since);
-                setMissed(undefined);
+          <ParticipantsMenu
+            participants={participants}
+            selfId={participant?.id}
+            onMention={mentionPerson}
+          >
+            {directory}
+            {catchUp}
+            {alertSettings}
+            {exitControl}
+          </ParticipantsMenu>
+        </RoomHeader>
+        <div className="room-body">
+          <Participants
+            participants={participants}
+            selfId={participant?.id}
+            onMention={mentionPerson}
+          >
+            {directory}
+            {catchUp}
+            {alertSettings}
+            {exitControl}
+          </Participants>
+          {agentView && collaboration && secureInvite.current && (
+            <AgentConversation
+              roomName={room?.label || "Shared session"}
+              data={collaboration}
+              invite={{
+                ...secureInvite.current,
+                ownerKey: collaboration.agentKey ?? participant?.agentKey,
               }}
-              dismiss={() => setMissed(undefined)}
+              participantName={name}
+              briefAgent={briefAgent}
+              selected={recipient}
+              onSelect={setRecipient}
+              onAsked={(id) => attention.requested(id)}
+              session={secureSession.current}
+              stop={stopDiscussion}
+              enabled={state === "live"}
+              back={() => setShowAgents(false)}
             />
           )}
-          <main
-            className="timeline"
-            aria-busy={!room}
-            ref={timeline}
-            onScroll={(event) => {
-              const element = event.currentTarget;
-              followTimeline.current = shouldFollowTimeline(element);
-            }}
-          >
-            <div className="conversation">
-              {!room && state === "reconnecting" && (
-                <p className="working" role="status">
-                  Retrying automatically. If this continues, ask the host to
-                  check that the room is still open in Paseo.
-                </p>
-              )}
-              <Timeline
-                items={items}
-                collaboration={collaboration}
-                stop={stopDiscussion}
-                questions={questions}
-                onAnswer={answer}
-                onAnswerPrompts={answerPrompts}
-                answering={answering}
-                allowCopy={!!collaboration}
-                imageCache={imageCache}
+          <div className="room-thread" hidden={agentView}>
+            {missed && collaboration && (
+              <CatchUpBar
+                count={missed.count}
+                open={() => {
+                  setRecap(missed.since);
+                  setMissed(undefined);
+                }}
+                dismiss={() => setMissed(undefined)}
               />
-              {working && (
-                <div className="working" role="status">
-                  <i className="pulse" aria-hidden="true" />
-                  Host agent is working…
-                </div>
-              )}
-            </div>
-          </main>
-          <Composer
-            sendTyping={sendTyping}
-            onSend={send}
-            mention={mention}
-            routing={
-              collaboration?.routing
-                ? {
-                    collaboration,
-                    recipients: roomRecipients(
-                      participants,
+            )}
+            <main
+              className="timeline"
+              aria-busy={!room}
+              ref={timeline}
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                followTimeline.current = shouldFollowTimeline(element);
+              }}
+            >
+              <div className="conversation">
+                {!room && state === "reconnecting" && (
+                  <p className="working" role="status">
+                    Retrying automatically. If this continues, ask the host to
+                    check that the room is still open in Paseo.
+                  </p>
+                )}
+                <Timeline
+                  items={items}
+                  collaboration={collaboration}
+                  stop={stopDiscussion}
+                  questions={questions}
+                  onAnswer={answer}
+                  onAnswerPrompts={answerPrompts}
+                  answering={answering}
+                  allowCopy={!!collaboration}
+                  imageCache={imageCache}
+                />
+                {working && (
+                  <div className="working" role="status">
+                    <i className="pulse" aria-hidden="true" />
+                    Host agent is working…
+                  </div>
+                )}
+              </div>
+            </main>
+            <Composer
+              sendTyping={sendTyping}
+              onSend={send}
+              mention={mention}
+              routing={
+                collaboration?.routing
+                  ? {
                       collaboration,
-                      participant?.id,
-                    ),
-                  }
-                : undefined
-            }
-            error={error}
-            images={Boolean(secureInvite.current) && imageSupport}
-            connected={state === "live"}
-          />
+                      recipients: roomRecipients(
+                        participants,
+                        collaboration,
+                        participant?.id,
+                      ),
+                    }
+                  : undefined
+              }
+              error={error}
+              images={Boolean(secureInvite.current) && imageSupport}
+              connected={state === "live"}
+            />
+          </div>
         </div>
+        {recap && collaboration && (
+          <CatchUpDialog
+            highlights={roomHighlights(
+              items,
+              collaboration,
+              questions,
+              recap === "recent" ? undefined : recap,
+            )}
+            missed={recap !== "recent"}
+            close={() => setRecap(undefined)}
+            jump={jumpToHighlight}
+          />
+        )}
       </div>
-      {recap && collaboration && (
-        <CatchUpDialog
-          highlights={roomHighlights(
-            items,
-            collaboration,
-            questions,
-            recap === "recent" ? undefined : recap,
-          )}
-          missed={recap !== "recent"}
-          close={() => setRecap(undefined)}
-          jump={jumpToHighlight}
-        />
-      )}
-    </div>
+    </InlineAgents.Provider>
   );
 }

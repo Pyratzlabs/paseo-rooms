@@ -266,6 +266,38 @@ The browser's **Bring my agent** link uses the single-use `agentKey` in both the
 
 On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentId}` disconnects one owned agent. `leave_room` with `{requestId}` revokes the participant identity and its agent key and disconnects all its pending and approved agents. Outstanding turns close. The initiating socket receives a response and closes. Other sockets using that identity receive `participant_left` and close. A reconnect with a retired credential receives the same terminal event. The regular room invitation remains available for an explicit new join.
 
+### Pairing a local connector in the room tab
+
+On the official site, the startup command checks the connector against the
+SHA-256 digest embedded in the web build. This detects a stale or damaged
+file. The owner still trusts the site that supplies both command and digest.
+
+The `--room` connector generates a private `prc1_` code with 32 random bytes.
+The owner pastes it into the room’s private field.
+The browser encrypts the personal agent invitation, room and owner names,
+provider and a fresh control key with AES-GCM under the code’s key. The relay
+at `/api/agent-handoff` stores the ciphertext under a SHA-256 digest for one
+pickup within 90 seconds. The connector checks the destination and provider.
+The host still controls admission. Its six-digit approval code serves a
+separate purpose and cannot unlock the connector.
+
+The browser and connector pair over `/api/agent-control` using the control
+key’s digest for routing. They authenticate opposite roles and protect each
+record with AES-GCM, two fresh connection challenges and a directional
+sequence number. The relay sees routing information, timing and sizes.
+The room host and other participants receive neither the session list nor
+private drafts through this channel. The owner’s tab keeps the control key
+in `sessionStorage` for reconnection, scoped to the room and participant.
+Keep both keys out of chat, URLs, commands and logs.
+
+The owner chooses a session from the selected provider and confirms the
+public agent name and automatic reply setting. Each picker key is local to
+that connector. The browser cannot supply a path, command or replacement
+room. Review actions must match a pending turn and its current share key.
+Sending an edited reply also requires the current draft. Everyone in the room
+can see the chosen name and released replies, which can include details from
+the selected session.
+
 ### Optional room agents
 
 A room can admit a separate encrypted connection from a teammate’s Paseo

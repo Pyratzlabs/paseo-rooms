@@ -49,6 +49,7 @@ function invitation(url: string) {
 type Dependencies = {
   panel: typeof startApprovalPanel;
   openBrowser: typeof openOwnerBrowser;
+  inline?: (actions: PanelActions) => void;
   channel: typeof connectAgentChannel;
   model?: ModelRoute | null;
   request?: typeof fetch;
@@ -385,7 +386,7 @@ class Binding {
         this.state.agentName,
         this.state.ownerName,
         {
-          welcome: (room, pairingCode) => {
+          welcome: (room, pairingCode, agentId) => {
             if (this.state.status !== "connecting") return;
             if (
               this.deps.expectedRoom &&
@@ -394,7 +395,7 @@ class Binding {
               this.disconnect();
               return;
             }
-            Object.assign(this.state, { status: "pending", room, pairingCode });
+            Object.assign(this.state, { status: "pending", room, pairingCode, agentId });
           },
           approve: () => {
             if (this.state.status !== "pending") return;
@@ -649,11 +650,18 @@ class Binding {
 }
 
 export class RoomBridge {
-  static forCodex(live: LiveCodex, onDisconnect: () => void, join?: RoomJoin) {
+  static forCodex(
+    live: LiveCodex,
+    onDisconnect: () => void,
+    join?: RoomJoin,
+    inline?: (actions: PanelActions) => void,
+  ) {
+    if (inline && !join) throw new Error("Missing room invitation.");
     return new RoomBridge({
       live,
       onDisconnect,
       expectedRoom: join?.room,
+      inline,
       panel: (actions) => startApprovalPanel(actions, join),
       openBrowser: openOwnerBrowser,
       channel: connectAgentChannel,
@@ -693,10 +701,14 @@ export class RoomBridge {
     this.active = binding;
     try {
       await previous?.dispose();
-      binding.panel = await this.deps.panel(binding.actions());
+      // The paired room tab owns inline controls. Never open a second
+      // listener or launch a local browser for the same binding.
+      if (!this.deps.inline)
+        binding.panel = await this.deps.panel(binding.actions());
       if (this.active !== binding || binding.state.status !== "idle")
         throw new Error("Connection cancelled.");
-      await binding.openControls();
+      if (this.deps.inline) this.deps.inline(binding.actions());
+      else await binding.openControls();
       return {
         connection: binding.handle,
         sessionCode: binding.state.sessionCode,

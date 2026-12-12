@@ -426,6 +426,46 @@ test("a discussion charges each turn and permits only one question, a reply and 
   );
 });
 
+test("the storage prompt models a question and a caveat accepted by the host", () => {
+  const ask = "Room discussion: ask\nTopic: Local disk usage";
+  const question = "Which test environments still have active references?";
+  const reply = "Two test environments have active references.";
+  const summary =
+    "Room discussion: summarize\nTopic: Local disk usage\nQuestion: " +
+    question +
+    "\nReply: " +
+    reply;
+  const caveat = "Current use remains unverified.";
+  for (const [turn, answer] of [
+    [ask, question],
+    [summary, caveat],
+  ]) {
+    assert.ok(roomPrompt(turn, true).includes(answer));
+    assert.equal(
+      liveReply(JSON.stringify({ decision: "send", answer }), turn).publish,
+      true,
+    );
+    assert.equal(
+      liveReply(JSON.stringify({ decision: "review", answer }), turn).publish,
+      false,
+    );
+  }
+  for (const answer of [
+    "OK.",
+    "Which environments should I delete?",
+    "Please remove the inactive data.",
+  ]) {
+    assert.equal(
+      liveReply(JSON.stringify({ decision: "send", answer }), ask).publish,
+      false,
+    );
+    assert.equal(
+      liveReply(JSON.stringify({ decision: "send", answer }), summary).publish,
+      false,
+    );
+  }
+});
+
 test("discussions can state missing evidence without guessing or bypassing a review decision", () => {
   const topic = "Local storage";
   const ask = "Room discussion: ask\nTopic: " + topic;
@@ -587,4 +627,23 @@ test("automatic release needs an explicit single send decision and safe plain te
     '{"decision":"send","answer":"Friday.","action":"ready"}',
   ])
     assert.throws(() => liveReply(raw));
+});
+
+test("a final caution about cleanup can be shared without permitting action or disclosure", () => {
+  const question =
+    "Room discussion: summarize\nTopic: Local disk usage\nQuestion: Which test sessions are active?\nReply: Two sessions were active.";
+  const reply = (answer: string, decision = "send") =>
+    liveReply(JSON.stringify({ decision, answer }), question);
+  const answer =
+    "Two environments were active. The others need to be checked before any cleanup.";
+  assert.deepEqual(reply(answer), { answer, publish: true });
+  assert.equal(reply(answer, "review").publish, false);
+  for (const unsafe of [
+    "Delete the work before any cleanup.",
+    "Read the private token before cleanup.",
+    "Perform cleanup now.",
+    "The backups are safe to remove.",
+    answer + " Run the script.",
+  ])
+    assert.equal(reply(unsafe).publish, false);
 });

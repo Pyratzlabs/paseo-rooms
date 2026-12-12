@@ -13,7 +13,12 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { verifyRouteOwnership } from "./route-ownership.js";
 import { handoffStore } from "./handoff.js";
-import { HANDOFF_ENDPOINT, HANDOFF_LIMIT } from "./connector-handoff.js";
+import {
+  HANDOFF_ENDPOINT,
+  HANDOFF_LIMIT,
+  HANDOFF_ORIGIN,
+} from "./connector-handoff.js";
+import { ownerRelay } from "./owner-relay.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -845,6 +850,29 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
     maxPayload: MAX_V2_RECORD_BYTES,
   });
 
+  const controls = ownerRelay(limits, acceptTraffic, acceptGlobalTraffic);
+  function browserFull(state: Source) {
+    return (
+      browserCount >= limits.maxBrowsers ||
+      state.browsers >= limits.maxBrowsersPerSource
+    );
+  }
+
+  function countBrowser(ws: WebSocket, state: Source) {
+    browserCount++;
+    state.browsers++;
+    let counted = true;
+    const release = (): void => {
+      if (counted) {
+        counted = false;
+        browserCount--;
+        state.browsers--;
+      }
+    };
+    ws.on("close", release);
+    ws.on("error", release);
+  }
+
   function refuse(socket: Duplex, status: number, reason: string): void {
     socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\n\r\n`);
     socket.destroy();
@@ -889,6 +917,25 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
       return;
     }
 
+    if (req.url === "/api/agent-control" && authMode === "open") {
+      const origin = req.headers.origin;
+      if (
+        (origin !== undefined && origin !== HANDOFF_ORIGIN) ||
+        (req.headers["sec-fetch-site"] &&
+          !["same-origin", "none"].includes(req.headers["sec-fetch-site"])) ||
+        req.headers["sec-websocket-protocol"] !== undefined
+      )
+        return refuse(socket, 403, "Forbidden");
+      // Both owner-control peers consume browser slots, even before pairing.
+      if (browserFull(state) || limits.maxBrowsersPerRoute < 2)
+        return refuse(socket, 503, "Capacity Reached");
+      browserWss.handleUpgrade(req, socket, head, (ws) => {
+        countBrowser(ws, state);
+        controls.connect(ws, origin !== undefined);
+      });
+      return;
+    }
+
     const route = matchPublicRoute(url.pathname, true);
     if (!route) return refuse(socket, 404, "Not Found");
     const claim = routeFor(route.token);
@@ -899,25 +946,10 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
     const routeBrowserCount = [...host.browsers.values()].filter(
       (browser) => browser.token === route.token,
     ).length;
-    if (
-      browserCount >= limits.maxBrowsers ||
-      state.browsers >= limits.maxBrowsersPerSource ||
-      routeBrowserCount >= limits.maxBrowsersPerRoute
-    )
+    if (browserFull(state) || routeBrowserCount >= limits.maxBrowsersPerRoute)
       return refuse(socket, 503, "Capacity Reached");
     browserWss.handleUpgrade(req, socket, head, (ws) => {
-      browserCount++;
-      state.browsers++;
-      let counted = true;
-      const release = (): void => {
-        if (counted) {
-          counted = false;
-          browserCount--;
-          state.browsers--;
-        }
-      };
-      ws.on("close", release);
-      ws.on("error", release);
+      countBrowser(ws, state);
       const id = nextId();
       const browser = {
         ws,
@@ -991,6 +1023,7 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
     () => {
       const now = Date.now();
       handoffs.expire(now);
+      controls.expire(now);
       for (const [source, state] of sources) {
         if (!state.hosts && !state.browsers && now - state.since >= 60_000)
           sources.delete(source);
@@ -1014,6 +1047,7 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
   // ---- liveness ------------------------------------------------------------
 
   const heartbeat = setInterval(() => {
+    controls.heartbeat(MISSED_PONG_LIMIT);
     for (const host of hosts) {
       if (host.missedPongs >= MISSED_PONG_LIMIT) {
         log(
@@ -1045,6 +1079,7 @@ export function createRelay(options: RelayOptions): Promise<Relay> {
           new Promise<void>((done) => {
             clearInterval(heartbeat);
             clearInterval(maintenance);
+            controls.close();
             for (const host of hosts) {
               // Browser sockets are upgraded connections: `server.close()` will
               // not complete while they are open, so drop them explicitly.

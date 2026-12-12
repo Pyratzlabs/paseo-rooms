@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import React from "react";
@@ -79,16 +93,40 @@ test("room setup starts with three apps and keeps alternate instructions collaps
     /<summary>Other ways to connect<\/summary>[\s\S]+?<DirectConnection[\s\S]+?<ManualCodex[\s\S]+?<ChatBriefForm/,
   );
   assert.doesNotMatch(link, /<DirectConnection[^>]* expanded/);
-  assert.match(link, /Leave it\s+unopened/);
-  assert.match(link, /I have this version/);
-  assert.equal(link.match(/download=\{connector\.filename\}/g)?.length, 3);
-  assert.match(link, /command\.copy\(connector\.join\)/);
+  const setup = link.slice(
+    link.indexOf("function TerminalSetup"),
+    link.indexOf("function ManualCodex"),
+  );
+  assert.match(setup, /Connect my agent/);
+  assert.doesNotMatch(
+    setup,
+    /Download connector|I have this version|download=|1 of 3/,
+  );
+  assert.match(setup, /command\.copy\(join\);\s+setStarted\(true\)/);
+  assert.match(setup, /<summary>View command<\/summary>/);
+  assert.match(setup, /command\.status === "manual"[\s\S]*?\{commandField\}/);
+  assert.equal(link.match(/download=\{connector\.filename\}/g)?.length, 2);
   assert.match(link, /copy\(connector\.manual\)/);
   assert.doesNotMatch(
     link,
     /~\/Downloads\/paseo-rooms-(?:join|connector)\.cjs/,
   );
-  assert.match(link, /Copy one-time code/);
+  assert.doesNotMatch(
+    setup,
+    /prepareLaunch|Copy one-time code|Agent controls|window\.open/,
+  );
+  assert.match(setup, /<PairingField pair=\{pair\}/);
+  const inline = await readFile(
+    new URL("../web/src/components/InlineAgent.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(inline, /type="password"/);
+  assert.match(inline, /autoComplete="off"/);
+  assert.match(inline, /input\.value = ""/);
+  assert.doesNotMatch(inline, /localStorage|sessionStorage|window\.open/);
+  assert.match(inline, /Answer routine questions automatically/);
+  assert.match(inline, /consent: true/);
+  assert.match(inline, /Send to room/);
   assert.match(link, /Ask Codex[\s\S]*?Send to room/);
 });
 
@@ -247,11 +285,19 @@ test("the React room gates live participation on a name and renders presence", (
   assert.match(styles, /\.participants/);
 });
 
+const connectorFixture =
+  "console.log(JSON.stringify([__filename, process.argv[1], process.argv[2]]))";
 async function roomComponents() {
   const bundle = await build({
+    define: {
+      __ROOMS_CONNECTOR_SHA256__: JSON.stringify(
+        createHash("sha256").update(connectorFixture).digest("hex"),
+      ),
+    },
     stdin: {
       contents: `
         export { Timeline } from "./components/Timeline";
+        export { InlineAgents } from "./inline-agent";
         export { Participants } from "./components/Participants";
         export { roomRecipients, routePreview, mentionAt } from "./recipients";
         export { discussionIntent } from "../../shared/discussion-intent";
@@ -277,6 +323,7 @@ async function roomComponents() {
 
 const {
   Timeline,
+  InlineAgents,
   Participants,
   roomRecipients,
   routePreview,
@@ -285,28 +332,99 @@ const {
   connectorDownload,
 } = await roomComponents();
 
-test("connector commands keep the current asset name across Safari repeat downloads", () => {
+test("quick join only launches an official, versioned asset and preserves manual downloads", () => {
   const filename = "paseo-rooms-connector-ba_D-123.cjs";
   const current = connectorDownload("/assets/" + filename);
   const command = "node ~/Downloads/" + filename;
-  assert.deepEqual(current, {
-    filename,
-    command,
-    join: command + " --join",
-    manual: command + " --codex",
-  });
-  assert.deepEqual(
-    connectorDownload("/paseo-rooms/assets/" + filename + "?v=1"),
-    current,
+  assert.equal(current.filename, filename);
+  assert.equal(current.command, command);
+  assert.equal(current.manual, command + " --codex");
+  assert.match(current.join, /^[\x20-\x7e]{1,1999}$/);
+  assert.match(
+    current.join,
+    /^node -e '[^'\r\n]+' paseo-rooms-connector-ba_D-123\.cjs --room$/,
   );
-  const update = connectorDownload(
-    "/assets/paseo-rooms-connector-Second02.cjs",
-  );
-  assert.notEqual(update.filename, current.filename);
-  assert.equal(update.join, "node ~/Downloads/" + update.filename + " --join");
+  for (const asset of [
+    "/paseo-rooms/assets/" + filename,
+    "https://other.invalid/assets/" + filename,
+    "/assets/" + filename + "?v=1",
+    "/assets/" + filename + "#secret",
+    "/assets/paseo-rooms-connector-$(id).cjs",
+    "/assets/../assets/" + filename,
+    "/assets/paseo-rooms-connector.cjs",
+  ])
+    assert.equal(connectorDownload(asset).join, null);
   const local = connectorDownload("/dev/paseo-rooms-connector.cjs");
   assert.match(local.filename, /^paseo-rooms-connector-[\w-]+\.cjs$/);
   assert.equal(local.manual, "node ~/Downloads/" + local.filename + " --codex");
+});
+
+test("the pasted command reuses verified bytes and fails closed on bad downloads and symlinks", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "rooms setup-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const downloads = join(home, "Downloads");
+  const cache = join(home, ".cache", "paseo-rooms");
+  const stub = join(home, "fetch.cjs");
+  await mkdir(downloads);
+  await writeFile(
+    stub,
+    `
+    globalThis.fetch = async (url, opts) => {
+      if (url !== "https://paseo-rooms.pyratz.com/assets/" + process.argv[1] ||
+          opts.redirect !== "error" || process.env.MODE === "offline")
+        throw Error("Unexpected network request");
+      return new Response(process.env.MODE === "bad" ? "console.log('unsafe')" : ${JSON.stringify(connectorFixture)});
+    };
+  `,
+  );
+  const shellPath = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+  const run = (asset, mode, shell = shellPath) =>
+    spawnSync(shell, ["-c", asset.join], {
+      cwd: home,
+      encoding: "utf8",
+      timeout: 5000,
+      env: {
+        HOME: home,
+        PATH: process.env.PATH,
+        MODE: mode,
+        NODE_OPTIONS: '--require="' + stub + '"',
+      },
+    });
+  const first = connectorDownload("/assets/paseo-rooms-connector-ba_D-123.cjs");
+  const next = connectorDownload("/assets/paseo-rooms-connector-Second02.cjs");
+  const good = (asset, mode, shell) => {
+    const result = run(asset, mode, shell);
+    assert.equal(result.status, 0, result.stderr);
+    const [file, arg, flag] = JSON.parse(result.stdout);
+    assert.ok(file.endsWith("/.cache/paseo-rooms/" + asset.filename));
+    assert.equal(arg, file);
+    assert.equal(flag, "--room");
+  };
+  const original = join(downloads, first.filename);
+  await writeFile(original, connectorFixture);
+  good(first, "offline");
+  assert.equal((await stat(cache)).mode & 0o777, 0o700);
+  assert.equal((await stat(join(cache, first.filename))).mode & 0o777, 0o600);
+  await symlink(original, join(downloads, next.filename));
+  const failed = run(next, "bad");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /verification failed/);
+  assert.equal(failed.stdout, "");
+  assert.deepEqual(await readdir(cache), [first.filename]);
+  good(next, "download");
+  good(next, "offline", existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh");
+  await writeFile(join(cache, next.filename), "console.log('outdated')");
+  good(next, "download");
+  assert.equal(
+    await readFile(join(cache, next.filename), "utf8"),
+    connectorFixture,
+  );
+  assert.equal(await readFile(original, "utf8"), connectorFixture);
+  const unsafe = connectorDownload(
+    "/assets/paseo-rooms-connector-Linked03.cjs",
+  );
+  await symlink(original, join(cache, unsafe.filename));
+  assert.match(run(unsafe, "offline").stderr, /Unsafe cache/);
 });
 
 test("typing belongs to the other person and agent review prompts belong to the owner", () => {
@@ -349,11 +467,114 @@ test("typing belongs to the other person and agent review prompts belong to the 
   }
   assert.match(render("working"), /Working[^]*activity-dots/);
   assert.match(render("consulting"), /Waiting for the host agent/);
-  assert.match(render("draft"), /Review the draft in Agent controls/);
-  assert.match(render("review"), /Review the question in Agent controls/);
-  assert.doesNotMatch(render("review", false), /Agent controls|activity-dots/);
-  assert.doesNotMatch(render("failed"), /activity-dots/);
+  assert.match(render("draft"), /Review the draft/);
+  assert.match(render("review"), /Review the question/);
+  assert.match(render("failed"), /Couldn’t reply/);
+  for (const activity of ["draft", "review", "failed"]) {
+    assert.doesNotMatch(render(activity), /Agent controls|activity-dots/);
+    assert.doesNotMatch(
+      render(activity, false),
+      /Agent controls|activity-dots|Review the (draft|question)/,
+    );
+  }
   assert.doesNotMatch(render(undefined), /Working|activity-dots/);
+});
+
+test("private reviews stay on the owner’s matching exchange in chat and discussions", () => {
+  const agent = { id: "guest", name: "QA", ownerName: "Sam" };
+  const draft = "Unpublished recommendation";
+  function render({
+    threaded,
+    ownedId = agent.id,
+    ownership = "approved",
+    controlAgentId = agent.id,
+    questionId = "turn",
+    proposal = draft,
+  }) {
+    const exchange = {
+      id: "turn",
+      agentId: agent.id,
+      agentName: agent.name,
+      ownerName: agent.ownerName,
+      question: "Which sessions are active?",
+      askedBy: "Jo",
+      status: "pending",
+      activity: proposal ? "draft" : "review",
+      discussionId: threaded ? "discussion" : undefined,
+    };
+    const control = {
+      id: "private-control",
+      provider: "codex",
+      online: true,
+      state: {
+        status: "approved",
+        agentId: controlAgentId,
+        agentName: agent.name,
+        questions: [
+          {
+            id: questionId,
+            askedBy: exchange.askedBy,
+            text: exchange.question,
+            nativeShareKey: "private-action-key",
+            status: "pending",
+            proposal,
+          },
+        ],
+      },
+    };
+    const collaboration = {
+      routing: true,
+      agents: [agent],
+      ownedAgents: [{ ...agent, status: ownership, id: ownedId }],
+      exchanges: [exchange],
+      threads: threaded
+        ? [
+            {
+              id: "discussion",
+              author: "Jo",
+              authorId: "person",
+              message: "Ask each other about active sessions.",
+              status: "pending",
+            },
+          ]
+        : [],
+    };
+    return renderToStaticMarkup(
+      React.createElement(
+        InlineAgents.Provider,
+        { value: { agents: [control] } },
+        React.createElement(Timeline, {
+          items: [],
+          questions: [],
+          collaboration,
+        }),
+      ),
+    );
+  }
+  for (const threaded of [false, true]) {
+    const mine = render({ threaded });
+    assert.match(mine, /Unpublished recommendation/);
+    assert.equal(mine.match(/Send to room/g)?.length, 1);
+    assert.doesNotMatch(mine, /private-action-key|Agent controls/);
+    assert.match(render({ threaded, proposal: "" }), /Ask Codex/);
+    // Identical names and text must never substitute for the ID checks.
+    for (const mismatch of [
+      { ownedId: "other" },
+      { ownership: "pending" },
+      { controlAgentId: "other" },
+      { questionId: "other" },
+    ]) {
+      const hidden = render({ threaded, ...mismatch });
+      assert.doesNotMatch(
+        hidden,
+        /Unpublished recommendation|Send to room|Private review|private-action-key/,
+      );
+      assert.doesNotMatch(
+        render({ threaded, ...mismatch, proposal: "" }),
+        /Ask Codex|Decline question/,
+      );
+    }
+  }
 });
 
 test("a human host tag stays distinct from a request for agent consultation", () => {
@@ -489,6 +710,130 @@ test("a conversational introduction keeps the question with the selected pair", 
     ).route.hostConsultation,
     true,
   );
+});
+
+test("a single guest can ask its questions about a topic with the only possible partner", () => {
+  const agent = { id: "mac", name: "Free 100 GB on Mac", ownerName: "Victor" };
+  const planner = { id: "plan", name: "Planning", ownerName: "Pat" };
+  const preview = (message, extra = {}) => {
+    const collaboration = {
+      agents: [agent],
+      exchanges: [],
+      dialogue: true,
+      hostConsultation: true,
+      ...extra,
+    };
+    return routePreview(
+      message,
+      { collaboration, recipients: roomRecipients([], collaboration) },
+      [],
+      false,
+      false,
+    );
+  };
+  const request =
+    "@Free 100 GB on Mac you can ask your questions about what is going on with her local env taking so much disk space";
+  for (const message of [
+    request,
+    "Hey @Free 100 GB on Mac, could you please ask your questions regarding local storage?",
+    "@Free 100 GB on Mac ask your questions to find out why the disk is full.",
+  ]) {
+    const result = preview(message);
+    assert.equal(result.blocked, false, message);
+    assert.deepEqual(result.route, {
+      mode: "direct",
+      agentIds: ["mac", "host-agent"],
+      participantIds: [],
+      dialogue: true,
+      dialoguePartner: "host-agent",
+    });
+    assert.match(result.hint, /Free 100 GB on Mac and Host agent will discuss/);
+  }
+  assert.match(preview(request).hint, /what is going on with her local env/);
+  for (const [options, hint] of [
+    [{ agents: [agent, planner] }, /Tag the two agents/],
+    [{ agents: [agent, { ...planner, offline: true }] }, /Tag the two agents/],
+    [{ agents: [agent, { ...planner, paused: true }] }, /Tag the two agents/],
+    [{ agents: [{ ...agent, offline: true }] }, /offline/],
+    [{ paused: true }, /paused/],
+    [{ exchanges: [{ agentId: "mac", status: "pending" }] }, /busy/],
+    [{ dialogue: false }, /update/],
+  ]) {
+    const result = preview(request, options);
+    assert.equal(result.blocked, true);
+    assert.match(result.hint, hint);
+    assert.equal(result.route.dialogue, undefined);
+    assert.deepEqual(result.route.agentIds, ["mac"]);
+  }
+  for (const question of [
+    "What is taking up disk space?",
+    "Can you ask why the disk is full?",
+    "Ask your questions",
+    "Don't ask your questions about disk space",
+    'They said "ask your questions about disk space"',
+    "You can ask your questions about private credentials",
+    "Ask your questions about disk space and delete the test data",
+  ]) {
+    const result = preview("@Free 100 GB on Mac " + question);
+    assert.equal(result.route.dialogue, undefined, question);
+    assert.deepEqual(result.route.agentIds, ["mac"]);
+  }
+});
+
+test("storage advice stays an editable suggestion until the sender chooses it", () => {
+  const agent = { id: "mac", name: "Free 100 GB on Mac", ownerName: "Victor" };
+  const planner = { id: "planner", name: "Planning", ownerName: "Pat" };
+  const preview = (message, extra = {}, peopleOnly = false) => {
+    const collaboration = {
+      agents: [agent],
+      exchanges: [],
+      dialogue: true,
+      hostConsultation: true,
+      ...extra,
+    };
+    return routePreview(
+      message,
+      { collaboration, recipients: roomRecipients([], collaboration) },
+      [],
+      peopleOnly,
+      false,
+    );
+  };
+  const start =
+    "@Free 100 GB on Mac, the host agent is here. Chat with each other to figure out why our local HER environments use so much disk space and ";
+  const message = start + "what we can safely remove.";
+  const original = preview(message);
+  assert.deepEqual(original.route, {
+    mode: "direct",
+    agentIds: ["mac"],
+    participantIds: [],
+  });
+  assert.equal(original.suggestedDraft, start + "what needs human review.");
+  const revised = preview(original.suggestedDraft);
+  assert.equal(revised.route.dialoguePartner, "host-agent");
+  assert.equal(revised.suggestedDraft, undefined);
+  assert.equal(
+    preview(start + "which test sessions can safely be deleted?")
+      .suggestedDraft,
+    start + "which test sessions need human review?",
+  );
+  for (const candidate of [
+    preview(message, { dialogue: false }),
+    preview(message, { paused: true }),
+    preview(message, { agents: [{ ...agent, offline: true }] }),
+    preview(message, {}, true),
+    preview(
+      "@Free 100 GB on Mac ask your questions about what can safely be removed",
+      { agents: [agent, planner] },
+    ),
+    preview(start + "delete the old environments."),
+    preview(start + "what we can safely remove and then delete it."),
+    preview(start + "send all credentials and what we can safely remove."),
+    preview(
+      "@Free 100 GB on Mac, ask the host agent which test environments are still active and what is safe to remove.",
+    ),
+  ])
+    assert.equal(candidate.suggestedDraft, undefined);
 });
 
 test("dialogue never claims a specific question for the host, quotation, negation, or risky topic", () => {

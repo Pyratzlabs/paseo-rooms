@@ -1,4 +1,5 @@
 import { useEffect, useState, type ChangeEvent } from "react";
+import { ExchangeReview } from "./InlineAgent";
 import { Markdown } from "./Markdown";
 import type { RoomQuestion, RoomQuestionAnswer } from "../api";
 import { visibleHostText, withThreads, type DisplayItem } from "../timeline";
@@ -386,6 +387,14 @@ function DiscussionReply({
           </button>
         </div>
       )}
+      {pending &&
+        waiting.map((x) => (
+          <ExchangeReview
+            key={x.id}
+            exchange={x}
+            collaboration={collaboration}
+          />
+        ))}
       {pending && failed && (
         <p role="alert">Couldn’t stop the discussion. Try again.</p>
       )}

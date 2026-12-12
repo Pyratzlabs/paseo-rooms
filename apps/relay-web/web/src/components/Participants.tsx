@@ -50,21 +50,15 @@ export function AgentActivity({
         <ActivityLabel attention>
           {exchange.activity === "draft"
             ? inChat
-              ? "Review the draft in Agent controls"
+              ? "Review the draft"
               : "Draft ready"
             : inChat
-              ? "Review the question in Agent controls"
+              ? "Review the question"
               : "Needs your review"}
         </ActivityLabel>
       );
     case "failed":
-      return (
-        <ActivityLabel attention={owned}>
-          {owned && inChat
-            ? "Couldn’t reply. Check Agent controls."
-            : "Couldn’t reply"}
-        </ActivityLabel>
-      );
+      return <ActivityLabel attention={owned}>Couldn’t reply</ActivityLabel>;
     default:
       return <ActivityLabel>Waiting for a reply</ActivityLabel>;
   }

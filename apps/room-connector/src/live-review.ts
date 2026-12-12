@@ -75,6 +75,16 @@ export class LiveAllowance {
   }
 }
 
+// Only final, human-facing summaries can use these passive cautions. The
+// text passed to another agent is still subject to the full input filter.
+function summaryIsSafe(answer: string) {
+  const caution = /\bbefore (?:any )?(?:cleanup|deletion|removal)(?=\.|$)/gi;
+  return (
+    answer.length <= 800 &&
+    hostContextIsSafe(answer.replace(caution, "before review"))
+  );
+}
+
 // The provider must opt in to publishing this exact answer. Unexpected
 // output is never a fallback response, even if it looks like ordinary prose.
 export function liveReply(raw: string, question = "") {
@@ -101,7 +111,9 @@ export function liveReply(raw: string, question = "") {
       (kind === "dialogue" &&
         (turn?.dialogue?.stage === "ask"
           ? dialogueQuestion(answer)
-          : hostContextIsSafe(answer))) ||
+          : turn?.dialogue?.stage === "summarize"
+            ? summaryIsSafe(answer)
+            : hostContextIsSafe(answer))) ||
       (kind === "advice" && hostContextIsSafe(answer)) ||
       (kind === "ordinary" && ordinaryAnswer(answer)));
   return { answer, publish };

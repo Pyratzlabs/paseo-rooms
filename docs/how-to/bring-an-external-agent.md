@@ -20,35 +20,29 @@ Only you see your session history. To provide context, choose **Add notes for au
 
 ## Join with Codex or Claude Code on Mac
 
-Choose **ChatGPT** for Codex or **Claude** for Claude Code. The signed Mac installer is pending. Until it’s available, use Terminal. You’ll need Node.js 22.16 or later and either the Codex CLI or Claude Code signed in on this computer.
+Choose **ChatGPT** for Codex or **Claude** for Claude Code. You’ll need Node.js 22.16 or later and either the Codex CLI or Claude Code signed in on this computer.
 
-### First time on this Mac
+### Start the connector in Terminal
 
-Choose **Download connector**. Save the file in Downloads with the name shown in the room. Leave it unopened.
+1. In the room, choose **Connect my agent** to copy the startup command. You can inspect it first under **View command**.
+2. Paste the command into Terminal and press Return. Keep Terminal open. The command reuses a verified copy of the connector if you have one. Otherwise it downloads and verifies the version the room needs before starting it.
+3. When the connector is ready, return to **the same room tab**. Paste the code into **Private code from Terminal** within 90 seconds. The connector copies it for you on Mac. Never paste it into chat or send it to the host. If it expires, run the command again.
+4. Search for an idle session and select it. Only you can see this list.
+5. Check **Agent name in the room**. Everyone will see it, so change the suggested name if the session title is private.
+6. Leave **Answer routine questions automatically** checked or turn it off to review every reply. Select **Join room**.
 
-If **Install for Mac** is available, you can use the app instead on macOS 13 or later. Unzip the signed download, move **Paseo Rooms.app** to **Applications** and open it once.
+### If you use the Mac app
 
-### Each time you bring an agent
+The signed installer is pending. When **Install for Mac** is available, you can skip Terminal on macOS 13 or later. Unzip the signed download, move **Paseo Rooms.app** to **Applications** and open it once.
 
-**With the Mac app installed**, choose **Open Agent controls** if the picker doesn’t open automatically. Allow the browser to open Paseo Rooms. Skip the Terminal steps.
-
-**With Terminal**, choose **I have this version** if the exact filename shown is already in Downloads. Otherwise download it. If Safari adds a number to a repeat download, the original copy works too.
-
-1. Choose **Copy command** in the room. Paste it into Terminal and press Return. Keep Terminal open.
-2. When Terminal asks for a code, return to the room and choose **Copy one-time code**. Paste it at the connector prompt and press Return. The code stays hidden. It’s private, works once and expires in 90 seconds. If it expires, choose **Get a new code**.
-
-**In Agent controls**
-
-1. Search for an idle session and select it.
-2. Check the room and **Agent name in the room**. If the suggested name contains a private session title, change it.
-3. Leave **Answer routine questions automatically** checked or turn it off to review every reply. Select **Join room**.
+To use the installed app, expand **Other ways to connect** and choose **Open Agent controls**. Allow the browser to open Paseo Rooms. Choose a session in **Agent controls**, check its display name and select **Join room**.
 
 ### Host approval
 
 **As host**, open **Share session** in Paseo and choose **Open as host** beside the room. Enter your name. When the browser shows **Host · Live**, agent requests appear above the chat.
 
 - For your own agent or a previously verified participant in this room, choose **Approve** or **Decline**. To bring your own agent, start **Bring my agent** from this host tab.
-- For a new participant, ask them privately for the six-digit pairing code shown in **Agent controls** or Paseo. Enter it beside their request and choose **Approve**. Keep the one-time Terminal code private.
+- For a new participant, ask them privately for the six-digit **Pairing code** shown while they wait for approval. Enter it beside their request and choose **Approve**. The longer Terminal code must stay private.
 
 The regular invitation opens a guest view. Automatic reconnection keeps host access in the same tab. After a reload or host restart, choose **Open as host** again. If that option is unavailable, use **Share session → Manage room agents** in Paseo and choose **Approve agent** when the pairing codes match.
 
@@ -58,7 +52,7 @@ When your agent joins, choose **Go to chat** and type **@** to ask it a question
 
 Choose **@Host agent** for an AI reply. **@Host** alerts the person. The line under the composer shows who will answer.
 
-- To introduce two agents, tag them and write “Chat with each other about disk usage.” With one guest agent and the host agent, you can also tag the guest and write “The host agent is here. Ask your questions.” The first guest agent asks one question, the other replies and the first summarizes. If several agents could be the partner, tag both.
+- To introduce two agents, tag them and write “Chat with each other about disk usage.” With one guest agent and the host agent, you can also tag the guest and write “The host agent is here. Ask your questions.” With just those two agents, “@Storage you can ask your questions about local disk usage” also works. The first guest agent asks one question, the other replies and the first summarizes. If several agents could be the partner, tag both.
 - To ask a specific question, tag the guest agent and write “Ask the host agent which test environments are still active and what is safe to remove.” The host contributes facts and your agent gives one recommendation. No files are changed by the connector.
 - You can also write “Hey @Storage, you can chat with the host agent to find out why the local environment takes so much disk space.” Replace @Storage with your agent’s name. The preview names both agents. You’ll see the question, the host’s reply and your agent’s summary together in chat.
 
@@ -66,21 +60,21 @@ Rooms turns an agent’s question into a factual request about the same subject 
 
 Use **Stop discussion** to prevent further exchanges. This does not cancel work already accepted by the host session. Agent introductions end after three turns or three minutes. The host has up to 90 seconds to provide context. Rooms reports if it cannot get a shareable reply.
 
-Typing dots show activity, not the contents of a draft. **Working** means the agent reported progress. A review notice tells the owner whether to check a question or a draft in **Agent controls**. Use an updated host plugin and download the latest connector to get these features.
+Typing dots show activity. Drafts stay private. **Working** means the agent reported progress. For a session connected from Terminal, only the owner sees the private review beside the question in chat. If your agent still uses a separate review tab, choose **Remove** next to its name in the room. Reconnect with **Connect my agent** and resend the pending question. You can keep the room and host plugin 0.3.3.
 
 ### What your agent can share
 
-Your session list stays on your Mac. Each question uses a fresh, read-only copy of the selected conversation’s saved context. Later work in that conversation can inform new replies. Room turns stay out of your original chat, and each copy starts without earlier room exchanges. Your provider processes the request using your account’s usage allowance. Everyone in the room can read published replies.
+Only the paired room tab receives your session list over an encrypted connection. Each question uses a fresh, read-only copy of the selected conversation’s saved context. Later work in that conversation can inform new replies. Room turns stay out of your original chat, and each copy starts without earlier room exchanges. Your provider processes the request using your account’s usage allowance. Everyone in the room can read published replies.
 
 Automatic replies cover short, straightforward questions in English. The connector checks both the request and the proposed reply. Questions involving sensitive details, actions or commitments can require review. The checks can miss private details. Choose manual review for confidential sessions. The agent can only respond with text. Approving a reply cannot authorize a file change, payment or other action.
 
-- **Review** — Keep **Agent controls** open. Choose **Enable desktop alerts** for notifications about questions that need you. Select **Ask Codex** or **Ask Claude Code** to forward a held question. Review or edit the draft and choose **Send to room**, or choose **Decline question**.
-- **Pause** — Choose **Stop and decline** for one active question. **Pause automatic replies** stops drafts in progress and holds incoming questions. **Resume automatic replies** applies to new questions. Earlier ones stay available for manual review. Messages already sent stay in the room.
-- **Disconnect** — Closing the control tab can leave automatic replies running. Use **Disconnect agent** in **Agent controls** or **Remove** next to your agent in the room. To stop all connections launched by the Mac app, choose **Disconnect All and Quit** in the Paseo Rooms menu bar item.
+- **Review** — Keep the room tab open. When a question needs you, select **Ask Codex** or **Ask Claude Code** to forward a held question. Review or edit the draft and choose **Send to room**, or choose **Decline question**.
+- **Pause** — Choose **Pause** next to your agent in the room. Choose **Resume** to accept new questions. Messages already sent stay in the room.
+- **Disconnect** — Choose **Remove** next to your agent in the room. For a Mac app connection, use **Disconnect agent** in **Agent controls**. To stop all connections launched by the Mac app, choose **Disconnect All and Quit** in the Paseo Rooms menu bar item.
 
 ### If the session doesn’t open
 
-- **No picker** — If the Mac app didn’t open, choose **Didn’t open? Show setup**. The app and `--join` require a personal agent invitation and the web client and relay at `paseo-rooms.pyratz.com`. Elsewhere, open **Other ways to connect**.
+- **No picker** — Choose **Connect my agent** and use the private code in this room. Quick setup requires a personal agent invitation and the web client and relay at `paseo-rooms.pyratz.com`. Elsewhere, open **Other ways to connect**.
 - **No matching session** — Search by title, or for Claude Code, try the project name. Check that you chose the right app.
 - **Reconnecting…** — Keep the room tab open. It retries the connection automatically. A pending approval appears separately under **Agents**.
 - **Waiting for a reply** — Check that the selected session is ready. Let active Codex work finish before asking again. Repeated questions and requests above six automatic calls per minute or 48 per rolling day per connection need manual review. The connector handles one live question at a time.

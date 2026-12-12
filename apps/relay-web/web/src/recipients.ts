@@ -10,7 +10,10 @@ import {
 } from "../../shared/room-routing.js";
 import type { RoomParticipant } from "./api.js";
 import { discussionIntent } from "../../shared/discussion-intent.js";
-import { requestsHostConsultation } from "../../shared/host-consultation.js";
+import {
+  addressedRequest,
+  requestsHostConsultation,
+} from "../../shared/host-consultation.js";
 
 export interface Recipient {
   id: string;
@@ -161,6 +164,57 @@ export function routePreview(
   peopleOnly: boolean,
   image: boolean,
 ) {
+  const result = previewMessage(message, routing, chosen, peopleOnly, image);
+  let suggestedDraft: string | undefined;
+  // Older hosts require storage discussions to be phrased as requests for
+  // facts. Offer a local edit only when the normal preview accepts the pair.
+  // Never send a rewritten message or change the current routing decision.
+  if (
+    !image &&
+    result.route.mode === "direct" &&
+    !result.route.dialogue &&
+    !result.route.hostConsultation &&
+    !result.route.participantIds.length &&
+    result.route.agentIds.length &&
+    message.length <= MAX_AGENT_QUESTION &&
+    /\b(?:local|tests?|testing|disk|storage|sessions?|environments?|caches?)\b/i.test(
+      message,
+    )
+  ) {
+    const draft = message.replace(
+      /\b(what|which (?:(?:local|test|testing|old) )*(?:sessions|environments|caches|artifacts)) (?:(?:(?:we|I) can|can (?:we|I)) safely (?:remove|delete)|(?:is|are) safe to (?:remove|delete)|can (?:safely be|be safely) (?:removed|deleted))(?=[.?!]?$)/i,
+      (_, subject: string) =>
+        subject +
+        (/^what$/i.test(subject) ? " needs" : " need") +
+        " human review",
+    );
+    if (draft !== message) {
+      const proposed = previewMessage(
+        draft,
+        routing,
+        chosen,
+        peopleOnly,
+        image,
+      );
+      if (
+        proposed.route.dialogue &&
+        !proposed.blocked &&
+        proposed.targets.length === result.targets.length &&
+        proposed.targets.every((target, i) => target === result.targets[i])
+      )
+        suggestedDraft = draft;
+    }
+  }
+  return { ...result, suggestedDraft };
+}
+
+function previewMessage(
+  message: string,
+  routing: Routing,
+  chosen: Recipient[],
+  peopleOnly: boolean,
+  image: boolean,
+) {
   const { collaboration: data, recipients } = routing;
   const { targets, error, untagged } = readRecipients(
     message,
@@ -229,14 +283,29 @@ export function routePreview(
         `Shorten your agent question to ${MAX_AGENT_QUESTION} characters.`,
         true,
       );
-    const intent = discussionIntent(untagged, route.agentIds, data.agents);
+    let intent = discussionIntent(untagged, route.agentIds, data.agents);
+    // “Ask your questions about …” needs a second addressee on 0.3.3.
+    // Preview the only possible partner, preserving the original message.
+    // Both sides still validate the invitation and its topic independently.
+    const inferHost =
+      !intent &&
+      !host &&
+      agents.length === 1 &&
+      !people.length &&
+      /^ask your questions /i.test(addressedRequest(untagged));
+    if (inferHost)
+      intent = discussionIntent(
+        untagged,
+        [...route.agentIds, "host-agent"],
+        data.agents,
+      );
     if (intent) {
       if (data.dialogue !== true)
         return preview(
           "Ask the host to update Paseo Rooms for agent discussions.",
           true,
         );
-      if (intent === "ambiguous")
+      if (intent === "ambiguous" || (inferHost && data.agents.length !== 1))
         return preview(
           "Tag the two agents you want to chat with each other.",
           true,
@@ -255,7 +324,8 @@ export function routePreview(
         );
       const busy = busyPreview([first, second]);
       if (busy) return busy;
-      // Keep explicit tags separate. Pin the partner for host-side revalidation.
+      // Pin the previewed partner for host-side revalidation.
+      if (inferHost) route.agentIds.push(intent.second);
       route.dialogue = true;
       route.dialoguePartner = intent.second;
       const parts = [

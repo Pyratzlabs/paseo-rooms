@@ -59,6 +59,7 @@ export function useRecipientPicker({
   const rows = routing?.recipients ?? noRecipients;
   const preview =
     routing && routePreview(message.trim(), routing, chosen, peopleOnly, image);
+  const suggestedDraft = preview?.suggestedDraft;
   const query = caret === null ? undefined : mentionAt(message, caret, rows);
   const options: Choice[] = showAll
     ? ["auto", "people", ...rows]
@@ -300,6 +301,19 @@ export function useRecipientPicker({
         id={hintId}
       >
         {open && !showAll ? "Choose a person or agent" : preview.hint}
+        {!open && !locked && suggestedDraft && (
+          <button
+            type="button"
+            className="recipient-suggestion"
+            onClick={() => {
+              onInput(suggestedDraft, suggestedDraft.length);
+              pendingCaret.current = suggestedDraft.length;
+              textarea.current?.focus();
+            }}
+          >
+            Rephrase to ask both agents what needs review
+          </button>
+        )}
       </span>
     ),
   };

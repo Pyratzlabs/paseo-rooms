@@ -160,6 +160,12 @@ export function Composer({
       !connected
     )
       return;
+    if (/prc1_[a-zA-Z0-9_-]{43}/.test(message)) {
+      setAttachmentError(
+        "That’s a private code. Paste it under Bring my agent instead.",
+      );
+      return;
+    }
     // Keep focus through delivery, including button submits. Refocusing on
     // receipt would interrupt someone who moved on to another control.
     typing.stop();

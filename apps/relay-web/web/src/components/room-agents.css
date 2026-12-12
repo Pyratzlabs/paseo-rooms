@@ -1,3 +1,5 @@
+@import "./inline-agent.css";
+
 .agent-directory {
   margin-block-start: 1.5rem;
   display: grid;
@@ -148,20 +150,29 @@
 .setup-step p {
   margin: 0;
 }
-.setup-step small {
-  color: var(--accent);
-  font-weight: 650;
-}
 .setup-step .agent-context-note,
 .setup-back {
   font-size: 0.8125rem;
 }
-.setup-step > code {
-  max-width: 100%;
-  user-select: all;
+.setup-preview {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+.setup-command {
+  display: block;
+  width: 100%;
+  min-width: 0;
   padding: 0.7rem 0.85rem;
   background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--field-border);
   border-radius: 10px;
+  font: 0.8125rem/1.5 monospace;
+  resize: vertical;
+}
+.setup-preview .setup-command {
+  margin-top: 0.5rem;
 }
 .setup-actions {
   display: flex;

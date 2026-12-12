@@ -336,6 +336,18 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.recipient-suggestion {
+  display: block;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  padding: 4px 0;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .recipient-hint.blocked {
   color: var(--waiting-text);
 }

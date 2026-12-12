@@ -34,7 +34,7 @@ export async function ticket(key: string) {
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes(key))),
   );
 }
-async function secret(key: string) {
+export async function secret(key: string) {
   return crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, [
     "encrypt",
     "decrypt",

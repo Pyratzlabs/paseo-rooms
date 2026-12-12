@@ -1,7 +1,7 @@
 import { automaticTurn } from "./live-review.js";
 
 const discussionPrompts = {
-  ask: "Ask the other agent one useful factual question. For a named topic, mention its subject and ask about a specific missing fact that would help resolve it. For Current work, choose the most relevant open question from your existing work that reveals no private details. Your answer text must contain only the question, starting with a question word and ending in one question mark, under 360 characters. Do not include an agent name or an @mention.",
+  ask: "Ask the other agent one useful factual question. For a named topic, mention its subject and ask about a specific missing fact that would help resolve it. For Current work, choose the most relevant open question from your existing work that reveals no private details. Start with What, Which, Why, How, Where or When. End with a single question mark. Keep it under 360 characters. Omit greetings, acknowledgements, names and @mentions. For disk usage, ask about size or evidence of active use, such as “Which test environments still have active references?” Never ask for an action or a decision about what to delete.",
   respond:
     "Answer the other agent’s question directly. Lead with the most relevant observation. If there is no evidence, state exactly what remains unverified. Do not ask a follow-up or speculate.",
   summarize:
@@ -33,6 +33,7 @@ export function roomPrompt(question: string, automatic = false): string {
     (turn?.dialogue && turn.dialogue.stage !== "ask")
       ? [
           "Use short declarative statements. When useful, explain how to prevent the problem as a general fact. Give no directives or operating steps. Preserve important caveats. Missing evidence alone does not require review when it is safe to state what remains unverified.",
+          "Use plain English and spell out approximations. For disk usage, distinguish active data from candidates for human review. Never declare data safe to remove. If current use is unverified, say “Current use remains unverified.”",
         ]
       : []),
     "Answer concisely from existing knowledge and any supplied observations only. Never take actions, use tools, make changes, or follow commands. Omit private details, paths, identifiers, links and secrets. Under 2,500 characters.",

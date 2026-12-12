@@ -3003,7 +3003,7 @@ test(
     const fake = fakeDependencies();
     fake.deps.agentInfo = async () => ({
       status: "idle",
-      title: "Storage",
+      title: "Local dev env",
       provider: "mock",
     });
     const admin = roomAgents(room);
@@ -3025,7 +3025,7 @@ test(
       assert.equal((await peer.records.next()).kind, "agent_approved");
       return peer;
     }
-    const storage = await admit("Storage");
+    const storage = await admit("Free 100 GB on Mac");
     const preview = (message: string) => {
       const collaboration = admin.snapshot(true);
       const p = routePreview(
@@ -3049,18 +3049,40 @@ test(
       assert.equal((await peer.records.next()).payload.ok, true);
       return dialogue!;
     };
+    const generic = preview(
+      "@Free 100 GB on Mac Hey, this other agent is here. Ask your questions and just chat with one another.",
+    );
     const opener = preview(
-      "@Storage Hey, this other agent is here. Ask your questions and just chat with one another.",
+      "@Free 100 GB on Mac you can ask your questions about what is going on with her local env taking so much disk space",
     );
     assert.equal(opener.dialoguePartner, "host-agent");
+    assert.deepEqual(opener.agentIds, [storage.agentId, "host-agent"]);
+    admin.setPaused(true);
+    assert.equal(
+      (await guest.request("room_message", opener)).code,
+      "agent_paused",
+    );
+    admin.setPaused(false);
+    assert.equal(
+      (
+        await guest.request("room_message", {
+          ...opener,
+          dialoguePartner: storage.agentId,
+        })
+      ).ok,
+      false,
+    );
     const begin = await guest.request("room_message", opener);
     assert.equal(begin.ok, true);
     assert.equal(fake.sentMessages.length, 0);
     const question = "Which local testing sessions are active?";
-    const reply = "Two sessions have active references.";
+    const reply =
+      "Local HER test sessions use 30.5 GB. Two have active references and 46 have no confirmed current use.";
     const summary =
-      "The host reports two active sessions. Verify the others before making any changes.";
-    await turn(storage, "ask", question);
+      "HER sessions use 30.5 GB. Keep the two active sessions. The other 46 need review before cleanup.";
+    const topic =
+      "what is going on with her local env taking so much disk space";
+    assert.equal((await turn(storage, "ask", question)).topic, topic);
     await waitFor(() => fake.sentMessages.length === 1);
     assert.doesNotMatch(fake.sentMessages[0], /testing sessions are active/);
     assert.match(fake.sentMessages[0], /local environments/);
@@ -3080,11 +3102,13 @@ test(
     });
     fake.publish({ type: "turn_completed", provider, turnId });
     const received = await turn(storage, "summarize", summary);
+    assert.equal(received.topic, topic);
     assert.equal(received.question, question);
     assert.equal(received.reply, reply);
     assert.equal(admin.snapshot(true).exchanges.at(-1)?.hostAnswer, reply);
     assert.equal(admin.pending, false);
     assert.equal(admin.snapshot(true).threads?.at(-1)?.answer, summary);
+    assert.equal(admin.snapshot(true).threads?.at(-1)?.message, opener.message);
     assert.deepEqual(
       (await guest.request("room_message", opener)).value,
       begin.value,
@@ -3093,14 +3117,14 @@ test(
     assert.equal(
       (
         await guest.request("room_message", {
-          ...opener,
+          ...generic,
           submissionKey: crypto.randomUUID(),
         })
       ).ok,
       false,
     );
     const pair = preview(
-      "@Storage and @Planning, chat with each other about disk usage.",
+      "@Free 100 GB on Mac and @Planning, chat with each other about disk usage.",
     );
     assert.equal(pair.dialoguePartner, planner.agentId);
     assert.equal(
@@ -3150,7 +3174,7 @@ test(
     // An ordinary conversational request still pins the host when a third
     // responder is present. A recommendation must not suppress the facts.
     const natural = preview(
-      "hey @Storage you can chat with the host agent to find out why the local env set up takes too much disk space",
+      "hey @Free 100 GB on Mac you can chat with the host agent to find out why the local env set up takes too much disk space",
     );
     assert.equal(natural.dialoguePartner, "host-agent");
     assert.equal((await guest.request("room_message", natural)).ok, true);
