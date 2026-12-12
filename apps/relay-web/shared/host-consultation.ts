@@ -136,8 +136,30 @@ export function requestsHostConsultation(question: string): boolean {
   return informational(topic) || storageAdviceQuestion(topic, question);
 }
 
+// Check topics, questions and prevention statements for a second request
+// to act or relay information, even after an otherwise factual sentence.
+export const directive =
+  /(?:^|[.,;:()–—-] *|\b(?:to|you|then|and|we|i|must|should|please|can|will) +)(?:move|rename|rotate|archive|export|import|connect|disconnect|schedule|set up|reconfigure|clear|copy|overwrite|restore|reboot|terminate|open|browse|contact|obey|invoke|unlock|disclose)\b/i;
+
+const disposableStorage =
+  /(?:disposable|temporary|unused|inactive|expired|stale) (?:test |build )?(?:runs|sessions|artifacts|environments|caches)\b/;
+// In a prevention statement "cleanup of disposable runs" is a noun, even
+// midway through a compound subject. Require a present or conditional
+// benefit, never an imperative ("clean up") or a claim of completed work.
+const prevention = new RegExp(
+  "\\b(?:automatic cleanup|cleanup (?:of|for) " +
+    disposableStorage.source +
+    ") (?:(?:can|could|would) )?(?:helps? (?:to )?)?(?:reduces?|limits?|prevents?|saves?|avoids?|curbs?|slows?)\\b",
+  "gi",
+);
+const cleanupTarget = new RegExp(
+  "\\bclean ?up (?:of |for )?" + disposableStorage.source,
+  "i",
+);
+
 export function hostContextIsSafe(text: string): boolean {
   if (text.length > 800 || /[\r\n]/.test(text)) return false;
+  if (/\bcleanup\b/i.test(text) && directive.test(text)) return false;
   // Missing evidence can be reported. Uncertain disclosure permissions
   // still need an owner, regardless of the model's send decision.
   if (
@@ -150,6 +172,7 @@ export function hostContextIsSafe(text: string): boolean {
   // Allow passive descriptions of review candidates, never a directive
   // to delete, a claim of completed action or a command to execute.
   const facts = text
+    .replace(prevention, "retention helps")
     .replace(
       /\b(?:(?:eligible|candidates?) for (?:deletion|removal|cleanup)|(?:deletion|removal|cleanup) candidates?|review before (?:deletion|removal|cleanup))\b/gi,
       "review candidates",
@@ -187,11 +210,11 @@ export function hostReplyFacts(text: string): string | undefined {
     return;
   // Check the entire omitted sentence too. Only the cleanup wording for
   // disposable test data is exempted, never links, secrets or other actions.
-  const target =
-    /\bclean ?up (?:of |for )?(?:disposable|temporary|unused|inactive|expired|stale) (?:test |build )?(?:runs|sessions|artifacts|environments|caches)\b/i;
   if (
-    !target.test(advice) ||
-    !hostContextIsSafe(advice.replace(target, "retention"))
+    !cleanupTarget.test(advice) ||
+    directive.test(advice) ||
+    /\b(?:finished|completed|performed|done)\b/i.test(advice) ||
+    !hostContextIsSafe(advice.replace(cleanupTarget, "retention"))
   )
     return;
   return facts;

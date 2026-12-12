@@ -1,7 +1,9 @@
 import type { OwnedRoomAgent } from "../../../shared/room-agents";
 import { useInlineAgents } from "../inline-agent";
-import { InlineSetup, PairingField } from "./InlineAgent";
-import { useEffect, useRef, useState } from "react";
+import { InlineSetup } from "./InlineAgent";
+import { TerminalSetup } from "./TerminalSetup";
+import { useCopy } from "../use-copy";
+import { useRef, useState } from "react";
 import type { ChatBriefAgent } from "../chat-brief-agent";
 import type { SecureInvite } from "../secure-room-client";
 import { configuredRelayTarget } from "../relay-origin";
@@ -37,29 +39,6 @@ const macDownload =
       "/Paseo-Rooms-Mac.zip"
     : null);
 const connector = connectorDownload(stdioConnector);
-
-function useCopy() {
-  const [status, setStatus] = useState<"idle" | "copying" | "done" | "manual">(
-    "idle",
-  );
-  useEffect(() => {
-    if (status !== "done") return;
-    const timer = window.setTimeout(() => setStatus("idle"), 1800);
-    return () => window.clearTimeout(timer);
-  }, [status]);
-  async function copy(value: string) {
-    setStatus("copying");
-    try {
-      await navigator.clipboard.writeText(value);
-      setStatus("done");
-      return true;
-    } catch {
-      setStatus("manual");
-      return false;
-    }
-  }
-  return { status, copy };
-}
 
 function AgentInvitation({ invite }: { invite: SecureInvite }) {
   const { status, copy } = useCopy();
@@ -105,98 +84,6 @@ function AgentInvitation({ invite }: { invite: SecureInvite }) {
         />
       )}
     </>
-  );
-}
-
-function TerminalSetup({
-  app,
-  pair,
-}: {
-  app: ExternalApp;
-  pair: (key: string) => void;
-}) {
-  const [started, setStarted] = useState(false);
-  const command = useCopy();
-  const provider = sessions[app].name;
-  const join = connector.join;
-  if (!join)
-    return (
-      <p role="alert">
-        This page can’t verify the connector. Reopen your room on the official
-        Paseo Rooms site or choose another way to connect below.
-      </p>
-    );
-
-  const commandField = (
-    <textarea
-      className="setup-command"
-      aria-label="Terminal command"
-      dir="ltr"
-      readOnly
-      spellCheck={false}
-      rows={5}
-      value={join}
-      onFocus={(event) => event.currentTarget.select()}
-    />
-  );
-
-  return (
-    <section className="setup-step" aria-label={provider + " setup"}>
-      {!started ? (
-        <>
-          <h3>Connect {provider}</h3>
-          <p>
-            This copies a Terminal command. It verifies your connector and
-            downloads a new copy only when needed.
-          </p>
-          <button
-            type="button"
-            className="agent-primary"
-            onClick={() => {
-              void command.copy(join);
-              setStarted(true);
-            }}
-          >
-            Connect my agent
-          </button>
-          <details className="setup-preview">
-            <summary>View command</summary>
-            {commandField}
-          </details>
-          <p className="agent-context-note">
-            Requires Node.js 22.16+ and{" "}
-            {app === "ChatGPT" ? "the Codex CLI" : "Claude Code"} signed in on
-            this computer.
-            {app === "ChatGPT" &&
-              " For regular ChatGPT chats, see Other ways to connect."}
-          </p>
-        </>
-      ) : command.status === "copying" ? (
-        <p role="status">Copying your Terminal command…</p>
-      ) : (
-        <>
-          <h3>Pair {provider} with this room</h3>
-          {command.status === "manual" && (
-            <>
-              <p role="status">Copy this command manually.</p>
-              {commandField}
-            </>
-          )}
-          <p role="status">
-            {command.status === "done" && "Command copied. "}
-            Paste the command in Terminal and press Return. Keep Terminal open.
-          </p>
-          <PairingField pair={pair} />
-          <button
-            type="button"
-            className="agent-link setup-back"
-            onClick={() => setStarted(false)}
-          >
-            Show command again
-          </button>
-        </>
-      )}
-    </section>
   );
 }
 
@@ -526,7 +413,9 @@ export function RoomLink({
                   </p>
                 ) : (
                   <TerminalSetup
-                    app={external}
+                    provider={sessions[external].name}
+                    join={connector.join}
+                    mac={mac}
                     pair={(key) => pairSession(key, external)}
                   />
                 )}

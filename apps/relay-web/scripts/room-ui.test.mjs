@@ -93,36 +93,27 @@ test("room setup starts with three apps and keeps alternate instructions collaps
     /<summary>Other ways to connect<\/summary>[\s\S]+?<DirectConnection[\s\S]+?<ManualCodex[\s\S]+?<ChatBriefForm/,
   );
   assert.doesNotMatch(link, /<DirectConnection[^>]* expanded/);
-  const setup = link.slice(
-    link.indexOf("function TerminalSetup"),
-    link.indexOf("function ManualCodex"),
-  );
-  assert.match(setup, /Connect my agent/);
-  assert.doesNotMatch(
-    setup,
-    /Download connector|I have this version|download=|1 of 3/,
-  );
-  assert.match(setup, /command\.copy\(join\);\s+setStarted\(true\)/);
-  assert.match(setup, /<summary>View command<\/summary>/);
-  assert.match(setup, /command\.status === "manual"[\s\S]*?\{commandField\}/);
+  assert.match(link, /<TerminalSetup/);
+  assert.match(link, /join=\{connector\.join\}/);
   assert.equal(link.match(/download=\{connector\.filename\}/g)?.length, 2);
   assert.match(link, /copy\(connector\.manual\)/);
   assert.doesNotMatch(
     link,
     /~\/Downloads\/paseo-rooms-(?:join|connector)\.cjs/,
   );
+  const setup = await readFile(
+    new URL("../web/src/components/TerminalSetup.tsx", import.meta.url),
+    "utf8",
+  );
   assert.doesNotMatch(
     setup,
-    /prepareLaunch|Copy one-time code|Agent controls|window\.open/,
+    /prepareLaunch|Copy one-time code|Agent controls|window\.open|clipboard\.read|localStorage|sessionStorage/,
   );
-  assert.match(setup, /<PairingField pair=\{pair\}/);
+  assert.match(setup, /input\.value = ""/);
   const inline = await readFile(
     new URL("../web/src/components/InlineAgent.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(inline, /type="password"/);
-  assert.match(inline, /autoComplete="off"/);
-  assert.match(inline, /input\.value = ""/);
   assert.doesNotMatch(inline, /localStorage|sessionStorage|window\.open/);
   assert.match(inline, /Answer routine questions automatically/);
   assert.match(inline, /consent: true/);
@@ -296,6 +287,7 @@ async function roomComponents() {
     },
     stdin: {
       contents: `
+        export { TerminalSetup } from "./components/TerminalSetup";
         export { Timeline } from "./components/Timeline";
         export { InlineAgents } from "./inline-agent";
         export { Participants } from "./components/Participants";
@@ -322,6 +314,7 @@ async function roomComponents() {
 }
 
 const {
+  TerminalSetup,
   Timeline,
   InlineAgents,
   Participants,
@@ -331,6 +324,50 @@ const {
   discussionIntent,
   connectorDownload,
 } = await roomComponents();
+
+test("the first setup view shows one copy button and the private paste field together", () => {
+  for (const [provider, mac] of [
+    ["Codex", true],
+    ["Claude Code", false],
+  ]) {
+    const markup = renderToStaticMarkup(
+      React.createElement(TerminalSetup, {
+        provider,
+        mac,
+        join: "test-command",
+        pair() {},
+      }),
+    );
+    assert.match(markup, /<button[^>]*>.*?Copy command.*?<\/button>/);
+    assert.equal(markup.match(/<button/g)?.length, 1);
+    assert.match(
+      markup,
+      /<details[^>]*><summary>View command<\/summary>.*test-command.*<\/details>.*<input[^>]*type="password"/,
+    );
+    assert.match(markup, /autoComplete="off"/i);
+    assert.match(markup, /90 seconds/);
+    assert.match(
+      markup,
+      mac
+        ? /Mac copies the code automatically.*⌘V/
+        : /Copy the code shown in Terminal/,
+    );
+    assert.doesNotMatch(
+      markup,
+      /<details[^>]* open|Show command again|Connect my agent|I have this version/,
+    );
+  }
+  const untrusted = renderToStaticMarkup(
+    React.createElement(TerminalSetup, {
+      provider: "Codex",
+      mac: true,
+      join: null,
+      pair() {},
+    }),
+  );
+  assert.match(untrusted, /can’t verify/);
+  assert.doesNotMatch(untrusted, /<input|<button/);
+});
 
 test("quick join only launches an official, versioned asset and preserves manual downloads", () => {
   const filename = "paseo-rooms-connector-ba_D-123.cjs";

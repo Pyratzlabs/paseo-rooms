@@ -150,12 +150,41 @@
 .setup-step p {
   margin: 0;
 }
-.setup-step .agent-context-note,
-.setup-back {
+.setup-step .agent-context-note {
   font-size: 0.8125rem;
 }
-.setup-preview {
+.connector-setup {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pairing-steps {
+  display: grid;
+  gap: 1.15rem;
   width: 100%;
+  margin: 0;
+  padding-inline-start: 1.4rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pairing-steps li {
+  padding-inline-start: 0.25rem;
+}
+.pairing-steps li::marker {
+  font-weight: 700;
+  color: var(--accent);
+}
+.pairing-steps li > * + * {
+  margin-top: 0.5rem;
+}
+.pairing-steps .setup-actions {
+  gap: 0.6rem 1rem;
+}
+.pairing-steps input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.setup-preview[open] {
+  flex-basis: 100%;
+}
+.setup-preview {
   min-width: 0;
   font-size: 0.8125rem;
 }

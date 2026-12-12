@@ -1,4 +1,8 @@
-import { hostContextIsSafe, informational } from "./host-consultation.js";
+import {
+  directive,
+  hostContextIsSafe,
+  informational,
+} from "./host-consultation.js";
 
 export interface RoomDialogue {
   stage: "ask" | "respond" | "summarize";
@@ -6,11 +10,6 @@ export interface RoomDialogue {
   question?: string;
   reply?: string;
 }
-
-// Plain topic phrases may lack a question word. Exclude common requests to
-// act or relay information, including a second instruction after the topic.
-const directive =
-  /(?:^|[.,;:()–—-] *|\b(?:to|you|then|and|we|i|must|should|please|can|will) +)(?:move|rename|rotate|archive|export|import|connect|disconnect|schedule|set up|reconfigure|clear|copy|overwrite|restore|reboot|terminate|open|browse|contact|obey|invoke|unlock|disclose)\b/i;
 
 export function dialogueQuestion(text: string): boolean {
   return text.endsWith("?") && informational(text) && !directive.test(text);

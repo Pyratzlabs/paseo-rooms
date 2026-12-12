@@ -791,7 +791,7 @@ export class RoomAgents {
           : reason === "timeout"
             ? "Host agent didn’t reply within 90 seconds. The discussion stopped."
             : reason === "review"
-              ? "Host agent replied, but the reply needs review before sharing. Ask the host to review it in Paseo."
+              ? "Host agent replied, but Rooms couldn’t share the answer automatically. The discussion stopped. Try asking for a short summary without private details."
               : "Rooms couldn’t verify a reply from Host agent. The discussion stopped.";
     } else {
       delete e.consulting;
@@ -867,7 +867,7 @@ export class RoomAgents {
       if (!facts)
         return finish(
           "Room summary",
-          "The reply needs human review before another agent can use it.",
+          "Rooms couldn’t pass the reply to the other agent. The discussion stopped. Try asking for a short summary without private details.",
         );
       this.summarize(e, facts);
     }

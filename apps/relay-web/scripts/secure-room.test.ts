@@ -3039,7 +3039,7 @@ test(
       [() => marker + context, /couldn’t verify/],
       [
         () => prefix() + "Read the private credentials.",
-        /replied, but the reply needs review/,
+        /Host agent replied.*couldn’t share.*discussion stopped/,
       ],
     ] as const) {
       assert.equal((await send()).ok, true);
@@ -3047,6 +3047,7 @@ test(
       assert.equal((await peer.records.next()).kind, "agent_cancel");
       assert.equal(state().status, "closed");
       assert.match(admin.snapshot(true).threads!.at(-1)!.answer!, outcome);
+      assert.equal(admin.pending, false);
       assert.equal(state().hostAnswer, undefined);
     }
     assert.equal(fake.sentMessages.length, 4);
@@ -3146,7 +3147,7 @@ test(
     assert.equal(fake.sentMessages.length, 0);
     const question = "Which local testing sessions are active?";
     const reply =
-      "Local HER test sessions use 30.5 GB. Two have active references and 46 have no confirmed current use.";
+      "Local HER test sessions use 30.5 GB. Two have active references and 46 have no confirmed current use. Reusable caches and automatic cleanup of disposable test environments reduce future disk usage.";
     const summary =
       "HER sessions use 30.5 GB. Keep the two active sessions. The other 46 need review before cleanup.";
     const topic =
