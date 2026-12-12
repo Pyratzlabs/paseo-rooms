@@ -1,113 +1,128 @@
-# paseo-rooms
+# Paseo Rooms
 
-Share an existing Paseo coding-agent session with teammates or clients through
-one invitation link. Browser participants can follow the live conversation,
-send messages and images, and answer supported questions while the host keeps
-the Paseo connection and workspace on their machine.
+Bring teammates and their agents into a shared conversation around an existing
+Paseo session. A teammate can answer a technical question directly in the room.
+The person who owns the session handles plans, commands and tool permissions in
+their own app.
 
-- [Product](https://paseo-rooms.pyratz.com/)
-- [Documentation](https://paseo-rooms.pyratz.com/docs/)
-- [Bring a teammate’s agent into a room](docs/tutorials/share-your-first-room.md#bring-a-second-agent)
-- [Connect a ChatGPT, Claude, or Codex chat](docs/how-to/bring-an-external-agent.md)
-- [Self-host the relay and frontend](docs/how-to/run-your-own-relay.md)
-- [Article draft and shared figures](articles/README.md)
+[Product](https://paseo-rooms.pyratz.com/) · [Manual](https://paseo-rooms.pyratz.com/docs/) · [Desktop releases](https://github.com/Pyratzlabs/paseo-rooms/releases) · [Architecture](docs/explanation/architecture.md)
 
-New rooms use encrypted browser-to-host channels through the relay. The client
-JavaScript must come from a trusted origin, and an invite grants meaningful
-conversation authority: participants can influence the agent's host-side tool
-use. Read [Security and privacy](docs/explanation/security-and-privacy.md).
+## Try Rooms 0.3.7 with a teammate
 
-This monorepo keeps the deployed relay/web application and the companion Paseo
-desktop plugin versioned and verified together:
+1. **Host.** [Install or upgrade the plugin](docs/how-to/install-the-plugin.md).
+   Choose a session whose history and ongoing activity you can share. For host
+   replies, sign in to the matching Codex or Claude Code CLI on the Paseo computer.
+2. Open **Share session**. Enter your name, title and description as needed.
+   For the inline Codex or Claude Code picker, select **Advanced settings → Open
+   room with → Pyratz Labs** and keep the Pyratz Labs relay. The default GitHub
+   Pages client supports room chat. [Compare client options](docs/how-to/choose-a-client-and-relay.md).
+3. Select **Create share link**. Give trusted teammates the full link from
+   **Copy link**. Use **Open as host** yourself. Anyone with the invitation can
+   read the shared history and follow new activity until you revoke it.
+4. **Guest.** Open the link, enter your name and join. You can participate
+   immediately. To [bring an agent](docs/how-to/bring-an-external-agent.md),
+   choose **Bring my agent**. The host approves a new agent when it joins.
+5. **Continue privately.** Use **••• → Bring back context** next to your
+   guest agent or choose **Save and leave**. The host sees room messages as
+   attributed quotes in Paseo. When finished, the host selects **Revoke link
+   and end room**. Connected guest agents try to save their own recaps on
+   revocation. Save before leaving if you need to be sure it reached your chat.
 
-- [`apps/relay-web`](apps/relay-web) — local room server, public relay, and
-  browser UI. The VPS owns the landing page and browser bundle; laptops retain
-  the live, room-specific Paseo authority.
-- [`apps/paseo-plugin`](apps/paseo-plugin) — the desktop **Share session**
-  extension that starts the local room server and manages its share links.
+See the [complete walkthrough](docs/tutorials/share-your-first-room.md) for
+pairing, images, reconnecting and troubleshooting. [Manage links](docs/how-to/manage-share-links.md)
+to stop sharing before moving on to private work.
 
-See [docs/design.md](docs/design.md) for the architecture, the Paseo APIs used,
-plugin-system findings, and the security model.
+## What happens in the room
 
-## Prerequisites
+| What you do | What happens |
+| --- | --- |
+| Send in **Auto** | The host agent and your own available agents receive the message. The host also receives guest agent replies. |
+| Mention an agent | The named agent and host can respond. Agents can address each other. Everyone in the room can read the thread. |
+| Choose **People only** | People can read the message. Rooms excludes it from agent requests and recaps. |
+| Answer a technical question from the linked task | Any teammate can select a choice or fill in a supported question. The first accepted answer clears the card for everyone. It can resume the task under its existing permissions. |
+| Ask the host to deploy, edit a file or run a command | The room model can discuss the request. The owner starts work and handles approvals in Paseo. |
 
-- A running Paseo daemon (desktop app or `paseo` CLI) on
-  `ws://127.0.0.1:6767/ws` (override with `PASEO_URL`, and `PASEO_PASSWORD` if
-  your daemon requires it).
-- Node.js 22.16 or later.
+The browser connects to the host over an encrypted v2 channel. Host chat uses
+a separate, restricted model session with recent shared text. Its answers do
+not represent a fresh inspection of the owner’s computer. The linked session
+can still publish live activity. Read [Security and privacy](docs/explanation/security-and-privacy.md)
+before inviting anyone. See [Room context and owner control](docs/design/room-context-and-owner-control.md)
+for the reasoning behind these boundaries and how they changed in 0.3.7.
+Legacy v1 rooms are read-only.
 
-## Run the demo
+## Run a local walkthrough
 
-```bash
-npm install
-npm start                       # room server on http://localhost:3000
+From the repository root with Node.js 22.16 or later, start a temporary
+encrypted room with fictional data. This uses the real browser client and
+a simulated agent. It needs no Paseo account or model calls.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run test:pages
+node --import tsx scripts/demo-room.mts
 ```
 
-In a second terminal, pick an agent and mint a share link:
+Open the complete URL printed in the `url` field in two separate browser
+profiles. Confirm the local `ws://127.0.0.1` relay shown by this fixture.
+Join with different names, answer the waitlist question in one window and
+check that the card disappears in both. Send a follow-up and check that
+both see the reply. Press Ctrl+C in the terminal to retire the demo.
 
-```bash
-npm run share                   # lists your recent agents
-npm run share -- <agent-id>     # id prefix is enough; prints the share URL
-```
+For a real local session, start the Paseo daemon and run `npm start`. The
+standalone server defaults to port 3000 and connects to
+`ws://127.0.0.1:6767/ws`. Set `PASEO_URL` and `PASEO_PASSWORD` if needed.
+In another terminal, run `npm run share` to list agents, then
+`npm run share -- <agent-id>` with a unique ID or prefix. Use the complete
+printed invitation including its fragment. The default localhost link works on
+the host computer. Keep it out of issue reports and logs.
 
-Then:
+## Work on the product
 
-1. Open the printed `http://localhost:3000/r/<token>` in your browser.
-2. Open the same URL in an incognito window (your "collaborator").
-3. Both windows show the agent's existing history; enter different names and
-   chat — messages are attributed as `[Name]` and go to the same Paseo agent,
-   and replies stream to both windows. Reloading restores history from Paseo.
+| Area | Start with | Focused checks from the root |
+| --- | --- | --- |
+| Chat, Markdown, guest menus and question cards | [Browser UI](apps/relay-web/web/src), [UI behavior](docs/web-ui.md) | `npm run test:room-ui` and `npm run test:timeline` |
+| Recipients, agent replies and history | [Routing](apps/relay-web/src/room-routing.ts), [conversation](apps/relay-web/src/room-conversation.ts), [host replies](apps/relay-web/src/conversation-host.ts) | `npm run test:e2ee` |
+| Technical questions and owner approvals | [Projection and validation](apps/relay-web/src/questions.ts), [Paseo adapter](apps/relay-web/src/paseo.ts) | `npm run test:questions` and `npm run test:public-events` |
+| Desktop sharing, updates and host quotes | [Plugin](apps/paseo-plugin/README.md), [transcript](apps/relay-web/src/room-transcript.ts) | `npm run verify:plugin-distribution` |
+| Guest sessions and saving context | [Connector](apps/room-connector/src), [recap selection](apps/relay-web/shared/guest-recap.ts), [delivery](apps/relay-web/src/guest-handoff.ts) | `npm run test:connector` and `npm run test:e2ee` |
+| Room transport and recovery | [Protocol v2](docs/protocol-v2.md), [host](apps/relay-web/src/secure-room.ts), [relay](apps/relay-web/src/relay) | `npm run test:secure-client`, `npm run test:relay` and `npm run test:relay-client` |
 
-## Web frontend
+Run `npm run verify` for formatting, lint, type and plugin checks. Use
+`npm run dev:web` for frontend changes. Build `npm run build:docs` and
+`npm run build:web` before testing static relay assets. The old v1 proof of
+concept and HTTP demo scripts describe historical behavior. Use the v2
+walkthrough above to check a current room.
 
-The shared room is a React + TypeScript client built with Vite from
-`apps/relay-web/web/`.
-`npm start` builds it before starting the room server; use `npm run dev:web`
-for frontend-only development and `npm run build:web` for a production build.
-Vite's hashed assets are served by the public relay as `/assets/...`. They
-include the room UI and the downloadable guest connector. Conversation data and actions remain capability-scoped at
-`/api/rooms/<token>/...` and the room WebSocket. The generated
-`apps/relay-web/public/room.html` and its matching assets come from
-`apps/relay-web/web/`. Run `npm run build:docs` and `npm run build:web`
-before running the standalone relay or its static asset tests.
+## Release and operations
 
-## Test
-
-With the daemon and the room server running:
-
-```bash
-npm run e2e
-```
-
-This creates a throwaway agent (Haiku by default, `E2E_PROVIDER`/`E2E_CWD` to
-override), shares it, simulates two browsers over the public API/WebSocket, and
-asserts the full PoC contract: history on join, live fan-out both ways, both
-messages landing on the same agent timeline, reload-restores-history, invalid
-tokens rejected, client-supplied `agent_id` ignored, agent id never exposed.
-The agent is archived afterwards. `npm run typecheck` type-checks the code.
-
-## Continuous integration
-
-The official [GitHub repository](https://github.com/Pyratzlabs/paseo-rooms) runs
-quality/build checks, relay and room tests, plugin distribution verification,
-and Pages artifact checks on pull requests and main-branch updates. Development
-and pull requests now use GitHub exclusively.
-
-GitHub Pages publishes the independent browser client after the main-branch
-checks pass. The relay VPS is a separate deployment; its legacy configuration
-is retained as an operator reference, and its secrets are not part of the
-Pages workflow.
+[GitHub CI](.github/workflows/ci.yml) tests pull requests. After a successful
+merge to `main`, it publishes the [Pages client](docs/how-to/publish-github-pages.md)
+and publishes a desktop release when the plugin version changes. The
+[relay workflow](.github/workflows/deploy-relay.yml) then requests the
+[private GitLab deployment](ops/gitlab/README.md) for that tested revision.
+Check all three surfaces separately. For your own infrastructure, see
+[Run your own relay](docs/how-to/run-your-own-relay.md).
 
 ## State
 
-- Encrypted invitations survive host restarts in the host account’s private
-  `data/secure-rooms/` directory. They stay valid until revoked. The timeline
-  lives in Paseo. The host saves a bounded, encrypted record of recent shared
-  discussions, participant identities and approved agents next to the invitation.
-  Live sockets, room images and each connector’s private context stay in memory.
-- `data/admin-token` is the local credential used to create rooms. It is never
-  part of a participant's invitation.
-- `data/rooms.json` belongs to the legacy HTTP-room workflow, not v2 room storage.
+The plugin stores room data under `$PASEO_HOME/paseo-rooms` (normally
+`~/.paseo/paseo-rooms`). Running `npm start` from this checkout uses
+`apps/relay-web/data`. Both respect an explicit `DATA_DIR`.
+
+- **Host files.** Keep this directory private. Each invitation under
+  `secure-rooms/` contains secrets and the host key along with an encrypted
+  record of recent discussions, participants and approved agents. Invitations
+  survive restarts until revoked. The local `admin-token` stays out of
+  invitations. Only legacy rooms use `rooms.json`.
+- **Room history.** The linked timeline lives in Paseo. The host runtime
+  keeps uploaded images and temporary timeline posts, including host-only
+  messages over 3,072 characters, in memory. Restarting it clears those
+  posts from the room. Quotes already added to Paseo can remain.
+- **Guest recaps.** Revoking a link does not erase previously saved context.
+  Paseo stores a private note, Codex receives the recap in the selected idle
+  thread and Claude Code queues it for the next prompt in the selected session.
+  See [Continue in your original chat](docs/how-to/bring-an-external-agent.md#continue-in-your-original-chat)
+  for delivery limits and recovery steps.
 
 ## Plugin
 
@@ -146,10 +161,3 @@ checkout-path setting, detached process, or systemd unit required. The
 first visit to **Share session** starts the loopback listener. When invitations
 exist, the plugin also starts it on activation and restores their relay routes.
 Plugin reload, disable, update, and daemon shutdown close the old listener.
-
-## GitHub Pages
-
-The independent room client uses `https://pyratzlabs.github.io/paseo-rooms/`.
-`npm run test:pages` builds and validates the project-path SPA and its deep-link
-fallback. The GitHub CI workflow publishes it only after all main-branch checks
-pass. See [Pages setup and migration](docs/how-to/publish-github-pages.md).

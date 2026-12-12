@@ -5,8 +5,9 @@
 The room link grants access to the shared conversation. Everyone who joins
 can read the chat, including **People only** messages. Keep the link private.
 The host manages access and approves guest agents. Collaborators can post,
-connect an agent and answer supported information questions. The original
-Paseo timeline is visible while the invitation remains active.
+connect an agent and answer supported information questions. The room shows
+recent history and live updates from the linked Paseo session. Revoke the
+invitation before resuming private work in that session.
 
 The host replies to room chat through a fresh, restricted local Codex or
 Claude Code CLI session, using the provider of the linked Paseo session.
@@ -34,13 +35,18 @@ their own guest agents. Leaving removes the agents attached to that identity.
 
 Keep the name, owner and status visible. Only the owner sees the **•••** button. Its menu lists **Bring back context** for supported, approved agents, then **Pause agent** or **Resume agent**. Separate **Remove from room** at the bottom.
 
-**Bring back context** saves recent excerpts of that agent’s
-discussions to the original chat without starting a turn. Show **Context saved** only after confirmation. A new contribution makes the
-button available again.
+**Bring back context** saves recent excerpts of that agent’s discussions
+for the next prompt in the original chat without starting a turn. Show
+**Context saved** only after the connector confirms the save. For Claude
+Code, this means the connector queued the recap locally for the next prompt.
+The owner may need to reopen the chat. A new contribution makes the button
+available again.
 
 With unsaved context, **Leave room** offers **Save and leave**, **Leave
 without saving** and **Cancel** on the room page. Show the status for each
-agent. A failed save keeps the page open for a retry. When the host chooses
+agent. Save only to connected, supported agents. Show offline agents as
+unavailable and keep **Leave without saving** available. A failed save
+keeps the page open for a retry. When the host chooses
 **Revoke link and end room**, connected agents that receive the authenticated end notice
 try to save automatically. A disconnected agent misses that save. Transport
 loss and host restarts do not trigger it.
@@ -53,8 +59,8 @@ for Paseo, Codex and Claude Code support.
 1. **Conversation** — human messages and assistant output are primary.
 2. **Work in progress** — a small persistent indicator when the agent is
    running; streaming text remains in the conversation.
-3. **Work detail** — tool calls, todo updates, reasoning, and failures are
-   available inline but visually quieter and collapsible when long.
+3. **Work detail** — show compact activity for tool calls, todo updates and
+   failures. Keep reasoning collapsed until the reader opens it.
 4. **Room status** — connection/reconnection, send errors, rate limiting, and
    unavailable replies are clear without displacing the conversation.
 
@@ -77,35 +83,39 @@ a private draft. The owner can edit and choose **Send to room** or decline.
 
 The native Paseo timeline uses the following presentation.
 
-| Paseo item/event                          | Room presentation                                                                                                                                      |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `user_message`                            | Right-aligned message card with a participant name. Preserve the existing `[Name]` convention, but never show the prefix as message body.              |
-| `assistant_message`                       | Left-aligned Markdown message card. Consecutive live pieces append to one open card.                                                                   |
-| `reasoning`                               | Collapsed "Thinking" disclosure by default; show plain text when expanded.                                                                             |
-| `tool_call`                               | Compact, collapsible activity row: tool name, outcome/status, and elapsed/updated state where available. Do not dump raw tool input/output by default. |
-| `todo`                                    | Compact checklist card, replacing the previous checklist state rather than creating visual noise.                                                      |
-| `turn_started` / terminal turn events     | One working indicator; failure/cancellation adds a concise timeline notice.                                                                            |
-| Supported native information question     | Show a question card with the available actions, choices or text fields.                                                                               |
-| Plan, command, tool or permission request | Keep it in the owner’s native app. No room actions.                                                                                                    |
-| unknown future item                       | Safe, quiet generic activity row; never fail the whole renderer.                                                                                       |
+| Paseo item/event                          | Room presentation                                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `user_message`                            | Right-aligned message card with a participant name. Preserve the existing `[Name]` convention, but never show the prefix as message body. |
+| `assistant_message`                       | Left-aligned Markdown message card. Consecutive live pieces append to one open card.                                                      |
+| `reasoning`                               | Keep **Thinking** collapsed by default. Show plain text when expanded.                                                                    |
+| `tool_call`                               | Show the tool name and status in a compact activity row. Keep raw inputs and outputs out of the row.                                      |
+| `todo`                                    | Show a compact checklist with completion marks.                                                                                           |
+| `turn_started` / terminal turn events     | Show one working indicator and a concise notice if the turn fails or is canceled.                                                         |
+| Supported native information question     | Show an inline card attributed to the host agent with the available choices or text fields.                                               |
+| Plan, command, tool or permission request | Keep it in the owner’s native app. Omit the card and notification even on older snapshots.                                                |
+| Unknown future item                       | Skip the item and continue rendering the rest of the timeline.                                                                            |
 
 Markdown must be rendered from a safe, allowlisted subset. Raw HTML, script
 URLs, and untrusted link schemes are never rendered. External links open in a
 new tab with `noopener noreferrer`. Show Markdown image descriptions without
 fetching remote images. Encrypted image attachments have their own viewer.
 
-## Agent questions and plan-mode decisions
+## Shared information questions
 
 Ordinary chat questions use the composer. For a supported information
 request from the linked Paseo session, show its question card to everyone
 in the encrypted room. A teammate can answer a multiple-choice prompt or
 provide the requested information without another owner confirmation.
-Show only the fields the host supplies. Never turn Markdown bullets or
-ordinary chat text into provider actions.
+Show the host agent's name and only the fields the host supplies. A question
+may offer answer buttons or a set of prompts with single choice, multiple
+choice or typed answers. Never turn Markdown bullets or ordinary chat text
+into provider actions.
 
 Disable a submitted card while awaiting the result. Reconcile stale cards
 when someone else answers first. Restore currently supported pending
-questions from the host snapshot on reconnect.
+questions from the host snapshot on reconnect. Filter out stale plan
+approvals and empty placeholders before rendering cards or raising alerts,
+both on reconnect and during live updates.
 
 ### Authority boundary
 

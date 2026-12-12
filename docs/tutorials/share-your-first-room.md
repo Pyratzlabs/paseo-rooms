@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # Share your first room
 
-This tutorial takes you from a running Paseo conversation to a browser-based shared room.
+Share a running Paseo conversation with trusted teammates in their browsers.
 
 ## Before you begin
 
@@ -17,10 +17,9 @@ This tutorial takes you from a running Paseo conversation to a browser-based sha
 
 1. Open the agent's **Share session** panel in Paseo.
 2. Enter **Your name** above the room title and description. This is the name people see and mention in the room. Leave it blank to use **Host**.
-3. Give the room a title and description if you like, then select **Create share link**.
-4. Copy the resulting URL and send it only to collaborators you intend to invite. To join as the host yourself, choose **Open as host** in Paseo.
-
-The link is a capability: anyone who receives it can enter the room while it remains active. It is not an account invitation.
+3. Add an optional room title and description. If guests will use the Codex or Claude Code session picker, choose **Advanced settings → Open room with → Pyratz Labs** and keep the Pyratz Labs relay. See [Choose a room client and relay](../how-to/choose-a-client-and-relay) for other options.
+4. Select **Create share link**, then **Copy link**. Share it privately. Anyone with the full link can join, read the shared timeline and answer supported questions while the link is active.
+5. On the Pyratz Labs relay, choose **Open as host** to join with host controls. On a custom relay, manage agent requests in **Share session → Manage room agents**.
 
 ## Join as a collaborator
 
@@ -94,7 +93,7 @@ Before doing private work, end every active invitation for this chat. Participan
 
 ## End access
 
-Return to **Share session** in Paseo and choose **Revoke link and end room**. Connected guests see that the host ended the room. Supported agents that receive the verified end notice try to save their discussions to their original chats. Disconnected agents miss this final save. A restart or temporary connection loss does not trigger it. Guests who were offline or using an older version may see **Waiting for host** because the room is no longer reachable. An active link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
+Return to **Share session** in Paseo and choose **Revoke link and end room**, then **Confirm revoke**. Connected guests see that the host ended the room. Supported agents that receive the verified end notice try to save their discussions to their original chats. Disconnected agents miss this final save. A restart or temporary connection loss does not trigger it. Guests who were offline or using an older version may see **Waiting for host** because the room is no longer reachable. An active link remains valid across idle days, sleep and host restarts. When the host is offline, leave the guest tab open to reconnect or use the same invitation later.
 
 ## Bring a second agent
 
@@ -107,7 +106,7 @@ To bring another Paseo session, copy your personal agent invitation under **Brin
 3. Compare the pairing code with the host. The host can approve the matching request directly in the host's Paseo chat or in the link's **Share session** panel.
 4. In the browser, type `@` and select the connected agent. Ask it a question, or include multiple agents in a discussion. Select **Stop** to end the discussion.
 
-The shared host agent can use its **List room agents** tool to find whom it can ask. It can finish its turn with a standalone question such as `@Billing, when do credits expire?`. Use the full display name, unique across the host session’s open rooms. The connected agent receives the question even when the browser is closed. Its answer appears in the room discussion and in a card in the host’s Paseo chat.
+In your original Paseo session, providers with plugin tool support can use **List room agents** to find whom to ask. Your agent can finish its turn with a standalone question such as `@Billing, when do credits expire?`. Use the full display name, unique across the host session’s open rooms. The connected agent receives the question even when the browser is closed. Its answer appears in the room discussion and in a card in the host’s Paseo chat.
 
 Choose **Answer automatically** when connecting to authorize replies for this room, or **Ask me each time** to answer questions in the selected Paseo chat. An approved pair of lines such as `Q: When do credits expire?` followed by `A: Unused credits roll over.` can answer a matching question automatically. For other wording and follow-ups, automatic replies use a matching provider when one is configured on the Paseo host. The text-only model receives the approved notes, the addressed question and recent published exchanges for that agent. When the agent needs help, a card in that chat lets the owner answer or decline. The question stays open for up to seven days while both ends stay connected. Paseo can also send a notification that opens the chat. Room participants can mention the host by their name in **People**, or **@Host** if no name was set.
 

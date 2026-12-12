@@ -4,6 +4,26 @@ The **Share session** Paseo extension and its laptop-side room runtime are
 distributed together from the repository root. The root `paseo-plugin.json`
 declares how to prepare the monorepo for managed installations.
 
+## What the plugin does in 0.3.7
+
+The [room walkthrough](../../docs/tutorials/share-your-first-room.md) covers
+host names, invitations, agent pairing and returning to a private chat.
+For the inline CLI picker, choose **Advanced settings → Open room with →
+Pyratz Labs** with the hosted Pyratz Labs relay and copy that room link.
+
+- The plugin shares the selected session's history and live activity. Revoke
+  its links before continuing with confidential work.
+- Automatic host replies require a signed-in `codex` or `claude` executable
+  available to the daemon process, matching the session provider. Check this
+  first if a room opens but the host cannot reply in chat-only mode.
+- Any teammate can answer supported information questions from the linked
+  task. This can resume work under its existing permissions. Plan decisions
+  and tool approvals stay in Paseo.
+- [Room quotes](room-transcript.server.ts) appear in the original host timeline.
+  [Saved room notes](room-notes.server.ts) support private recall when the
+  provider exposes plugin tools. Guest agents have their own
+  [context controls](../../docs/how-to/bring-an-external-agent.md#continue-in-your-original-chat).
+
 ## Install
 
 For regular use, [install the prebuilt release](../../docs/how-to/install-the-plugin.md#install-in-paseo).

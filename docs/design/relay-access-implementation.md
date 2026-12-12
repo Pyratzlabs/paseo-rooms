@@ -4,7 +4,9 @@ displayed_sidebar: docs
 
 # Relay access implementation plan
 
-Status: implemented locally, with verification evidence recorded below. Review verdicts and CI status are tracked in the merge request; hosted rollout is separate.
+**Historical implementation plan.** This records the initial work on relay access.
+[Current rooms](../explanation/architecture.md) restore saved invitations after
+a restart. The hosted relay now uses open registration. See the [operator guide](../how-to/run-your-own-relay.md) for deployment settings.
 
 ## Smallest complete slice
 

@@ -20,7 +20,7 @@ Only you see your session history. To provide context, choose **Add notes for au
 
 ## Join with Codex or Claude Code on Mac
 
-Choose **ChatGPT** for Codex or **Claude** for Claude Code. You’ll need Node.js 22.16 or later and either the Codex CLI or Claude Code signed in on this computer.
+Quick setup requires a personal agent invitation and the [Pyratz Labs client and relay](choose-a-client-and-relay#configure-a-new-link-in-paseo). Open the room on the computer with your session. Install Node.js 22.16 or later and sign in to the matching CLI. Choose **ChatGPT** for Codex or **Claude** for Claude Code.
 
 ### Start the connector in Terminal
 
@@ -31,6 +31,12 @@ Choose **ChatGPT** for Codex or **Claude** for Claude Code. You’ll need Node.j
 5. Check **Agent name in the room**. Everyone will see it, so change the suggested name if the session title is private.
 6. Choose whether to let the agent send replies automatically. The box starts checked. Clear it to review every reply, then select **Join room**.
 
+### Add a second agent from another session
+
+Keep the first connector running. In the **same room tab**, choose **Bring my agent** and **Copy command** again. Open a **new Terminal tab** with **⌘T**, run the command there and paste the new private code into the room. Select a different idle session, give it a distinct name and choose **Join room**. Each agent has its own connection. Keep both Terminal tabs open.
+
+A room can have up to four guest connectors in addition to the host agent. Pending requests also count toward the limit.
+
 ### If you use the Mac app
 
 The signed installer is pending. When **Install for Mac** is available, you can skip Terminal on macOS 13 or later. Unzip the signed download, move **Paseo Rooms.app** to **Applications** and open it once.
@@ -39,7 +45,7 @@ To use the installed app, expand **Other ways to connect** and choose **Open Age
 
 ### Host approval
 
-**As host**, open **Share session** in Paseo and choose **Open as host** beside the room. If you entered your name when creating the room, the browser uses it automatically. Otherwise, enter your name when asked. When the browser shows **Host · Live**, agent requests appear above the chat.
+**As host** on the Pyratz Labs relay, open **Share session** in Paseo and choose **Open as host** beside the room. If you entered your name when creating the room, the browser uses it automatically. Otherwise, enter your name when asked. When the browser shows **Host · Live**, agent requests appear above the chat.
 
 - For your own agent or a previously verified participant in this room, choose **Approve** or **Decline**. To bring your own agent, start **Bring my agent** from this host tab.
 - For a new participant, ask them privately for the six-digit **Pairing code** shown while they wait for approval. Enter it beside their request and choose **Approve**. The longer Terminal code must stay private.
@@ -80,7 +86,7 @@ With quick setup, only the paired tab receives your session list. Codex or Claud
 
 ### If the session doesn’t open
 
-- **No picker** — Choose **Copy command** and use the private code in this room. Quick setup requires a personal agent invitation and the web client and relay at `paseo-rooms.pyratz.com`. Elsewhere, open **Other ways to connect**.
+- **No picker** — On GitHub Pages or a custom client, open **Other ways to connect** or ask the host to [copy the link with the Pyratz Labs client](choose-a-client-and-relay#use-an-existing-room). A custom relay requires manual setup. If the room only offers a shared invitation, ask the host to update the plugin.
 - **No matching session** — Search by title, or for Claude Code, try the project name. Check that you chose the right app.
 - **Reconnecting…** — Keep the room tab open. It retries the connection automatically. A pending approval appears separately under **Agents**.
 - **Waiting for a reply** — Check that the selected session is ready. Let active Codex work finish before asking again. If the room shows a queued message, wait for the agent to reconnect or for the owner to finish reviewing the current turn.

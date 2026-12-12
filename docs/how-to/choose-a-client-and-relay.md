@@ -4,27 +4,18 @@ sidebar_position: 3
 
 # Choose a room client and relay
 
-The hosted product and relay use `paseo-rooms.pyratz.com`. The default browser client remains separately published on GitHub Pages.
+The **room client** displays the shared conversation in the browser. The **relay** carries encrypted messages between the client and the host. By default, guest links open the GitHub Pages client and use the Pyratz Labs relay.
 
-Each new room has two independent destinations:
-
-- the **room client** is the browser application that renders the shared
-  conversation;
-- the **relay** routes that room's encrypted records between the browser and
-  the host laptop.
-
-The Share session panel remembers these choices and applies them to **new
-links only**. Existing links retain the client host in their URL and, for v2.1
-links, the relay selected when they were created.
+For [quick setup with Codex or Claude Code](bring-an-external-agent#join-with-codex-or-claude-code-on-mac), guests need **both** the Pyratz Labs client and relay at `paseo-rooms.pyratz.com`. Other combinations offer **Other ways to connect** on desktop.
 
 ## Supported combinations
 
 | Relay             | Room client                        | When to choose it                                                                                                                                                                  |
 | ----------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pyratz Labs relay | GitHub Pages client                | The default. The browser client is independently published at `pyratzlabs.github.io/paseo-rooms/`.                                                                                 |
-| Pyratz Labs relay | Pyratz Labs client                 | Use the **Pyratz Labs** preset when you prefer the same-origin hosted client.                                                                                                      |
+| Pyratz Labs relay | Pyratz Labs client                 | Choose this combination for **Copy command** and the in-room session picker.                                                                                                       |
 | Pyratz Labs relay | Your client                        | Select **Custom client** and enter an HTTPS origin that serves a compatible Paseo Rooms client.                                                                                    |
-| Your relay        | Your client                        | The self-hosted option: select both custom endpoints and supply a host registration key only if your relay requires one.                                                           |
+| Your relay        | Your client                        | Select both custom endpoints and supply a host registration key only if your relay requires one.                                                                                   |
 | Your relay        | GitHub Pages or Pyratz Labs client | Useful when you want to operate routing infrastructure while continuing to use one of the published clients. The client asks for confirmation before connecting to a custom relay. |
 
 All public combinations require HTTPS for the client and WSS for the relay.
@@ -33,7 +24,7 @@ For development on one laptop only, HTTP and WS are accepted for `localhost`,
 
 ## Configure a new link in Paseo
 
-1. Open **Share session** for the agent.
+1. In the agent’s **Share session** panel, open **Advanced settings**.
 2. Under **Open room with**, select **GitHub Pages**, **Pyratz Labs**, or
    **Custom client**. For a custom client, enter its base URL (a deployment path is supported), for example
    `https://rooms.example.com`.
@@ -41,19 +32,21 @@ For development on one laptop only, HTTP and WS are accepted for `localhost`,
    relay origin, for example `wss://relay.example.com`.
 4. Keep **Automatic discovery** selected. The hosted Pyratz Labs relay needs
    no key. If a private relay requires one, enter the key supplied by its
-   operator. The key stays between the local room server and relay; it is not
-   placed in the invite URL or exposed to the browser client.
+   operator. Guests never receive that key.
 5. Create the link. A custom-relay invite asks the browser participant to
    confirm the relay endpoint before opening the encrypted channel.
 
-The relay field expects an **origin**, not `/host`: enter
-`wss://relay.example.com`, not `wss://relay.example.com/host`.
+Enter just the relay origin, such as `wss://relay.example.com`. Omit the `/host` path.
+
+## Use an existing room
+
+Changing **Open room with** updates the URLs shown under **Active links**. Select **Copy link** again to send a guest the same room in the selected client. Previously sent URLs still open their original client. Changing the relay requires a new room.
+
+**Open as host** uses the Pyratz Labs client regardless of the guest client. This option requires the Pyratz Labs relay. On a custom relay, use **Manage room agents** in Paseo.
 
 ## Trust and operational boundaries
 
-The invite fragment carries the relay origin for a selected relay. Fragments
-are not sent in ordinary HTTP requests, but the invite remains a bearer
-capability: share it only with intended collaborators.
+The invitation includes the relay origin and a secret after `#`. Browsers omit that fragment from HTTP requests. Anyone with the complete link can join and answer supported questions, so share it only with trusted teammates.
 
 Selecting a separately operated client can improve auditability because the
 relay operator no longer controls the first page load. It does not make an

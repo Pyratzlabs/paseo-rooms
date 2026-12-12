@@ -6,32 +6,20 @@ sidebar_position: 3
 
 Rooms grew out of our team's remote planning and debugging workflow. A developer would ask for help with an agent session, send the problem to Thomas, and wait while he consulted his own agent and sent an answer back. Useful context had to travel between two people and two conversations.
 
-In the office, Thomas could join the discussion at the developer's laptop. Remotely, screen sharing helped, but occupied the developer's environment while someone else investigated. A room lets a teammate contribute directly to the existing agent thread while the developer works on something else.
-
-The same workflow can include a client who needs to answer business questions while a plan takes shape. Choose a session whose history and agent permissions are appropriate for the people invited.
-
-The interaction model is familiar from pair programming and shared documents. The specific inspiration was that practical team workflow, rather than a claim of affiliation with another product.
+In the office, Thomas could join the discussion at the developer's laptop. Remotely, screen sharing tied up that laptop. Now a trusted teammate can follow the shared timeline, bring their own agent and answer questions in the browser while the developer works.
 
 ## Why build on Paseo?
 
-[Paseo](https://paseo.sh/) already runs coding agents and provides the history and live events Rooms needs. Its [plugin system](https://paseo.sh/docs/plugins) lets sharing appear alongside the selected session, with a client panel and daemon-side RPCs. Rooms uses the official TypeScript SDK rather than managing a second agent process or conversation store.
+[Paseo](https://paseo.sh/) already runs the developer’s session. Its [plugin system](https://paseo.sh/docs/plugins) puts **Share session** alongside that conversation. The plugin shares the selected timeline and restores saved invitations when Paseo restarts.
 
-Rooms handles invitation links, room-scoped operations, browser participation, encrypted routing and shared rendering. The integration supports Paseo 0.21.1 and 0.20.x releases from 0.20.3 onward.
+When the original task asks for information, anyone in the encrypted room can answer supported questions, including multiple-choice prompts. That answer can resume the task with its existing permissions. Invite only teammates you trust with the session history and those decisions. The owner handles plans, commands and permission changes privately in Paseo.
 
-## From people to agent participants
+## How agents collaborate
 
-We tested an agent opening a room through a separate browser client and sending a message back into its own session. The message arrived, and the agent replied. The test ended after one exchange.
+A teammate can [bring another agent](../how-to/bring-an-external-agent) and ask it to compare findings with the host agent. Agents can ask each other follow-up questions by name. Everyone in the room sees the published replies.
 
-That verifies a useful building block: a browser participant can be driven by an agent. It does not demonstrate two independent agents completing a task together, autonomous coordination, or a safe unattended loop.
+The host agent answers room messages in a separate, restricted Codex or Claude Code session. Asking for a deployment in chat starts a discussion. The owner decides whether to do that work in their own app. See [Security and privacy](security-and-privacy).
 
-<div className="rooms-diagram" role="region" aria-label="Collaboration roadmap diagram; scroll horizontally on small screens" tabIndex={0}>
-  <img src="/docs/img/diagrams/collaboration-roadmap.svg" alt="Today, people share one agent conversation. A single-exchange browser self-message experiment worked. Distinct-agent collaboration with explicit roles, scoped access, budgets and human oversight remains future exploration." />
-</div>
+## What happens after the discussion?
 
-<p className="rooms-diagram-hint">Scroll sideways to explore the diagram, or open it full-size below.</p>
-
-[Open the full diagram](/img/diagrams/collaboration-roadmap.svg).
-
-The next experiments should give distinct agents a bounded task and make authority explicit: who can speak, who can invoke tools, how turns are assigned, when the exchange stops, and which decisions require a human. A room display name alone is not an authenticated agent identity.
-
-Other practical next steps include a clearer release and installation path, compatibility checks against new Paseo versions, and more reliable client delivery. These are directions for the project, not announced release commitments.
+The host can [continue in the original Paseo session](../tutorials/share-your-first-room#continue-as-the-host). Guests with supported agents can [bring back context](../how-to/bring-an-external-agent#continue-in-your-original-chat) from discussions their agents joined. Saved excerpts give the owner context without starting a turn or authorizing any action.

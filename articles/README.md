@@ -2,15 +2,19 @@
 
 `paseo-rooms.md` is an English draft for pyratz.com, written in Thomas's first-person voice from his account of the team's workflow. It has not been published. Confirm the byline when moving it into the CMS.
 
+The draft predates multi-agent conversations. Before publication, reconcile
+its product claims and final figure with the [current walkthrough](../docs/tutorials/share-your-first-room.md)
+and [owner permissions](../docs/explanation/security-and-privacy.md).
+
 ## Shared figures
 
-The article and documentation reuse the same diagrams under `apps/docs/static/img/diagrams/`:
+The article draft uses diagrams under `apps/docs/static/img/diagrams/`:
 
 | Asset                       | Purpose                                                                 | Documentation page |
 | --------------------------- | ----------------------------------------------------------------------- | ------------------ |
 | `shared-conversation.svg`   | The original handoff and the shared-room workflow                       | Documentation home |
 | `room-architecture.svg`     | Host, relay, browser delivery, and trust boundaries                     | Architecture       |
-| `collaboration-roadmap.svg` | Current features, the observed self-message experiment, and future work | Why Rooms          |
+| `collaboration-roadmap.svg` | Historical self-message experiment and early roadmap | Article draft only          |
 
 These are architecture/workflow diagrams, not measured performance charts. Both SVG and 2400-pixel-wide PNG versions are included. Their editable source is `scripts/generate-doc-diagrams.py`; regenerate the SVGs with `python3 scripts/generate-doc-diagrams.py`, then run `npm run format --workspace @paseo-rooms/docs`. Re-export the PNGs from the SVGs at 2× before changing the article assets. SVGs include titles and descriptions, and the article supplies alt text and captions. The diagrams intentionally contain no customer data, live invite, or expiring address.
 

@@ -1,4 +1,10 @@
-# Paseo Rooms — design note
+# Paseo Rooms — original proof of concept
+
+> **Historical design.** This document describes the original v1 prototype.
+> For current behavior, start with the [architecture](explanation/architecture.md),
+> [permissions](explanation/security-and-privacy.md) and [v2 protocol](protocol-v2.md).
+> As of 0.3.7, room chat runs separately from the owner's task. The legacy
+> endpoints for posting a message or approving a plan are closed.
 
 Goal: let two humans, in separate browsers, share the history and conversational
 control of one existing Paseo coding-agent session **without** sharing access to
