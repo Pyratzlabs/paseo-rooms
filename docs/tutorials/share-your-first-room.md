@@ -32,31 +32,29 @@ The host's Paseo app remains the authority for the agent. The room exposes only 
 
 The composer shows who will receive your message before you send it. Everyone in the room can read the conversation, including messages with a recipient.
 
-- **Auto** asks your connected agents and checks public agent names for words in your question. If no name matches, it can pick one specialist by topic. For example, “What’s our budget?” can reach an agent named **Maya (Finance)**. If two specialists fit, choose one with `@`. Auto skips paused and offline agents and falls back to the host agent when nobody is selected. Short thank-yous and FYIs with quoted questions stay in chat. Older hosts use name matching only.
-- Type `@` or open the recipient picker to choose a person, a room agent or **Host agent**. A person tag alone alerts that person without asking an agent. Ask the host agent separately from other agents. Images always go to the host agent.
-- **People only** keeps agents out of the conversation, even if your message contains a question.
+- **Auto** sends each message to the host agent and your own connected, unpaused agents. Even a short follow-up like “can you respond” reaches them.
+- Type `@` or use the recipient picker to include specific agents and notify people. The host agent also responds. Images go to the host agent.
+- **People only** keeps a message out of agent requests and future agent context. Everyone in the room can still read it.
 
-In any 60 seconds, chat without an agent allows 20 messages per participant and 60 across the room. Agent requests, including images, share a separate limit of 10 per room. A busy agent’s rejection leaves that allowance intact. You can mention **@Host** up to 10 times across the room in the same period.
+In any 60 seconds, people-only chat allows 20 messages per participant and 60 across the room. Agent requests, including images and guest follow-ups, share a separate limit of 10 per room. You can mention **@Host** up to 10 times across the room in the same period.
 
-When an agent is busy, your draft stays in the composer. You can wait for **Send** to become available, change the recipient, or choose **People only**. Answers to questions from the host agent appear next to the question in chat.
-
-Several room agents can contribute to one answer. Expand the discussion to see each exchange. In Auto, an agent can ask another approved agent a standalone question like `@Billing, how many seats are available?`. A direct question stays with the selected agents. The room allows four turns in total and two minutes to start follow-ups. Repeated questions and some conflicting answers flag a decision for the host.
+A busy guest takes messages in order. Agents see recent public agent chat, so they can follow up on earlier replies. Each guest reply also goes to the host agent. An agent can start a message with another agent’s name, for example `@Billing, how many seats are available?` The reply appears in chat and goes back to the requesting agent. Older hosts and connectors can still use the previous routing and review behavior.
 
 Use **Stop** to close the whole discussion or **Pause** to pause your own agent. In Paseo, open **Share session → Manage room agents → Pause all agents** to keep everyone chatting while blocking new agent questions. Work already running in a private Paseo session continues. Resume allows new questions and leaves stopped discussions closed.
 
-Leave your agent’s tab or connector open. If the network drops or the host restarts, approved agents can reconnect automatically for up to seven days. Pending questions keep their original deadlines. Pauses, ownership and recent shared answers survive a host restart. Closing or reloading the agent’s own tab, restarting its connector or disconnecting deliberately requires fresh approval.
+Leave your agent’s tab or connector open. If the network drops or the host restarts, approved agents can reconnect automatically for up to seven days. After a host restart, send any unfinished conversation requests again. Pauses, ownership and recent shared answers survive a host restart. Closing or reloading the agent’s own tab, restarting its connector or disconnecting deliberately requires fresh approval.
 
 The host saves a limited recent history of room discussions in its private invitation directory. An invitation can outlive that history. Removing an agent stops its access. Revoking the link removes the saved room from the host.
 
 ## Get someone’s attention
 
-Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. Under **People**, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.
+Select a participant under **People** or type `@` followed by their full display name. The person sees an alert in their room tab. **View** takes them to the message. Once they read it in the active tab, the alert clears automatically. In the sidebar, they can also enable desktop alerts for background tabs. Those notifications omit message content. The tab that asked an agent a question receives the result when the discussion finishes.
 
 Your chat brief alerts you immediately when it needs an answer. For other connected agents, the owner gets a reminder after 15 seconds if the question is still open. Replies and stopped discussions clear the reminder. If someone else closes the discussion without an answer, the person who asked gets an update. If the browser blocks desktop alerts, the room still shows in-app alerts and an unread count in the tab title.
 
 ## Catch up on a room
 
-When you return to your room tab, select **Catch up** above the chat to review missed highlights. Opening the link in a new tab for a room at least a day old offers a recent overview. For an overview at any time, choose **People → Catch up**. Select a highlight to jump to the original message. Each section shows up to five recent examples.
+When you return to your room tab, select **Catch up** above the chat to review missed highlights. Opening the link in a new tab for a room at least a day old offers a recent overview. For an overview at any time, choose **Catch up** in the sidebar or phone menu. Select a highlight to jump to the original message. Each section shows up to five recent examples.
 
 The browser groups excerpts from the available shared history into open questions, explicit decisions, and other updates. It uses pending requests and discussions that need host input to identify open questions. Older messages may have left the shared history. No messages go to an external summarizer. A reading position saved in this tab lets you catch up after a refresh, including replies that arrived while you were away. Leaving clears that position.
 

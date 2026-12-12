@@ -822,6 +822,7 @@ test(
     t.after(stop);
     t.after(() => closeConsultations());
     let published = deferred<void>();
+    let received: unknown;
     const { id } = await attachConsultation(
       {
         name: "Credits",
@@ -834,7 +835,8 @@ test(
       origin,
       async () => ({
         provider: null,
-        async answer() {
+        async answer(text, _signal, peers, _file, message) {
+          received = { text, peers, message };
           return "Approved answer.";
         },
         record() {
@@ -853,6 +855,34 @@ test(
       host.ask(guest.id, "Question " + i, "Host");
       await published.promise;
     }
+    // A follow-up still carries its own room context after the local view
+    // has recycled older questions. Context must stay out of saved Q&A.
+    published = deferred<void>();
+    const question = "@Credits, Confirm the pilot dates";
+    host.converse(
+      crypto.randomUUID(),
+      "Maya",
+      "Check the June launch",
+      [],
+      [],
+      () => true,
+      undefined,
+      async ({ fromAgent }) => (fromAgent ? "Confirmed." : question),
+      () => true,
+    );
+    await published.promise;
+    assert.deepEqual(received, {
+      text: question,
+      peers: ["Host agent"],
+      message: {
+        agentName: "Credits",
+        askedBy: "Host agent",
+        context: JSON.stringify({
+          speaker: "Maya",
+          text: "Check the June launch",
+        }),
+      },
+    });
     const state = await consultationRequest(
       "GET",
       ["api", "consultations"],
@@ -863,6 +893,7 @@ test(
     const current = state.consultations.find((c) => c.id === id);
     assert.equal(current?.status, "approved");
     assert.equal(current?.questions.length, 48);
+    assert.doesNotMatch(JSON.stringify(current), /Check the June launch/);
     assert.deepEqual(alerts, []);
   },
 );

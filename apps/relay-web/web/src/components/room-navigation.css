@@ -1,0 +1,372 @@
+.app {
+  --sidebar-width: 240px;
+  --sidebar-motion: 300ms cubic-bezier(0.35, 0, 0, 1);
+  --label-motion: 300ms cubic-bezier(0.15, 0.5, 0.5, 1);
+}
+.live-room:has(.room-navigation[data-collapsed="true"]) {
+  --sidebar-width: 60px;
+}
+.room-navigation {
+  position: fixed;
+  inset-block: 12px;
+  inset-inline-start: 12px;
+  display: grid;
+  grid-template-columns: 44px var(--sidebar-width);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  transition: grid-template-columns var(--sidebar-motion);
+  --row-size: 40px;
+  --inset: 10px;
+}
+.room-navigation.apps-only {
+  grid-template-columns: 44px;
+}
+.room-sidebar {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px var(--inset);
+  border-radius: 26px;
+  background: var(--surface-0);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    var(--shadow);
+}
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 52px;
+  padding-inline-start: calc(12px - var(--inset));
+  margin-bottom: 6px;
+  overflow: hidden;
+  font-size: 18px;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.sidebar-brand strong {
+  font-weight: 800;
+}
+.sidebar-brand .mark {
+  width: 36px;
+  height: 36px;
+}
+.room-navigation .navigation-icon {
+  flex: none;
+}
+.sidebar-toggle,
+.drawer-trigger,
+.drawer-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0;
+}
+.drawer-trigger:hover,
+.drawer-close:hover {
+  background: var(--surface-2);
+}
+.drawer-close {
+  margin-inline-start: auto;
+  outline-offset: -3px;
+}
+.sidebar-toggle {
+  position: absolute;
+  inset-inline-end: -22px;
+  top: 14px;
+  z-index: 1;
+  border-radius: 50%;
+}
+.sidebar-toggle svg {
+  background: var(--surface-2);
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  box-shadow: var(--header-shadow);
+  padding: 4px;
+  transition:
+    transform var(--sidebar-motion),
+    color 200ms,
+    border-color 200ms;
+}
+.sidebar-toggle:hover svg {
+  color: var(--text);
+  border-color: var(--field-border);
+}
+.sidebar-toggle[aria-expanded="false"] svg {
+  transform: rotate(180deg);
+}
+.sidebar-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sidebar-content > * {
+  flex: none;
+}
+.sidebar-content .agent-directory {
+  margin: 0;
+  gap: 2px;
+}
+.sidebar-content
+  :is(
+    .participants-heading,
+    .agent-link,
+    .room-alert-setting,
+    summary,
+    .room-exit-button,
+    .agent-directory-row,
+    .mention-person
+  ) {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: 100%;
+  min-height: var(--row-size);
+  gap: 12px;
+  margin: 0;
+  padding: 2px calc(20px - var(--inset));
+  text-align: start;
+  border-radius: 11px;
+  line-height: 20px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition:
+    background-color 200ms,
+    color 200ms;
+}
+.sidebar-content :is(.participants-heading, .agent-link) {
+  color: var(--accent);
+}
+.sidebar-content .participants-heading {
+  white-space: nowrap;
+  font-weight: 650;
+}
+.participant-count {
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding-inline: 5px;
+  margin-inline-start: auto;
+  color: var(--text);
+  border-radius: 99px;
+  background: var(--accent-surface);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-content :is(.agent-directory-row, .mention-person) {
+  padding-inline-start: calc(16px - var(--inset));
+  gap: 8px;
+  color: var(--text);
+}
+.sidebar-content :is(.agent-avatar, .participant-avatar) {
+  width: 28px;
+  height: 28px;
+}
+.sidebar-content .participant-avatar svg {
+  width: 16px;
+  height: 21px;
+}
+.sidebar-content :is(.participant-name, .agent-directory-row > span > bdi) {
+  font-size: 13.5px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.sidebar-content :is(.participant-role, .agent-directory-row small) {
+  font-size: 11.5px;
+  color: var(--text-extra-muted);
+  line-height: 16px;
+  font-weight: 500;
+}
+.sidebar-content :is(.agent-actions, .directory-entry > .agent-remove) {
+  margin-inline-start: calc(52px - var(--inset));
+  margin-block: 0 4px;
+}
+.sidebar-content .agent-actions {
+  gap: 8px;
+}
+.sidebar-content
+  :is(.room-alert-setting[aria-pressed="true"], .alert-help[open] summary) {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.sidebar-content
+  :is(
+    .agent-link,
+    .room-alert-setting,
+    summary,
+    .room-exit-button,
+    .agent-directory-row:enabled,
+    .mention-person
+  ):hover {
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+.sidebar-content .room-exit-button:hover {
+  color: var(--danger);
+}
+.sidebar-content :focus-visible {
+  outline-offset: -2px;
+}
+.sidebar-actions {
+  display: grid;
+  gap: 2px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-actions :is(.room-exit-control, .alert-help) {
+  margin: 0;
+}
+.sidebar-actions :is(small, .alert-help p) {
+  margin: 0;
+  padding: 0 10px 6px;
+  line-height: 1.4;
+  color: var(--text-extra-muted);
+}
+.sidebar-actions summary::-webkit-details-marker {
+  display: none;
+}
+.room-sidebar
+  :is(
+    .sidebar-brand strong,
+    .participants-heading > span,
+    .participant-label,
+    .agent-directory-row > span:last-child,
+    .agent-link span,
+    .sidebar-actions span
+  ) {
+  transition: opacity var(--label-motion);
+}
+
+@media (width >= 840px) {
+  .room-navigation[data-collapsed="true"]
+    :is(
+      .sidebar-brand strong,
+      .participants-heading > span:first-of-type,
+      .participant-label,
+      .agent-directory-row > span:last-child,
+      .agent-link span,
+      .sidebar-actions span,
+      .room-exit-control small
+    ) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+  .room-navigation[data-collapsed="true"] .participant-count {
+    min-width: 10px;
+    height: 10px;
+    padding: 0;
+    font-size: 0;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--surface-0);
+    position: absolute;
+    inset-inline-start: calc(34px - var(--inset));
+    top: 6px;
+  }
+  .room-navigation[data-collapsed="true"]
+    :is(.agent-actions, .agent-remove, .agent-context-note, .alert-help p) {
+    display: none;
+  }
+  .room-navigation[data-collapsed="true"] .sidebar-content {
+    scrollbar-width: none;
+  }
+  .room-navigation[data-collapsed="true"]
+    :is(.agent-directory-row, .mention-person):has(.room-activity)::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    background: var(--live-text);
+    box-shadow: 0 0 0 2px var(--surface-0);
+    border-radius: 50%;
+    position: absolute;
+    top: 4px;
+    inset-inline-end: 4px;
+  }
+  .room-navigation[data-collapsed="true"]
+    .agent-directory-row:has(.needs-review)::after {
+    background: var(--waiting-text);
+  }
+}
+@media (pointer: coarse), (width < 840px) {
+  .room-navigation {
+    --row-size: 44px;
+    --inset: 7px;
+  }
+}
+@media (width < 840px) {
+  .room-drawer {
+    position: fixed;
+    inset: 12px auto 12px 12px;
+    margin: 0;
+    width: min(344px, 100vw - 24px);
+    height: calc(100dvh - 24px);
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    overflow: visible;
+    color: var(--text);
+  }
+  .room-drawer::backdrop {
+    background: #07040cad;
+  }
+  .room-navigation {
+    position: static;
+    height: 100%;
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .room-navigation.apps-only {
+    position: relative;
+    inset: auto;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 52px 7px 10px;
+    background: var(--surface-0);
+    border-radius: 26px;
+  }
+  .apps-only .drawer-close {
+    position: absolute;
+    top: 6px;
+    inset-inline-end: 8px;
+  }
+  .room-drawer[open] .room-navigation {
+    animation: drawer-in var(--sidebar-motion);
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(calc(-100% - 12px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app {
+    --sidebar-motion: 0s;
+    --label-motion: 0s;
+  }
+  .room-navigation * {
+    transition: none;
+  }
+}

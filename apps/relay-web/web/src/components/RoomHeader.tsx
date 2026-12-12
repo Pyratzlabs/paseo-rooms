@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { IntelligenceSwitcher } from "./IntelligenceSwitcher";
+import { RoomNavigation } from "./RoomNavigation";
 import { RoomMark } from "./RoomMark";
 
 export function RoomHeader({
@@ -7,21 +7,22 @@ export function RoomHeader({
   description,
   children,
   notice,
+  navigation,
 }: {
   title: string;
   description?: string;
   children?: ReactNode;
   notice?: ReactNode;
+  navigation?: ReactNode;
 }) {
   const detailsId = useId();
   return (
     <header className="room-header">
-      <div
-        className={description ? "header header-with-description" : "header"}
-      >
+      <div className="header">
+        {navigation ?? <RoomNavigation />}
         <RoomMark />
         <div className="title-wrap">
-          <span className="room-brand">Paseo Rooms</span>
+          {!children && <span className="room-brand">Paseo Rooms</span>}
           <h1 title={title}>
             {children ? (
               <button
@@ -49,12 +50,9 @@ export function RoomHeader({
               title
             )}
           </h1>
+          {description && <p className="room-description">{description}</p>}
         </div>
-        {description && <p className="room-description">{description}</p>}
-        <div className="header-actions">
-          {children}
-          <IntelligenceSwitcher />
-        </div>
+        {children}
       </div>
       {children && (
         <section

@@ -1,3 +1,6 @@
+import { unref } from "./room-timers.js";
+import { RoomConversations } from "./room-conversation.js";
+import type { ConversationHost } from "./conversation-host.js";
 import {
   createHash,
   randomBytes,
@@ -61,10 +64,6 @@ type Exchange = {
 };
 
 const randomId = () => randomBytes(16).toString("base64url");
-// The plugin runtime can return numeric timer handles instead of Node timers.
-export function unref(timer: number | { unref?(): void }) {
-  if (typeof timer === "object") timer.unref?.();
-}
 const code = () => randomInt(1_000_000).toString().padStart(6, "0");
 const verifier = (secret: string) =>
   createHash("sha256").update(secret).digest("base64url");
@@ -93,12 +92,28 @@ export class RoomAgents {
   private history: RoomAgentExchange[] = [];
   private threads: RoomThread[] = [];
   private submissions = new Map<string, { id: string; fingerprint: string }>();
+  private readonly conversations = new RoomConversations({
+    agents: () => this.snapshot().agents,
+    people: () => this.people(),
+    busy: (id) => this.isBusy(id),
+    send: (id, kind, payload) => this.connectors.get(id)?.send(kind, payload),
+    canQueue: (entry) =>
+      this.hasCapacity(1, Buffer.byteLength(JSON.stringify(entry))),
+    history: () => this.history,
+    threads: () => this.threads,
+    publish: () => unattended(() => this.publish()),
+    released: (entry) => {
+      const c = this.connectors.get(entry.agentId);
+      if (c) c.lastAccepted = entry.id;
+      this.released?.(entry, false);
+    },
+  });
   private frozen = false;
   get paused() {
     return this.frozen;
   }
   get pending() {
-    return this.active.size > 0;
+    return this.active.size > 0 || this.conversations.pending;
   }
 
   constructor(
@@ -124,6 +139,10 @@ export class RoomAgents {
     const interrupted = new Set(
       active.filter((e) => e.consulting || e.dialogue).map((e) => e.current.id),
     );
+    for (const entry of this.history) {
+      if (entry.status === "pending" && this.conversations.has(entry.id))
+        interrupted.add(entry.id);
+    }
     const pending = active
       .filter((e) => !e.consulting && !e.dialogue)
       .map((e) => {
@@ -163,7 +182,7 @@ export class RoomAgents {
       ),
       history: this.history.map((entry) =>
         interrupted.has(entry.id)
-          ? { ...entry, status: "closed" as const }
+          ? { ...entry, activity: undefined, status: "closed" as const }
           : entry,
       ),
       threads: this.threads,
@@ -351,6 +370,7 @@ export class RoomAgents {
     questionId: string,
     status: AgentActivity,
   ): boolean {
+    if (this.conversations.activity(agentId, questionId, status)) return true;
     const turn = [...this.active.values()].find(
       (e) => e.current.id === questionId && e.current.agentId === agentId,
     );
@@ -379,11 +399,17 @@ export class RoomAgents {
 
   setPaused(paused: boolean) {
     this.frozen = paused;
+    if (paused) this.endConversations();
     if (paused) for (const e of this.active.values()) this.end(e);
     this.publish();
   }
 
+  endConversations() {
+    this.conversations.cancel(() => true);
+  }
+
   private cancelAgent(c: Connector) {
+    this.conversations.cancel((cnv) => cnv.participants.has(c.registration.id));
     for (const e of this.active.values())
       if (
         e.first === c ||
@@ -395,6 +421,7 @@ export class RoomAgents {
 
   leaveMember(ownerId: string) {
     this.verifiedOwners.delete(ownerId);
+    this.conversations.cancel((c) => c.thread.authorId === ownerId);
     for (const e of this.active.values())
       if (e.discussion?.thread.authorId === ownerId) this.cancelGroup(e);
     // Publish and save the departure as a single operation. In particular,
@@ -417,6 +444,90 @@ export class RoomAgents {
 
   submission(key: string) {
     return this.submissions.get(key);
+  }
+
+  private hasCapacity(count: number, bytes: number) {
+    const active = this.history.filter((e) => e.status === "pending");
+    const open = this.threads.filter((t) => t.status === "pending");
+    return (
+      active.length + count <= 32 &&
+      Buffer.byteLength(JSON.stringify([active, open])) + bytes <= 36 * 1024
+    );
+  }
+
+  askFromHost(
+    agent: RoomAgent,
+    question: string,
+    admit: () => boolean,
+    host: ConversationHost,
+    budget: () => boolean,
+  ) {
+    return this.converse(
+      randomId(),
+      "Host agent",
+      question,
+      [],
+      [agent],
+      admit,
+      undefined,
+      host,
+      budget,
+      true,
+    );
+  }
+
+  converse(
+    authorId: string,
+    author: string,
+    message: string,
+    participantIds: string[],
+    targets: RoomAgent[],
+    admit: () => boolean,
+    submission: { key: string; fingerprint: string } | undefined,
+    host: ConversationHost,
+    budget: () => boolean,
+    hostInitiated = false,
+  ) {
+    if (this.frozen) throw new Error("agent_paused");
+    if (
+      message.length > (targets.length ? MAX_AGENT_QUESTION : MAX_AGENT_ANSWER)
+    )
+      throw new Error("invalid_question");
+    for (const target of targets) {
+      const current = this.connectors.get(target.id)?.registration;
+      if (current?.status !== "approved" || current.paused)
+        throw new Error("agent_unavailable");
+    }
+    const thread: RoomThread = {
+      id: randomId(),
+      authorId,
+      author,
+      message,
+      participantIds,
+      conversation: true,
+      ...(hostInitiated && { hostInitiated }),
+      timestamp: new Date().toISOString(),
+      status: "pending",
+    };
+    // Pending deliveries cannot be evicted to fit the encrypted welcome.
+    const count = targets.length + (hostInitiated ? 0 : 1);
+    if (
+      !this.hasCapacity(
+        count,
+        Buffer.byteLength(JSON.stringify(thread)) + count * 1536,
+      ) ||
+      !admit()
+    )
+      throw new Error("rate_limited");
+    this.threads.push(thread);
+    if (submission)
+      this.submissions.set(submission.key, {
+        id: thread.id,
+        fingerprint: submission.fingerprint,
+      });
+    this.conversations.start(thread, targets, host, budget);
+    this.publish();
+    return thread.id;
   }
 
   post(
@@ -653,9 +764,10 @@ export class RoomAgents {
     // Invalidate the previous transport before accepting any more replies.
     // Its asynchronous close event must not evict the replacement.
     old();
-    const pending = [...this.active.values()].find(
-      (e) => e.current.agentId === id,
-    )?.delivery;
+    const pending =
+      [...this.active.values()].find((e) => e.current.agentId === id)
+        ?.delivery ?? this.conversations.pendingFor(id)?.delivery;
+    this.conversations.pump();
     this.changed();
     return { ...c.registration, pending, lastAccepted: c.lastAccepted };
   }
@@ -674,6 +786,7 @@ export class RoomAgents {
   }
 
   isBusy(agentId: string): boolean {
+    if (this.conversations.pendingFor(agentId)) return true;
     return Array.from(this.active.values()).some(
       ({ first, second }) =>
         first.registration.id === agentId ||
@@ -910,6 +1023,12 @@ export class RoomAgents {
     );
     const connector = this.connectors.get(agentId);
     if (
+      !e &&
+      connector?.registration.status === "approved" &&
+      !connector.registration.offline
+    )
+      return this.conversations.reply(agentId, id, answer, decline);
+    if (
       !e ||
       e.consulting ||
       connector?.registration.status !== "approved" ||
@@ -978,6 +1097,10 @@ export class RoomAgents {
   }
 
   stop(id: string): boolean {
+    if (this.conversations.cancel((c) => c.thread.id === id)) {
+      this.publish();
+      return true;
+    }
     const e =
       this.active.get(id) ??
       [...this.active.values()].find((e) => e.discussion?.thread.id === id);
@@ -1051,6 +1174,7 @@ export class RoomAgents {
   }
 
   private publish(): void {
+    this.conversations.pump();
     // Leave room for host timeline, presence and questions in the encrypted welcome.
     while (
       this.history.length > 32 ||

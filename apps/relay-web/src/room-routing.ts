@@ -4,7 +4,13 @@ import {
   validId,
   MAX_MESSAGE_BYTES,
 } from "../shared/room-attachments.js";
-import { isQuietMessage, suggestedAgents } from "../shared/room-routing.js";
+import type { ConversationHost } from "./conversation-host.js";
+import { MAX_AGENT_ANSWER } from "../shared/room-agents.js";
+import {
+  conversationAgents,
+  isQuietMessage,
+  suggestedAgents,
+} from "../shared/room-routing.js";
 import { discussionIntent } from "../shared/discussion-intent.js";
 import type { ConsultHost } from "./consult-host.js";
 import { requestsHostConsultation } from "../shared/host-consultation.js";
@@ -93,6 +99,7 @@ export async function routeMessage(
   native: (message: string, id: string) => Promise<void>,
   mentionHost: (message: string) => void,
   consult?: ConsultHost,
+  host?: ConversationHost,
 ): Promise<string> {
   if (
     !isObject(input) ||
@@ -104,7 +111,17 @@ export async function routeMessage(
     throw new Error("invalid_question");
   const mode = input.mode;
   const message = input.message.trim();
-  const agentIds = targetIds(input.agentIds, "host-agent", 4);
+  const conversation = input.conversation === true;
+  if (
+    conversation &&
+    (!host || input.dialogue || input.hostConsultation || input.topicRouting)
+  )
+    throw new Error("invalid_recipient");
+  const agentIds = targetIds(
+    input.agentIds,
+    "host-agent",
+    conversation ? 5 : 4,
+  );
   const participantIds = targetIds(input.participantIds, "host", 32);
   const dialogue = input.dialogue === true;
   if (
@@ -118,7 +135,10 @@ export async function routeMessage(
     (mode !== "direct" && agentIds.length) ||
     (mode === "auto" && participantIds.length) ||
     (mode === "direct" && !agentIds.length && !participantIds.length) ||
-    (!dialogue && agentIds.includes("host-agent") && agentIds.length > 1)
+    (!conversation &&
+      !dialogue &&
+      agentIds.includes("host-agent") &&
+      agentIds.length > 1)
   )
     throw new Error("invalid_recipient");
   // Legacy composers previewed label matches only. Use topic suggestions
@@ -140,6 +160,7 @@ export async function routeMessage(
         agentIds,
         participantIds,
         topicRouting,
+        ...(conversation ? ["conversation"] : []),
         ...(mayConsult ? [true] : []),
         ...(dialogue ? ["dialogue", input.dialoguePartner] : []),
       ]),
@@ -163,12 +184,17 @@ export async function routeMessage(
   if (agents.paused && agentIds.length) throw new Error("agent_paused");
   const recipients =
     mode === "auto" && !agents.paused
-      ? suggestedAgents(
-          message,
-          available,
-          agents.ownedBy(member.id).map((a) => a.id),
-          topicRouting,
-        )
+      ? conversation
+        ? conversationAgents(
+            available,
+            agents.ownedBy(member.id).map((a) => a.id),
+          )
+        : suggestedAgents(
+            message,
+            available,
+            agents.ownedBy(member.id).map((a) => a.id),
+            topicRouting,
+          )
       : agentIds
           .filter((id) => id !== "host-agent")
           .map((id) => {
@@ -176,7 +202,9 @@ export async function routeMessage(
             if (!target || target.paused) throw new Error("agent_unavailable");
             return target;
           });
+  const chat = conversation && mode !== "people" && !agents.paused;
   const toHost =
+    chat ||
     (explicitlyHost && !dialogue) ||
     (mode === "auto" &&
       !agents.paused &&
@@ -192,7 +220,22 @@ export async function routeMessage(
       toHost || recipients.length ? rateLimit : undefined,
     );
   let result: Promise<string>;
-  if (toHost) {
+  if (chat && host && available.length && message.length <= MAX_AGENT_ANSWER) {
+    result = Promise.resolve(
+      agents.converse(
+        member.id,
+        member.name,
+        message,
+        participantIds,
+        recipients,
+        admit,
+        { key, fingerprint },
+        host,
+        rateLimit,
+      ),
+    );
+  } else if (toHost) {
+    if (recipients.length) throw new Error("invalid_question");
     if (!admit()) throw new Error("rate_limited");
     const id = randomUUID();
     result = native(message, id).then(() => id);

@@ -115,7 +115,8 @@ test("room setup starts with three apps and keeps alternate instructions collaps
     "utf8",
   );
   assert.doesNotMatch(inline, /localStorage|sessionStorage|window\.open/);
-  assert.match(inline, /Answer routine questions automatically/);
+  assert.match(inline, /send replies automatically/);
+  assert.match(inline, /read-only copy[^]*recent shared chat/);
   assert.match(inline, /consent: true/);
   assert.match(inline, /Send to room/);
   assert.match(link, /Ask Codex[\s\S]*?Send to room/);
@@ -291,6 +292,7 @@ async function roomComponents() {
         export { Timeline } from "./components/Timeline";
         export { InlineAgents } from "./inline-agent";
         export { Participants } from "./components/Participants";
+        export { RoomNavigation } from "./components/RoomNavigation";
         export { roomRecipients, routePreview, mentionAt } from "./recipients";
         export { discussionIntent } from "../../shared/discussion-intent";
         export { connectorDownload } from "./connector-download";
@@ -318,12 +320,38 @@ const {
   Timeline,
   InlineAgents,
   Participants,
+  RoomNavigation,
   roomRecipients,
   routePreview,
   mentionAt,
   discussionIntent,
   connectorDownload,
 } = await roomComponents();
+
+test("the room rail opens only the other suite destinations without sending a referrer", () => {
+  const markup = renderToStaticMarkup(
+    React.createElement(RoomNavigation, null, "Room controls"),
+  );
+  const links = [...markup.matchAll(/<a\s[^>]*>/g)].map(([tag]) => tag);
+  assert.deepEqual(
+    links.map((link) => link.match(/href="([^"]+)"/)?.[1]),
+    [
+      "https://pyratzcorp.com/en/intelligence",
+      "https://mrchief.ai/",
+      "https://echo.pyratz.com/",
+      "https://rainmaker.pyratz.com/",
+      "https://code-voucher.pyratz.com/",
+      "https://grants.mrchief.ai/",
+      "https://adsgroom.pyratz.com/",
+    ],
+  );
+  for (const link of links) {
+    assert.match(link, /target="_blank"/);
+    assert.match(link, /rel="noopener noreferrer"/);
+    assert.match(link, /aria-label="[^"]+"/);
+  }
+  assert.equal(markup.match(/Room controls/g)?.length, 1);
+});
 
 test("the first setup view shows one copy button and the private paste field together", () => {
   for (const [provider, mac] of [
@@ -522,6 +550,8 @@ test("private reviews stay on the owner’s matching exchange in chat and discus
   const draft = "Unpublished recommendation";
   function render({
     threaded,
+    conversation = false,
+    automatic = false,
     ownedId = agent.id,
     ownership = "approved",
     controlAgentId = agent.id,
@@ -545,6 +575,7 @@ test("private reviews stay on the owner’s matching exchange in chat and discus
       online: true,
       state: {
         status: "approved",
+        automatic,
         agentId: controlAgentId,
         agentName: agent.name,
         questions: [
@@ -568,6 +599,7 @@ test("private reviews stay on the owner’s matching exchange in chat and discus
         ? [
             {
               id: "discussion",
+              conversation,
               author: "Jo",
               authorId: "person",
               message: "Ask each other about active sessions.",
@@ -588,12 +620,22 @@ test("private reviews stay on the owner’s matching exchange in chat and discus
       ),
     );
   }
-  for (const threaded of [false, true]) {
-    const mine = render({ threaded });
+  for (const variant of [
+    { threaded: false },
+    { threaded: true },
+    { threaded: true, conversation: true },
+  ]) {
+    const mine = render(variant);
     assert.match(mine, /Unpublished recommendation/);
     assert.equal(mine.match(/Send to room/g)?.length, 1);
     assert.doesNotMatch(mine, /private-action-key|Agent controls/);
-    assert.match(render({ threaded, proposal: "" }), /Ask Codex/);
+    assert.match(
+      render({ ...variant, proposal: "" }),
+      /Ask Codex for a private draft/,
+    );
+    const automatic = render({ ...variant, proposal: "", automatic: true });
+    assert.match(automatic, /Ask Codex to reply directly/);
+    assert.doesNotMatch(automatic, /Send to room/);
     // Identical names and text must never substitute for the ID checks.
     for (const mismatch of [
       { ownedId: "other" },
@@ -601,16 +643,203 @@ test("private reviews stay on the owner’s matching exchange in chat and discus
       { controlAgentId: "other" },
       { questionId: "other" },
     ]) {
-      const hidden = render({ threaded, ...mismatch });
+      const hidden = render({ ...variant, ...mismatch });
       assert.doesNotMatch(
         hidden,
         /Unpublished recommendation|Send to room|Private review|private-action-key/,
       );
       assert.doesNotMatch(
-        render({ threaded, ...mismatch, proposal: "" }),
+        render({ ...variant, ...mismatch, proposal: "" }),
         /Ask Codex|Decline question/,
       );
     }
+  }
+});
+
+test("conversation previews route by membership and tags regardless of wording", () => {
+  const qa = { id: "qa", name: "QA", ownerName: "Jo" };
+  const finance = { id: "fin", name: "Finance", ownerName: "Lee" };
+  const away = { id: "away", name: "Away", ownerName: "Jo", offline: true };
+  const paused = {
+    id: "paused",
+    name: "Paused",
+    ownerName: "Jo",
+    paused: true,
+  };
+  const people = [{ id: "host", name: "Host", role: "host" }];
+  const preview = (
+    message,
+    { only = false, image = false, chosen = [], ...extra } = {},
+  ) => {
+    const collaboration = {
+      conversation: true,
+      routing: true,
+      topicRouting: true,
+      hostConsultation: true,
+      dialogue: true,
+      agents: [qa, finance, away, paused],
+      ownedAgents: [qa, away, paused].map((a) => ({
+        ...a,
+        status: "approved",
+      })),
+      exchanges: [],
+      ...extra,
+    };
+    return routePreview(
+      message,
+      { collaboration, recipients: roomRecipients(people, collaboration) },
+      chosen,
+      only,
+      image,
+    );
+  };
+  for (const message of [
+    "Thanks!",
+    "FYI",
+    "Budget for Finance?",
+    "😃",
+    "What's left?\nThree things.",
+    "hola",
+    "‘@Finance’",
+  ]) {
+    const p = preview(message);
+    assert.equal(p.blocked, false);
+    assert.deepEqual(p.route, {
+      conversation: true,
+      mode: "auto",
+      agentIds: [],
+      participantIds: [],
+    });
+    assert.match(p.hint, /Host agent, QA/);
+    assert.doesNotMatch(p.hint, /Finance|Away|Paused/);
+  }
+  for (const message of [
+    "@Finance",
+    "@Finance thanks",
+    "@Finance, ask the host agent about disk space",
+    "@Finance: talk to the host agent about which sessions we can safely remove",
+  ]) {
+    const p = preview(message);
+    assert.equal(p.blocked, false);
+    assert.deepEqual(p.route, {
+      conversation: true,
+      mode: "direct",
+      agentIds: ["fin"],
+      participantIds: [],
+    });
+    assert.match(p.hint, /Host agent, Finance/);
+    assert.equal(p.suggestedDraft, undefined);
+  }
+  assert.match(preview("@Host, thanks").hint, /Host agent.*Notify Host/);
+  const multi = preview("@Host agent @QA @Finance @Host, hola", {
+    exchanges: [{ agentId: qa.id, status: "pending" }],
+  });
+  assert.equal(multi.blocked, false);
+  assert.match(multi.hint, /Queued for QA/);
+  assert.deepEqual(multi.route, {
+    conversation: true,
+    mode: "direct",
+    agentIds: ["host-agent", "qa", "fin"],
+    participantIds: ["host"],
+  });
+  assert.match(preview("@Away, later").hint, /Queued for Away/);
+  assert.ok(preview("@Paused, yes").blocked);
+  for (const options of [{ only: true }, { paused: true }]) {
+    assert.deepEqual(preview("@QA @Host, hi", options).route, {
+      conversation: true,
+      mode: "people",
+      agentIds: [],
+      participantIds: ["host"],
+    });
+  }
+  assert.ok(preview("@Unknown hello").blocked);
+  assert.ok(
+    preview("@QA hello", { chosen: [{ ...qa, id: "departed", kind: "agent" }] })
+      .blocked,
+  );
+  assert.ok(
+    preview("@QA hello", { agents: [qa, { ...qa, id: "duplicate" }] }).blocked,
+  );
+  assert.equal(preview("", { image: true }).blocked, false);
+  assert.ok(preview("@QA look", { image: true }).blocked);
+  assert.ok(preview("a".repeat(1025)).blocked);
+  assert.equal(preview("a".repeat(1025), { ownedAgents: [] }).blocked, false);
+  assert.ok(preview("a".repeat(3073), { only: true }).blocked);
+});
+
+test("conversation chat shows each released turn once, in order, as plain text", () => {
+  const hostAnswer = "Sure!\n\nCheck the credentials first. <img src=x>";
+  const guestAnswer = "¿Por qué?\n**Una pregunta**";
+  function render(status) {
+    return renderToStaticMarkup(
+      React.createElement(Timeline, {
+        items: [],
+        questions: [],
+        collaboration: {
+          routing: true,
+          conversation: true,
+          agents: [],
+          threads: [
+            {
+              id: "chat",
+              author: "Sam",
+              authorId: "person",
+              conversation: true,
+              message: "**Hola**",
+              status,
+              answer: guestAnswer,
+            },
+          ],
+          exchanges: [
+            {
+              id: "a",
+              discussionId: "chat",
+              agentId: "host-agent",
+              agentName: "Host agent",
+              status: "answered",
+              question: "internal prompt",
+              answer: hostAnswer,
+            },
+            {
+              id: "b",
+              discussionId: "chat",
+              agentId: "guest",
+              agentName: "QA",
+              status: "answered",
+              question: "internal prompt",
+              answer: guestAnswer,
+            },
+            ...(status === "pending"
+              ? [
+                  {
+                    id: "c",
+                    discussionId: "chat",
+                    agentId: "guest",
+                    agentName: "QA",
+                    status: "pending",
+                    activity: "working",
+                  },
+                ]
+              : []),
+          ],
+        },
+      }),
+    );
+  }
+  for (const status of ["pending", "answered", "closed"]) {
+    const markup = render(status);
+    assert.match(
+      markup,
+      /\*\*Hola\*\*[^]*Host agent[^]*Sure!\n\nCheck the credentials first\. &lt;img src=x&gt;[^]*QA[^]*¿Por qué\?\n\*\*Una pregunta\*\*/,
+    );
+    assert.equal(markup.match(/Una pregunta/g)?.length, 1);
+    assert.equal(markup.match(/data-thread-reply="chat"/g)?.length, 1);
+    assert.doesNotMatch(
+      markup,
+      /internal prompt|<img|Room summary|Agent discussion/,
+    );
+    assert.equal(markup.includes("Stop discussion"), status === "pending");
+    assert.equal(markup.includes("Discussion closed"), status === "closed");
   }
 });
 

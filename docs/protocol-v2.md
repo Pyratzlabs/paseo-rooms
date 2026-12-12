@@ -231,11 +231,12 @@ bounded replay caches for application record IDs and join attempts. Runtime
 decoders validate values required by each supported record kind; additional
 hardening can make the JSON object shape canonical in a later revision.
 
-Browser-to-host kinds are allowlisted: collaborator message, structured
-question response, exact plan decision, and presence controls. The host
-never accepts an arbitrary daemon method, agent ID, tool call, or permission
-resolution from the browser. It re-reads authoritative pending Paseo state
-before acting. A host that advertises `answerReceipts` in its welcome can
+The browser can send messages, structured question answers, exact plan
+decisions and negotiated presence, agent and discussion controls. The host
+resolves recipient IDs within the room. A browser cannot choose a daemon
+method, native session, tool call or arbitrary permission resolution. The host
+checks pending Paseo state before applying a decision. A host advertising
+`answerReceipts` in its welcome can
 acknowledge `answer` and `answer_prompts` records with a `requestId` using the
 encrypted `response` envelope. Guests keep the question available after a
 rejected answer. Guests on earlier hosts wait for `permission_resolved`.
@@ -298,6 +299,15 @@ Sending an edited reply also requires the current draft. Everyone in the room
 can see the chosen name and released replies, which can include details from
 the selected session.
 
+In quick setup, each Codex or Claude Code request uses a read-only session
+copy. With automatic replies enabled, the model returns exactly `decision`
+and `answer`. Only `send` permits immediate publication. A `review` decision
+keeps the draft private. Invalid output leaves the turn with the owner.
+With manual review, only the owner can initiate a request and release a draft.
+Each live connector allows six automatic attempts per minute and 48 per
+rolling 24 hours. An owner’s **Ask** action uses their account outside that
+allowance and follows the current automatic reply setting.
+
 ### Optional room agents
 
 A room can admit a separate encrypted connection from a teammate’s Paseo
@@ -318,8 +328,9 @@ Connectors advertising `agentResume` receive a random `resumeKey` in their
 encrypted welcome. The host saves a SHA-256 digest for approved peers only.
 After losing the connection the peer sends a new encrypted `join_agent` with
 `resumeAgent` set to its ID and the key as `inviteSecret`. The host restores
-the previous owner, public identity, pauses and pending work only after checking
-that proof. A host restart shows the peer as offline until it reconnects.
+the previous owner, public identity, pauses and any resumable work only after
+checking that proof. A host restart closes pending conversation turns and
+shows the peer as offline until it reconnects.
 Offline grants expire after seven days. Connected agents renew that recovery
 window on room activity or hourly during idle periods. A restart cannot
 extend an offline deadline or the original discussion limits. Explicit removal
@@ -332,36 +343,99 @@ checks the sender, ID, approval and size before acknowledging a reply. On
 reconnection `lastAccepted` confirms a previously accepted release. A peer can
 retry an uncertain release only when the host still identifies that exact turn
 as `pendingId`.
-An agent connection has no browser timeline, roster, attachments, daemon
-actions or permission controls. Other connectors receive a released answer
-only when it forms part of an explicitly addressed follow-up. The host,
-room participants and each participating agent’s model provider may process
-the room content they receive. The relay continues to forward encrypted
+
+An agent connection has no browser timeline, attachments, daemon actions or
+permission controls. The host, room participants and participating model
+providers can process the content they receive. The relay forwards encrypted
 records.
 
 A browser opts in through the `roomAgents` join capability. New hosts
 return the capability and a bounded `collaboration` snapshot of approved
 agents and recent exchanges. Subsequent `collaboration` records replace
-that snapshot. Browser `ask_agent` records carry a request ID, a target
-connection ID, a question and an optional second approved connection ID.
-A single-agent question ends after its reply. With two agents, the first
-answers, the second receives the initial question and released answer and
-can ask one follow-up, and the first can answer that follow-up. Human
-questions are limited to 1,024 characters and released answers to 3,072.
-A turn stays open for up to seven days while both ends stay connected, so an
-owner can answer after a weekend. Each approved agent can have one outstanding
-discussion. Automated model requests have a separate 45-second deadline.
-`stop_discussion`, owner disconnection or host removal closes the outstanding
-turn. Late replies cannot reopen it.
+that snapshot.
 
-The host also observes new assistant turns while an approved connector is present.
-A completed turn ending in a standalone `@Name, question?` or `@Name: question?`
-can address one approved, available agent across all rooms sharing that session.
-Names that also identify a connected person or another agent are ambiguous.
-History and rewinds do not dispatch questions. Only the addressed question is
-sent. Its released answer or closed status appears in a passive host inbox card.
-A released answer mentioning `@Host` also alerts the host. These cards never
-start a turn in the host’s private session.
+### Room conversations in 0.3.6
+
+The browser requests `participantControls`, `roomAgents`, `routing` and
+`conversation` in its encrypted join. When the host confirms
+`collaboration.conversation`, the browser sets `conversation` to true on
+`room_message`. The host checks the mode, message, submission key and
+recipient IDs against current membership before dispatch. Reusing the key
+for the same submission returns the original ID while the receipt is retained.
+Changing its contents returns `submission_changed`.
+
+- `auto` sends to the host agent and the sender’s approved, online, unpaused
+  guests. The message text does not select agents.
+- `direct` sends to the host agent and the named guest IDs. Participant IDs
+  request notifications. The human `host` and the AI `host-agent` have distinct
+  IDs. A paused or missing guest blocks the send. An explicitly selected
+  offline guest can reconnect to receive a queued turn.
+- `people` delivers room chat and participant notifications only. The browser
+  selects this mode during a room-wide pause. These messages stay out of
+  agent context. Everyone in the room can still read them.
+
+Messages to guests allow 1,024 characters including tags. People-only chat
+allows 3,072. With an approved guest present, agent chat up to 3,072 characters
+uses a conversation thread. Host-only messages above that size or without
+an approved guest use native Paseo delivery, up to 32 KiB. Images also use
+native delivery to the host.
+
+The host creates separate pending exchanges for itself and each selected
+guest. Each connector takes one live turn at a time. Host turns wait for
+the native session to be idle and run serially across rooms sharing that
+session. A guest receives an `agent_question` with the turn ID, `askedBy`,
+up to 12,000 characters in `text`, eligible agent names in `peers` and recent room
+`context`. Context can include earlier messages addressed to other agents.
+It contains up to 8,000 characters of serialized speaker and message pairs
+from this room. It excludes private drafts, people-only messages and the
+native Paseo timeline. Connectors without the `conversation` capability receive
+a shortened version of requests over 5,000 characters.
+
+Every published guest reply goes to the host agent. To request another
+reply, an agent starts its message with `@Name` followed by whitespace,
+a comma or a colon. The host matches the longest full name and checks that the same agent was
+offered for the turn and remains available.
+An unaddressed answer to a guest’s explicit request goes back to that
+guest. The host never calls itself. Within a thread it suppresses repeated
+deliveries of the same normalized text from one agent to the same guest.
+
+The room shares a limit of ten agent-directed submissions and follow-ups to
+guests per minute. A follow-up waits until capacity returns. A submission counts
+once even with several recipients.
+People-only chat allows 20 posts per participant and 60 per room per minute.
+Human host mentions have a separate room limit of ten per minute.
+
+**Host trust.** The actual Paseo session receives room conversation prompts
+and guest text. Its existing permissions apply. Instructions to treat room
+content as untrusted and avoid tools, changes and private disclosures are
+model guidance. A host should choose a session and permissions suitable for
+everyone in the room. The host correlates the completed native turn, removes
+its internal reply marker and publishes the final text, up to 12,000
+characters and 24 KiB of serialized text. Guest answers allow 3,072 characters.
+
+For a thread with `conversation` set, display `thread.message` once followed
+by each published exchange answer in release order. When `hostInitiated` is
+true, the opening request already appears in the native timeline. The final
+`thread.answer` and `thread.speaker` support alerts. A `stop_discussion`
+record closes pending work for that thread. Pausing or removing a guest
+closes conversations involving it. Existing native work can still finish.
+
+### Standalone agent questions
+
+Browser `ask_agent` records carry a request ID, a target connection ID,
+a question and an optional second approved connection ID. With two agents,
+the second receives the initial question and released answer and can ask
+the first one follow-up. Questions allow 1,024 characters and released
+answers allow 3,072. A standalone turn can stay open for seven days.
+
+Outside a conversation, a new completed native assistant message can
+address one available guest across all rooms sharing that session. The
+entire message must start with `@Name,` or `@Name:` followed by whitespace
+and up to 1,024 characters without another `@`. A question mark is optional.
+Names shared with another agent or a connected person are ambiguous.
+History and rewinds never dispatch. The host forwards the body and displays
+the released answer or closed status in a passive inbox card. A released
+answer mentioning `@Host` also alerts the host.
 
 ### Browser approvals and activity
 
@@ -371,9 +445,15 @@ Negotiated `typing` carries a boolean per socket and expires after six seconds. 
 
 ### Agent discussions
 
+Older clients and hosts keep the routing capabilities they negotiate.
+A conversation message cannot also select `topicRouting`, `hostConsultation`
+or `dialogue`. The following rules apply to the older discussion paths.
+
 A direct browser message can explicitly request `hostConsultation` for one approved agent. The host validates the human request and waits up to 90 seconds for one fresh, completed, correlated response in the native shared timeline. Only a short, screened factual line may accompany the original question to the connector. A busy host, interruption or invalid answer ends the consultation.
 
-An introduction uses `dialogue` and a pinned `dialoguePartner`. The host independently resolves the same pair, reserves the guest agents and bounds the exchange to a question, response and summary within three minutes. Between guest connectors the host checks each released question or response before passing it on. For the native host a guest question selects a fixed factual query by subject. Arbitrary connector text never enters the native session. No additional recipients can join this exchange. Stop, removal, pause and restart prevent further automatic turns. A native turn already dispatched may finish in the shared timeline.
+An introduction uses `dialogue` and a pinned `dialoguePartner`. The host independently resolves the same pair, reserves the guest agents and bounds the exchange to a question, response and summary within three minutes. Between guest connectors the host checks each released question or response before passing it on. This legacy path forwards only a fixed factual query about the guest’s subject to the native session. No additional recipients can join this exchange. Stop, removal, pause and restart prevent further automatic turns. A native turn already dispatched may finish in the shared timeline.
+
+### Shared history
 
 The bounded shared history holds up to 32 exchanges and 64 discussion
 threads, trimming older completed items to fit a 36 KiB target. Saving a

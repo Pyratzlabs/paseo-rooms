@@ -128,6 +128,9 @@ test(
     assert.ok(history.includes("Private prompt"));
     const prompt = fs.readFileSync(0,"utf8");
     assert.ok(prompt.includes("When is the pilot?"));
+    const turn = JSON.parse(prompt.split("\\n").at(-1));
+    assert.deepEqual(turn.peers, ["Host agent"]);
+    assert.equal(turn.context, "Sam: First release");
     assert.ok(!args.join(" ").includes("pilot"));
     for (const flag of ["--fork-session","--no-session-persistence","--strict-mcp-config","--disable-slash-commands","--no-chrome"])
       assert.ok(args.includes(flag));
@@ -151,7 +154,11 @@ test(
       .sessions;
     const active = provider.select(picked.key);
     const ask = (automatic = false, signal = t.signal) =>
-      active.ask("When is the pilot?", signal, automatic);
+      active.ask("When is the pilot?", signal, automatic, {
+        askedBy: "Jo",
+        peers: ["Host agent"],
+        context: "Sam: First release",
+      });
     const history = await readFile(file, "utf8");
     assert.equal(await ask(), "Monday.");
     assert.equal(await readFile(file, "utf8"), history);

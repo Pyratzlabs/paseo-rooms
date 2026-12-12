@@ -35,13 +35,16 @@ export function readingPoint(
 ): ReadingPoint | undefined {
   if (!member || !state) return;
   const threads = state.threads ?? [];
+  const conversations = new Set(
+    threads.filter((t) => t.conversation).map((t) => t.id),
+  );
   return {
     member,
     timestamp: timestamp ?? 0,
     threads: threads.map((t) => t.id),
     replies: threads.filter((t) => t.status !== "pending").map((t) => t.id),
     exchanges: state.exchanges
-      .filter((x) => !x.discussionId)
+      .filter((x) => !x.discussionId || conversations.has(x.discussionId))
       .map((x) => x.id + ":" + x.status),
   };
 }
@@ -137,15 +140,53 @@ export function roomHighlights(
       continue;
     add(
       item.kind === "user" ? (item.author ?? "Host") : "Host agent",
-      item.kind === "assistant"
-        ? visibleHostText(item.text, state.exchanges)
-        : item.text,
+      item.kind === "assistant" ? visibleHostText(item.text) : item.text,
       { attribute: "message-index", id: String(index) },
       item.timestamp,
     );
   }
   for (const thread of state.threads ?? []) {
     const source = { attribute: "thread-id", id: thread.id } as const;
+    if (thread.conversation) {
+      if (!thread.hostInitiated && !since?.threads.includes(thread.id))
+        add(
+          thread.author,
+          thread.message,
+          source,
+          thread.timestamp,
+          thread.status === "pending",
+        );
+      const replies = state.exchanges.filter(
+        (turn) => turn.discussionId === thread.id && turn.answer,
+      );
+      for (const turn of replies) {
+        if (
+          !turn.answer ||
+          since?.exchanges.includes(turn.id + ":" + turn.status)
+        )
+          continue;
+        add(
+          turn.agentName,
+          turn.answer,
+          { attribute: "chat-exchange-id", id: turn.id },
+          turn.timestamp ?? thread.timestamp,
+        );
+      }
+      // Older exchanges can be trimmed before the final reply on the thread.
+      if (
+        !replies.length &&
+        thread.status === "answered" &&
+        thread.answer &&
+        !since?.replies.includes(thread.id)
+      )
+        add(
+          thread.speaker ?? "Agent",
+          thread.answer,
+          { attribute: "thread-reply", id: thread.id },
+          thread.timestamp,
+        );
+      continue;
+    }
     if (thread.status === "pending") {
       if (!since?.threads.includes(thread.id))
         add(thread.author, thread.message, source, thread.timestamp, true);

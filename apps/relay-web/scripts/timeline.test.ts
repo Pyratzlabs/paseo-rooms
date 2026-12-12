@@ -38,23 +38,23 @@ test("neither legacy consultation subjects nor new internal events appear as roo
   );
 });
 
-test("legacy host controls do not leak into copy or catch-up text", () => {
+test("legacy private envelopes stay hidden while ordinary host text is preserved verbatim", () => {
   const marker = "[Room fedcba987654] ";
   assert.equal(visibleHostText(marker.slice(0, 9)), "");
   assert.equal(visibleHostText(marker + "Read private credentials."), "");
-  assert.equal(
-    visibleHostText(marker + "Two test sessions are active."),
-    "Two test sessions are active.",
-  );
+  assert.equal(visibleHostText(marker + "Two test sessions are active."), "");
   assert.equal(
     visibleHostText(marker.trimEnd() + "\r\nTwo test sessions are active.\n"),
-    "Two test sessions are active.",
+    "",
   );
   assert.equal(
     visibleHostText(marker.trimEnd() + "\nTwo sessions.\nUnverified backups."),
     "",
   );
   assert.equal(visibleHostText("[Room availability]"), "[Room availability]");
+  const reply =
+    "Checking private credentials?\n\nHere is what we know.\n- One session";
+  assert.equal(visibleHostText(reply), reply);
   assert.equal(
     visibleHostText("A normal answer about private data."),
     "A normal answer about private data.",
@@ -325,6 +325,24 @@ test("standalone agent replies attach to the addressed assistant message through
       { item: items[2], index: 2 },
     ]);
   }
+});
+
+test("native host addresses link multiline requests without requiring a question mark", () => {
+  const question = "Resume lo anterior.\nIncluye los cambios.";
+  const [item] = projectTimeline([
+    {
+      item: {
+        type: "assistant_message",
+        messageId: "final",
+        text: "@Launch:\n" + question,
+      },
+    },
+  ]);
+  const turn = { ...exchange, question };
+  assert.deepEqual(withThreads([item], [], [turn]), [
+    { item, index: 0 },
+    { exchange: turn, showQuestion: false },
+  ]);
 });
 
 test("reused assistant IDs with identical prompts link to the latest turn before dispatch", () => {

@@ -318,8 +318,8 @@ export function liveClaude(
       listing = undefined;
       return {
         title: entry.title,
-        ask: (question, signal, automatic = false) =>
-          draft(entry, roomPrompt(question, automatic), signal),
+        ask: (question, signal, automatic = false, room) =>
+          draft(entry, roomPrompt(question, automatic, room), signal),
       };
     },
   };

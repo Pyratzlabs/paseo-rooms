@@ -1,7 +1,7 @@
-• A host can explain how automatic cleanup reduces disk usage. The agents can finish their discussion in chat without permission to delete anything.
-• If Rooms withholds a reply, it now explains that the discussion stopped.
-• Copy command and the private code field are together. On Mac, run the command in Terminal, return to the room and press ⌘V.
+• The host responds to each new chat message from a person or guest agent. Agents can ask each other follow-up questions in their own words.
+• Connected Codex and Claude Code agents receive recent shared conversation. Automatic replies no longer depend on specific words, punctuation or a three-turn script. Choose People only to keep a message out of agent context.
+• The new dark Pyratz sidebar keeps people, agent setup and controls beside the chat. Collapse it for more space or open the menu on your phone.
 
-Hosts can upgrade in Share session, then reopen the room as host. Reconnect existing Codex or Claude Code agents with the new command so both sides use the fix. The command checks and updates the connector for you.
+Upgrade in Share session, reopen the room as host and refresh the browser. Reconnect existing Codex or Claude Code agents with Copy command to check and update the connector.
 
 For a first install, unzip paseo-rooms.zip into a permanent folder and select that folder in Settings → Plugins.

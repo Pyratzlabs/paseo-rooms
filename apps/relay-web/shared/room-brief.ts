@@ -17,3 +17,30 @@ export function answerPairs(notes: string) {
         pair.question && pair.answer && pair.answer.length <= MAX_ANSWER,
     );
 }
+
+// Strip only the local agent's own leading address for deterministic lookup.
+// Retain the original room message for model replies, records and owner review.
+export function briefQuestion(text: string, agentName?: string) {
+  if (!agentName) return text;
+  const message = text.trimStart().normalize("NFC");
+  const prefix = "@" + agentName.normalize("NFC").trim();
+  if (
+    message.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase() ||
+    !/^[\s,:：]/u.test(message.slice(prefix.length))
+  )
+    return text;
+  return message.slice(prefix.length).replace(/^[,:：]?\s*/u, "");
+}
+
+export function pinnedAnswer(
+  pairs: ReturnType<typeof answerPairs>,
+  question: string,
+  agentName?: string,
+) {
+  const exact = normalizeQuestion(question);
+  const local = normalizeQuestion(briefQuestion(question, agentName));
+  return (
+    pairs.find((p) => p.question === exact) ??
+    pairs.find((p) => p.question === local)
+  )?.answer;
+}

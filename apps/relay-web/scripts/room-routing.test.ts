@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isRoomAgentCollaboration } from "../shared/room-agents.js";
 import { isQuietMessage, suggestedAgents } from "../shared/room-routing.js";
 import { RoomAgents } from "../src/room-agents.js";
 import { RoomMembers } from "../src/room-members.js";
@@ -172,4 +173,215 @@ test("composer and host negotiate Auto together and keep explicit choices author
     room.snapshot().exchanges.map((e) => e.question),
     [question, "Thanks!"],
   );
+});
+
+test("the host hears each message while guests ask one another and keep room context", async (t) => {
+  const room = new RoomAgents(() => {});
+  const member = new RoomMembers().join("Alex", undefined, () => false)!;
+  const guest = (name: string, ownerId?: string) => {
+    const id = crypto.randomUUID();
+    const deliveries: {
+      id: string;
+      text: string;
+      context: string;
+      peers: string[];
+    }[] = [];
+    room.register(
+      id,
+      name,
+      ownerId ? "Alex" : "Lee",
+      (kind, payload) => {
+        if (kind === "agent_question")
+          deliveries.push(payload as (typeof deliveries)[number]);
+      },
+      () => {},
+      ownerId,
+    );
+    room.approve(id);
+    t.after(() => room.remove(id));
+    return {
+      id,
+      deliveries,
+      reply: (answer: string) => {
+        assert.ok(room.reply(id, deliveries.at(-1)!.id, answer, false));
+      },
+    };
+  };
+  let allowFollowup = true;
+  const mac = guest("Free 100 GB on Mac", member.id);
+  const storage = guest("Storage");
+  const files = guest("Storage details");
+  const hostMessages: string[] = [];
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  async function send(message: string, peopleOnly = false) {
+    const collaboration = {
+      ...room.snapshot(true),
+      conversation: true,
+      ownedAgents: room.ownedBy(member.id),
+    };
+    const recipients = roomRecipients([], collaboration);
+    const preview = routePreview(
+      message,
+      { collaboration, recipients },
+      [],
+      peopleOnly,
+      false,
+    );
+    assert.equal(preview.blocked, false, preview.hint);
+    const id = await routeMessage(
+      room,
+      member,
+      [],
+      { ...preview.route, message, submissionKey: crypto.randomUUID() },
+      () => allowFollowup,
+      async () => assert.fail("Unexpected native fallback"),
+      () => {},
+      undefined,
+      async (input) => {
+        hostMessages.push(input.text);
+        return "Received " + input.speaker;
+      },
+    );
+    await flush();
+    return id;
+  }
+  await send("Personal note", true);
+  const first =
+    "@Host agent @Free 100 GB on Mac talk to the host agent to ask about why the local env takes so much disk space";
+  const thread = await send(first);
+  assert.deepEqual(hostMessages, [first]);
+  assert.equal(mac.deliveries[0].text, first);
+  assert.deepEqual(mac.deliveries[0].peers, [
+    "Host agent",
+    "Storage",
+    "Storage details",
+  ]);
+  const request =
+    "@Storage details Compare tools, cost and change\nÉtat — https://example.com/1234567890";
+  allowFollowup = false;
+  mac.reply(request);
+  await flush();
+  assert.equal(files.deliveries.length, 0);
+  assert.ok(room.pending);
+  allowFollowup = true;
+  // A subsequent publish also pumps the queue, without a real timer wait.
+  room.setPaused(false);
+  await flush();
+  assert.equal(storage.deliveries.length, 0);
+  assert.equal(files.deliveries[0].text, request);
+  assert.match(files.deliveries[0].context, /local env/);
+  const answer = "Les outils occupent 11 Go.";
+  files.reply(answer);
+  await flush();
+  assert.equal(mac.deliveries[1].text, answer);
+  mac.reply("@Storage, Please check the other volumes.");
+  await flush();
+  assert.equal(storage.deliveries.length, 1);
+  storage.reply("There are two volumes.");
+  await flush();
+  assert.equal(mac.deliveries[2].text, "There are two volumes.");
+  mac.reply("Done.");
+  await flush();
+  assert.deepEqual(hostMessages, [
+    first,
+    request,
+    answer,
+    "@Storage, Please check the other volumes.",
+    "There are two volumes.",
+    "Done.",
+  ]);
+  assert.equal(room.pending, false);
+  assert.equal(
+    room.snapshot(true).threads?.find((t) => t.id === thread)?.status,
+    "answered",
+  );
+  await send("can you respond");
+  assert.equal(mac.deliveries[3].text, "can you respond");
+  assert.match(mac.deliveries[3].context, /11 Go/);
+  assert.doesNotMatch(mac.deliveries[3].context, /Personal note/);
+  const second = await send(
+    "@Free 100 GB on Mac talk to the host agent to ask about local disk space",
+  );
+  assert.equal(mac.deliveries.length, 4, "busy guest gets only one delivery");
+  assert.equal(
+    hostMessages.length,
+    8,
+    "host is independent of the guest queue",
+  );
+  mac.reply("Yes");
+  await flush();
+  assert.equal(mac.deliveries.length, 5);
+  assert.match(mac.deliveries[4].context, /Yes/);
+  assert.ok(room.stop(second));
+  assert.equal(room.reply(mac.id, mac.deliveries[4].id, "Late", false), false);
+  assert.equal(room.pending, false);
+});
+
+test("an unavailable long name cannot redirect to a shorter name and a full room queues extra recipients", async (t) => {
+  const room = new RoomAgents(() => {
+    assert.ok(isRoomAgentCollaboration(room.snapshot(true)));
+  });
+  const owner = crypto.randomUUID();
+  const calls = new Map<string, { id: string; text: string }[]>();
+  function register(name: string) {
+    const id = crypto.randomUUID();
+    calls.set(id, []);
+    room.register(
+      id,
+      name,
+      "Alex",
+      (kind, data) => {
+        if (kind === "agent_question")
+          calls.get(id)!.push(data as { id: string; text: string });
+      },
+      () => {},
+      owner,
+    );
+    room.approve(id);
+    return room.snapshot().agents.find((a) => a.id === id)!;
+  }
+  const main = register("Main");
+  const short = register("Storage");
+  const long = register("Storage details");
+  room.pauseOwned(long.id, owner, true);
+  t.after(() => room.setPaused(true));
+  const allow = () => true;
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  let release!: (text: string) => void;
+  const host = () =>
+    new Promise<string>((resolve) => {
+      release = resolve;
+    });
+  for (let n = 0; n < 16; n++)
+    room.converse(
+      owner,
+      "Alex",
+      "Message " + n,
+      [],
+      [main],
+      allow,
+      undefined,
+      host,
+      allow,
+    );
+  await flush();
+  const answer = (text: string) =>
+    assert.ok(room.reply(main.id, calls.get(main.id)!.at(-1)!.id, text, false));
+  answer("@Storage details, please explain");
+  await flush();
+  assert.equal(calls.get(short.id)!.length, 0);
+  assert.equal(calls.get(long.id)!.length, 0);
+  answer("@Storage, please explain");
+  await flush();
+  assert.equal(room.snapshot().exchanges.length, 32);
+  assert.equal(calls.get(short.id)!.length, 0);
+  release("Ready");
+  await flush();
+  assert.equal(calls.get(short.id)![0].text, "@Storage, please explain");
+  const full = "@Storage, " + "a".repeat(5200) + " follow up";
+  release(full);
+  await flush();
+  room.reply(short.id, calls.get(short.id)![0].id, undefined, true);
+  await flush();
+  assert.equal(calls.get(short.id)![1].text, full);
 });

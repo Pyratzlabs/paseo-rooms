@@ -1,4 +1,5 @@
 import timers from "node:timers";
+import { privateRoomTurns } from "./public-events.js";
 import { MAX_AGENT_QUESTION } from "../shared/room-agents.js";
 import type { StreamHandler, subscribeAgent } from "./paseo.js";
 
@@ -38,10 +39,16 @@ export class HostAgentQuestions {
 
   start() {
     const generation = ++this.generation;
+    const privateTurn = privateRoomTurns(this.agentId);
     const deliver: StreamHandler = (record) => {
       if (this.generation !== generation) return;
       if (record.event.type === "error") this.reconnect();
-      else this.observe(record);
+      else if (privateTurn(record.event)) {
+        // The originating room owns delivery, including a leading @name.
+        // Never start a second exchange in some other room on this chat.
+        if (record.event.type !== "turn_started") this.turn = undefined;
+        else this.observe(record);
+      } else this.observe(record);
     };
     void this.subscribe(this.agentId, deliver).then(
       (unsubscribe) => {
@@ -127,11 +134,11 @@ export class HostAgentQuestions {
     }
     if (event.type !== "turn_completed") return;
     this.turn = undefined;
-    // Format is deliberately narrow. Excerpts, code blocks, prose mentions
-    // and partial/canceled turns cannot call an agent or reveal adjacent prose.
+    // A single leading address selects the recipient. The message itself
+    // can span lines and need not be phrased as a question.
     const match = turn.text
       ?.trim()
-      .match(/^@([^@,:\r\n]{1,40})[,:][ \t]+([^@\r\n]+[?？])$/u);
+      .match(/^@([^@,:\r\n]{1,40})[,:]\s+([^@]+)$/u);
     if (!match || match[2].length > MAX_AGENT_QUESTION) return;
     const identity =
       turn.id ??

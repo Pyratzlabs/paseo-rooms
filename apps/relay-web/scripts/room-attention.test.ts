@@ -61,6 +61,114 @@ test("notices follow the asking tab's receipt through fast answers and reconnect
   assert.equal(notices.length, 2);
   assert.equal(notices[1].itemId, "y");
 });
+test("conversation alerts and catch-up link published turns without repeating the last reply", async () => {
+  const { roomHighlights } = await import("../web/src/room-catch-up.js");
+  const notices: RoomNotice[] = [];
+  function tracker(selfId: string) {
+    const t = new RoomAttention(
+      (n) => notices.push(n),
+      [],
+      () => {},
+    );
+    t.selfId = selfId;
+    t.name = "Vic";
+    t.participants([{ id: selfId, name: "Vic", role: "collaborator" }]);
+    return t;
+  }
+  const thread = {
+    id: "discussion",
+    author: "Lee",
+    authorId: "lee",
+    timestamp: "2026-12-11T20:20:00Z",
+    participantIds: [],
+    status: "pending" as const,
+    message: "Hola",
+    conversation: true,
+  };
+  const host = {
+    id: "first",
+    agentId: "host-agent",
+    agentName: "Host agent",
+    ownerName: "Host",
+    askedBy: "Lee",
+    question: "@Vic internal prompt",
+    status: "pending" as const,
+    discussionId: thread.id,
+  };
+  const before = {
+    routing: true,
+    conversation: true,
+    agents: [],
+    exchanges: [host],
+    threads: [thread],
+  };
+  const reader = tracker("vic");
+  const author = tracker("lee");
+  for (const t of [reader, author]) {
+    t.agents({ ...before, threads: [], exchanges: [] }, true);
+    t.agents(before, false);
+  }
+  assert.equal(notices.length, 0);
+  const since = reader.position();
+  const guest = {
+    ...host,
+    id: "last",
+    agentId: "guest",
+    agentName: "QA",
+    status: "answered" as const,
+    answer: "@Vic, los cambios están listos.",
+  };
+  const done = {
+    ...before,
+    threads: [
+      {
+        ...thread,
+        status: "answered" as const,
+        answer: guest.answer,
+        speaker: guest.agentName,
+      },
+    ],
+    exchanges: [
+      { ...host, status: "answered" as const, answer: "@Vic, hola." },
+      guest,
+    ],
+  };
+  reader.agents(done, false);
+  author.agents(done, false);
+  const again = tracker("vic");
+  again.restore(reader.position());
+  again.agents(done, true);
+  assert.deepEqual(
+    notices.map((n) => [n.destination, n.itemId]),
+    [
+      ["exchange", "first"],
+      ["exchange", "last"],
+      ["reply", thread.id],
+    ],
+  );
+  assert.deepEqual(
+    roomHighlights([], done, [], since).progress.map((r) => [
+      r.author,
+      r.text,
+      r.source,
+    ]),
+    [
+      ["QA", guest.answer, { attribute: "chat-exchange-id", id: "last" }],
+      [
+        "Host agent",
+        "@Vic, hola.",
+        { attribute: "chat-exchange-id", id: "first" },
+      ],
+    ],
+  );
+  assert.deepEqual(roomHighlights([], done, [], again.position()).progress, []);
+  const trimmed = { ...done, exchanges: [] };
+  assert.deepEqual(
+    roomHighlights([], trimmed, [], since).progress.map((r) => r.source),
+    [{ attribute: "thread-reply", id: thread.id }],
+  );
+});
+
 test("owner reminders follow an outstanding agent turn, not a display name", () => {
   const notices: RoomNotice[] = [];
   const tracker = new RoomAttention(

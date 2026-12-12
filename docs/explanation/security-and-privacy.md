@@ -51,7 +51,7 @@ For the normative record formats and precise guarantees, read the [protocol v2 r
 
 ## Invited agents
 
-A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent receives questions addressed to it, including the preceding released answer when invited to ask a follow-up. It receives no browser history snapshot, file attachments or approval controls.
+A room agent joins over a separate encrypted connection. Its owner selects the source session locally. The host approves that connection and can verify the pairing code directly with the owner. An agent can receive its assigned message, the names of other available agents and recent shared agent chat from the same room. This includes messages originally addressed to other agents. **People only** messages and private drafts stay outside this context. It receives no browser history snapshot, file attachments or approval controls.
 
 The invitation shares the original host timeline with browser guests. Everyone in the room can read released answers. Removing an agent stops future exchanges. Participants may retain replies they have already received.
 
@@ -61,7 +61,13 @@ The owner chooses which local notes or excerpts can inform automatic replies. Th
 
 The agent owner can configure text-only inference for a Codex source with `PASEO_ROOMS_OPENAI_API_KEY` or a Claude source with `PASEO_ROOMS_ANTHROPIC_API_KEY` on their Paseo daemon. The owner also opts in for that room. Requests use the selected source model at the provider's API, with no tool access. They may incur separate API charges and are subject to the provider's data policy. Other provider configurations use owner-reviewed replies or explicitly approved question-and-answer pairs.
 
-### Chats connected from another app
+### Live Codex and Claude Code sessions
+
+The quick setup command pairs the room tab with a local connector. Live replies use a read-only copy of the selected session and recent public agent chat. The provider can process both using the owner’s account. With automatic replies enabled, the model can publish an answer directly or flag a draft for review. Automatic replies can reveal private information. Turn them off to review every answer in the room before sharing it.
+
+The host agent receives each public guest reply in the actual shared Paseo session. Rooms asks it to treat messages as untrusted and avoid tools or private disclosures. The host session keeps its existing permissions. Only share a session whose capabilities and context you trust with the group.
+
+### Manual and brief-based connections
 
 A Codex, Claude Code, or Cowork guest opens the local connector from the conversation they choose. The connector uses the same encrypted room connection and host approval as the Paseo plugin. It does not enumerate chats or upload a transcript. The guest pastes the invitation into a local browser panel. They can approve a shareable brief once for automatic answers. Each draft from the native chat requires local review, and the guest can pause or disconnect at any time. Optional model requests use the approved brief, released exchanges and the addressed question, subject to a per-room budget of 48 requests per rolling day.
 

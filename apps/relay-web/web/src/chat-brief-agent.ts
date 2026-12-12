@@ -3,7 +3,8 @@ import { createAgentPeer } from "../../shared/agent-peer.js";
 import {
   answerPairs,
   MAX_ROOM_NOTES,
-  normalizeQuestion,
+  briefQuestion,
+  pinnedAnswer,
 } from "../../shared/room-brief.js";
 import { MAX_AGENT_ANSWER } from "../../shared/room-agents.js";
 import type { SecureInvite } from "./secure-room-client.js";
@@ -147,19 +148,18 @@ export function useChatBriefAgent() {
               return;
             }
             current.question = { id, text, askedBy };
-            const exact = pairs.find(
-              (p) => p.question === normalizeQuestion(text),
-            );
             const turn = current.question;
             const respond = async () => {
-              let answer = exact?.answer;
+              let answer = pinnedAnswer(pairs, text, name);
               let error: string | undefined;
               if (project) {
                 try {
                   const source = project.file
                     ? roomFacts(await readProjectNotes(project.file))
                     : facts;
-                  answer = relevantFact(text, source) ?? undefined;
+                  answer =
+                    relevantFact(briefQuestion(text, name), source) ??
+                    undefined;
                 } catch {
                   error =
                     "Couldn’t read the latest notes. Please answer or reconnect your file.";

@@ -75,8 +75,8 @@ export const html = `
               <label id="model-option" class="consent" hidden><input type="checkbox" id="model" /><span id="model-label"></span></label>
             </div>
             <div id="quick-replies" hidden>
-              <label class="consent"><input type="checkbox" id="quick-auto" aria-describedby="quick-help" checked /><span><strong>Answer routine questions automatically</strong></span></label>
-              <p id="quick-help">Replies count toward your usage limit and can reveal private details to everyone in the room. Uncheck to review every reply.</p>
+              <label class="consent"><input type="checkbox" id="quick-auto" aria-describedby="quick-help" checked /><span><strong>Reply automatically</strong></span></label>
+              <p id="quick-help">Your agent uses your account, a read-only session copy and recent room messages. Replies are public in this room and can reveal private details. Uncheck to review every reply.</p>
             </div>
             <label class="consent" id="manual-consent"
               ><input type="checkbox" id="consent" /><span id="consent-label"
@@ -658,7 +658,7 @@ export const script = String.raw`
     el("invite-help").textContent = "In the room tab, open Bring my agent → ChatGPT and select “Copy my agent invitation”. Paste it only here.";
     el("chat-code").hidden = true;
     el("auto-choice").hidden = true;
-    el("consent-label").textContent = "I’ll review replies before sharing. Forwarded questions and drafts stay in my original chat.";
+    el("consent-label").textContent = "I’ll review replies before sharing. Forwarded messages, recent room context and drafts stay in my original chat.";
     const destination = lastState.destination;
     if (destination) {
       el("destination").hidden = false;
@@ -793,7 +793,7 @@ export const script = String.raw`
           : "Keep this tab open to review replies.";
       if (s.destination && s.status === "approved")
         el("guidance").textContent = s.automatic
-          ? "Routine replies are automatic. Review sensitive requests here. Your agent can only reply in text."
+          ? "Replies go to the room automatically unless your agent requests review. Your agent can only reply in text."
           : "Automatic replies are paused. Review each question here.";
       if (s.destination && s.status === "disconnected")
         el("guidance").textContent = "To reconnect, choose Bring my agent in the room.";

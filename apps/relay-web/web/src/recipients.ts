@@ -4,6 +4,7 @@ import {
   type RoomAgentCollaboration,
 } from "../../shared/room-agents.js";
 import {
+  conversationAgents,
   isQuietMessage,
   suggestedAgents,
   unquoted,
@@ -26,6 +27,7 @@ export interface Recipient {
 }
 export interface MessageRoute {
   mode: "auto" | "people" | "direct";
+  conversation?: boolean;
   topicRouting?: boolean;
   hostConsultation?: boolean;
   dialogue?: boolean;
@@ -50,7 +52,9 @@ export function roomRecipients(
       kind: "person",
       detail:
         p.role === "host"
-          ? "Person · Notify only"
+          ? data.conversation
+            ? "Person · Notify host"
+            : "Person · Notify only"
           : p.id === selfId
             ? "You"
             : "Person",
@@ -164,6 +168,8 @@ export function routePreview(
   peopleOnly: boolean,
   image: boolean,
 ) {
+  if (routing.collaboration.conversation)
+    return conversationPreview(message, routing, chosen, peopleOnly, image);
   const result = previewMessage(message, routing, chosen, peopleOnly, image);
   let suggestedDraft: string | undefined;
   // Older hosts require storage discussions to be phrased as requests for
@@ -206,6 +212,92 @@ export function routePreview(
     }
   }
   return { ...result, suggestedDraft };
+}
+
+// On conversation hosts only explicit recipients and room controls determine
+// delivery. Keep the legacy preview below for hosts with the original routing.
+function conversationPreview(
+  message: string,
+  { collaboration, recipients }: Routing,
+  chosen: Recipient[],
+  peopleOnly: boolean,
+  image: boolean,
+) {
+  const { targets, error } = readRecipients(message, recipients, chosen);
+  const people = targets.filter((t) => t.kind === "person");
+  const agents = targets.filter((t) => t.kind === "agent");
+  const mode =
+    peopleOnly || collaboration.paused
+      ? "people"
+      : targets.length
+        ? "direct"
+        : "auto";
+  const route: MessageRoute = {
+    mode,
+    conversation: true,
+    agentIds: mode === "people" ? [] : agents.map((a) => a.id),
+    participantIds: people.map((p) => p.id),
+  };
+  const preview = (hint: string, blocked = false) => ({
+    hint,
+    blocked,
+    route,
+    targets,
+    suggestedDraft: undefined,
+  });
+  if (error && !peopleOnly) return preview(error, true);
+  const guests = agents.filter((a) => a.id !== "host-agent");
+  if (image)
+    return mode === "people" || people.length || guests.length
+      ? preview(
+          "Images go to the host agent. Remove the image or clear other tags.",
+          true,
+        )
+      : preview("Host agent receives the image");
+
+  const names = (rows: { name: string }[]) =>
+    rows.map((r) => r.name).join(", ");
+  const notify = people.length ? " · Notify " + names(people) : "";
+  if (mode === "people") {
+    if (message.length > MAX_AGENT_ANSWER)
+      return preview(
+        `Shorten your chat message to ${MAX_AGENT_ANSWER} characters.`,
+        true,
+      );
+    return preview(
+      (collaboration.paused
+        ? "Agents paused by host · People only"
+        : "People only") + notify,
+    );
+  }
+  const paused = guests.find((a) => a.paused);
+  if (paused)
+    return preview(
+      `@${paused.name} is paused. Choose another recipient.`,
+      true,
+    );
+  const selected =
+    mode === "auto"
+      ? conversationAgents(
+          collaboration.agents,
+          collaboration.ownedAgents?.map((a) => a.id) ?? [],
+        )
+      : guests;
+  if (selected.length && message.length > MAX_AGENT_QUESTION)
+    return preview(
+      `Shorten your message to ${MAX_AGENT_QUESTION} characters for guest agents.`,
+      true,
+    );
+  const queued = selected.filter(
+    (a) => a.offline || recipients.some((r) => r.id === a.id && r.busy),
+  );
+  const audience = ["Host agent", ...selected.map((a) => a.name)];
+  return preview(
+    "Send to " +
+      audience.join(", ") +
+      notify +
+      (queued.length ? " · Queued for " + names(queued) : ""),
+  );
 }
 
 function previewMessage(
