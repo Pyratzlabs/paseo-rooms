@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { setImmediate as tick } from "node:timers/promises";
 import { z } from "zod";
 import { once, EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
@@ -662,3 +663,244 @@ for (const provider of ["OpenAI", "Anthropic"] as const) {
     },
   );
 }
+
+async function liveFixture(
+  t: TestContext,
+  automatic?: boolean,
+  expectedRoom = "Test room",
+) {
+  let actions!: PanelActions;
+  let host!: AgentChannelHandlers;
+  const requests: {
+    text: string;
+    signal: AbortSignal;
+    automatic?: boolean;
+    finish: (answer: string) => void;
+  }[] = [];
+  const answers: (string | undefined)[] = [];
+  const bridge = new RoomBridge({
+    expectedRoom,
+    async panel(a) {
+      actions = a;
+      return { url: "http://127.0.0.1:12345/#secret", async close() {} };
+    },
+    openBrowser: async () => {},
+    live: {
+      async list() {
+        return {
+          sessions: [
+            {
+              key: "one",
+              title: "Private title",
+              project: "Storage",
+              updatedAt: 123,
+            },
+          ],
+        };
+      },
+      select(key) {
+        assert.equal(key, "one");
+        return {
+          title: "Private title",
+          ask: (text, signal, automatic) =>
+            new Promise<string>((finish) => {
+              requests.push({ text, signal, automatic, finish });
+            }),
+        };
+      },
+    },
+    async channel(invite, name, owner, handlers) {
+      assert.ok(invite.ownerKey);
+      assert.equal(name, "Storage agent");
+      host = handlers;
+      host.welcome("Test room", "234567");
+      return {
+        async release(_id, text) {
+          answers.push(text);
+          return "accepted" as const;
+        },
+      };
+    },
+  });
+  t.after(() => bridge.close());
+  await bridge.start();
+  assert.equal(actions.state().liveCodex, true);
+  const link = new URL(invite());
+  assert.throws(() => actions.preview(link.href), /personal agent invitation/);
+  const params = new URLSearchParams(link.hash.slice(1));
+  params.set("owner", params.get("i")!);
+  const personal = new URL(link);
+  personal.hash = params.toString();
+  const input = {
+    inviteUrl: link.href,
+    relay: actions.preview(personal.href).relay,
+    ownerName: "Alex",
+    agentName: "Storage agent",
+    sessionKey: "one",
+    automatic,
+  };
+  await assert.rejects(actions.connect(input));
+  input.inviteUrl = personal.href;
+  await assert.rejects(
+    actions.connect({ ...input, approvedBrief: "unwanted" }),
+  );
+  await actions.connect(input);
+  host.question("before", "What is the status?", "Guest");
+  assert.equal(requests.length, 0);
+  host.approve();
+  await assert.rejects(actions.sessions!("", undefined));
+  return { actions, host, requests, answers };
+}
+
+test("live Codex receives one approved question, keeps drafts local and cancels work on stop", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(t);
+  assert.throws(() => actions.setAutomatic(true));
+  host.question("one", "Why so much disk?", "Host");
+  assert.equal(requests.length, 0);
+  const share = () =>
+    actions.shareWithChat(actions.state().questions.at(-1)!.nativeShareKey!);
+  share();
+  assert.throws(share);
+  assert.equal(requests[0].text, "Why so much disk?");
+  assert.equal(requests[0].automatic, undefined);
+  requests[0].finish("Private draft");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(answers, []);
+  assert.equal(actions.state().questions[0].proposal, "Private draft");
+  await actions.release("one", "Edited answer", "Private draft");
+  assert.deepEqual(answers, ["Edited answer"]);
+  host.question("two", "Second question", "Host");
+  share();
+  host.cancel("two");
+  assert.equal(requests[1].signal.aborted, true);
+  requests[1].finish("Too late");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(actions.state().questions[1].proposal, undefined);
+  host.question("three", "Third question", "Host");
+  share();
+  await actions.decline("three");
+  assert.equal(requests[2].signal.aborted, true);
+  requests[2].finish("Too late again");
+  assert.deepEqual(answers, ["Edited answer", undefined]);
+});
+
+const sent = (answer: string) => JSON.stringify({ decision: "send", answer });
+
+test("review-only joins isolate manual drafts and never auto-publish them after a mode change", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(t, false);
+  host.question("one", "What is the timeline?", "Host");
+  assert.equal(requests.length, 0);
+  actions.shareWithChat(actions.state().questions[0].nativeShareKey!);
+  assert.equal(requests[0].automatic, false);
+  actions.setAutomatic(true);
+  requests[0].finish("Friday.");
+  await tick();
+  assert.deepEqual(answers, []);
+  assert.equal(actions.state().questions[0].proposal, "Friday.");
+  host.question("two", "What is the current stage?", "Host");
+  requests[1].finish("Invalid model result");
+  await tick();
+  assert.deepEqual(answers, []);
+  assert.equal(actions.state().questions[1].proposal, undefined);
+  assert.ok(actions.state().questions[1].liveError);
+});
+
+test("an opted-in session answers ordinary questions serially and leaves sensitive requests with the owner", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(t, true);
+  const question = "Why is my local test environment using so much disk space?";
+  const answer = "Testing sessions account for about 30.5 GB.";
+  host.question("one", question, "Guest");
+  host.question("two", "How many test sessions are active?", "Agent");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].text, question);
+  assert.equal(requests[0].automatic, true);
+  requests[0].finish(sent(answer));
+  await tick();
+  assert.deepEqual(answers, [answer]);
+  assert.equal(requests.length, 2);
+  requests[1].finish(sent("Two. Reach the owner at test@example.com."));
+  await tick();
+  const held = actions.state().questions[1];
+  assert.equal(held.status, "pending");
+  assert.ok(held.liveError);
+  assert.ok(held.proposal);
+  assert.deepEqual(answers, [answer]);
+  await actions.release(held.id, "Two.", held.proposal);
+  host.question("three", "Which files should I delete?", "Guest");
+  const sensitive = actions.state().questions[2];
+  assert.ok(sensitive.liveError);
+  assert.equal(requests.length, 2);
+  actions.shareWithChat(sensitive.nativeShareKey!);
+  assert.equal(requests[2].automatic, false);
+  requests[2].finish("Please ask the owner.");
+  await tick();
+  assert.deepEqual(answers, [answer, "Two."]);
+  assert.equal(actions.state().questions[2].proposal, "Please ask the owner.");
+});
+
+test("a different room label closes quick join before the session receives any question", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(
+    t,
+    true,
+    "Another room",
+  );
+  assert.equal(actions.state().status, "disconnected");
+  host.question("one", "What is the timeline?", "Host");
+  assert.deepEqual(requests, []);
+  assert.deepEqual(answers, []);
+});
+
+test("a live agent can reply to a paired review with a single factual question", async (t) => {
+  const { host, requests, answers } = await liveFixture(t, true);
+  host.question(
+    "review",
+    "What follow-up would you ask about this answer?\n\nOriginal question:\nWhen does the pilot start?\n\nShared answer:\nThe pilot starts Monday.",
+    "Planner",
+  );
+  assert.equal(requests.length, 1);
+  requests[0].finish(sent("How long does the pilot last?"));
+  await tick();
+  assert.deepEqual(answers, ["How long does the pilot last?"]);
+});
+
+test("a local pause stops the active question and queue without replaying on resume", async (t) => {
+  const { actions, host, requests, answers } = await liveFixture(t, true);
+  host.question("active", "What is the date?", "Guest");
+  host.question("queued", "Which weekday is that?", "Agent");
+  actions.setAutomatic(false);
+  assert.ok(requests[0].signal.aborted);
+  host.question("paused", "Where is the launch?", "Guest");
+  actions.setAutomatic(true);
+  requests[0].finish(sent("Monday."));
+  await tick();
+  assert.equal(requests.length, 1);
+  assert.ok(actions.state().questions.every((q) => !q.working && !q.proposal));
+  assert.deepEqual(answers, []);
+  host.question("new", "When will the pilot start?", "Guest");
+  assert.equal(requests.length, 2);
+  requests[1].finish(sent("It starts on Friday."));
+  await tick();
+  assert.deepEqual(answers, ["It starts on Friday."]);
+});
+
+test("network loss and host cancellation prevent late answers from reaching the room", async (t) => {
+  const { host, requests, answers, actions } = await liveFixture(t, true);
+  host.question("one", "What is the timeline?", "Host");
+  host.cancel("one");
+  assert.equal(requests[0].signal.aborted, true);
+  requests[0].finish(sent("Late."));
+  await tick();
+  host.question("two", "How much time is left?", "Host");
+  host.reconnecting!(true);
+  host.reconnecting!(false);
+  assert.equal(requests[1].signal.aborted, true);
+  requests[1].finish(sent("Late again."));
+  await tick();
+  assert.ok(actions.state().questions[1].liveError);
+  host.question("three", "What is the latest milestone?", "Guest");
+  host.disconnect();
+  assert.equal(requests[2].signal.aborted, true);
+  requests[2].finish(sent("Late after disconnect."));
+  await tick();
+  assert.deepEqual(answers, []);
+});

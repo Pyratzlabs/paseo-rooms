@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import type { RoomParticipant } from "../api";
-import egg from "./participant-egg.svg";
+import { Egg } from "./Egg";
 
 export function ParticipantAvatar({ seed }: { seed: string }) {
   const tint = [...seed].reduce(
@@ -15,7 +15,7 @@ export function ParticipantAvatar({ seed }: { seed: string }) {
         background: `linear-gradient(150deg, hsl(${266 + tint} 74% 57%), #571e9a)`,
       }}
     >
-      <img src={egg} width="19" height="25" alt="" />
+      <Egg />
     </span>
   );
 }

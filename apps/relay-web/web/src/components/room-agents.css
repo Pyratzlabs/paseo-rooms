@@ -133,6 +133,52 @@
   border-color: var(--accent);
   background: var(--accent-surface);
 }
+.live-codex {
+  max-inline-size: 72ch;
+}
+.live-codex h3 {
+  font-size: 1rem;
+  margin: 0 0 0.35rem;
+}
+.live-codex p {
+  margin: 0;
+}
+.live-codex ol {
+  padding-inline-start: 1.25rem;
+  margin-block: 1rem;
+}
+.live-codex li {
+  padding-inline-start: 0.25rem;
+}
+.live-codex li + li {
+  margin-top: 1rem;
+}
+.live-codex li::marker {
+  color: var(--accent);
+  font-weight: 650;
+}
+.live-codex a {
+  font-size: inherit;
+}
+.connector-command,
+.connector-invite {
+  margin-top: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.connector-command {
+  justify-content: space-between;
+  padding: 0.5rem 0.65rem;
+  border-radius: 12px;
+  background: var(--surface-1);
+  margin-bottom: 0.35rem;
+}
+.connector-command code {
+  user-select: all;
+  font-size: 0.8125rem;
+}
 .connector-install {
   margin-top: 1.25rem;
   padding-top: 1rem;
@@ -403,14 +449,29 @@
 }
 .agent-actions {
   margin-inline-start: calc(34px + 0.5rem);
+  margin-block-start: 0.4rem;
 }
 .agent-actions .agent-remove {
   margin-inline-start: 0;
 }
-.agent-actions .agent-link {
-  font-size: 12px;
+.agent-pause {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 999px;
+  background: var(--accent-surface);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
-.agent-actions .agent-link:disabled,
+.agent-pause:enabled:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.agent-pause:disabled,
 .discussion-stop:disabled {
   opacity: 0.6;
   cursor: default;
@@ -481,4 +542,29 @@
     max-height: 40dvh;
     overflow: auto;
   }
+}
+.connector-intro {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 0.75rem 0;
+  gap: 0.25rem 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.connector-intro p {
+  margin: 0;
+}
+.connector-intro a {
+  white-space: nowrap;
+}
+.native-launch p[role="status"] {
+  color: var(--text);
+  background: var(--accent-surface);
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+}
+.agent-apps button:disabled {
+  cursor: default;
+  opacity: 0.6;
 }

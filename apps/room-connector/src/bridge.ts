@@ -10,6 +10,7 @@ import {
   type PanelActions,
   type PanelQuestion,
   type PanelState,
+  type RoomJoin,
 } from "../panel/server.js";
 import {
   createRoomResponder,
@@ -19,6 +20,8 @@ import {
 } from "../../relay-web/src/room-responder.js";
 import { openOwnerBrowser } from "./browser.js";
 import { projectSource } from "./project-source.js";
+import type { LiveCodex, LiveSession } from "./live-codex.js";
+import { LiveAllowance, liveReply } from "./live-review.js";
 
 const MAX_RETAINED_TURNS = 48;
 const isOutstanding = (q: PanelQuestion) =>
@@ -46,6 +49,9 @@ type Dependencies = {
   model?: ModelRoute | null;
   request?: typeof fetch;
   source?: ReturnType<typeof projectSource>;
+  live?: LiveCodex;
+  expectedRoom?: string;
+  onDisconnect?(): void;
 };
 type Panel = Awaited<ReturnType<Dependencies["panel"]>>;
 type Channel = Awaited<ReturnType<Dependencies["channel"]>>;
@@ -69,24 +75,71 @@ class Binding {
   ).unref();
 
   private responder?: ReturnType<typeof createRoomResponder>;
+  private session?: LiveSession;
   private readonly investigating = new Map<string, AbortController>();
+  private readonly liveQueue = new Set<PanelQuestion>();
+  private readonly allowance = new LiveAllowance();
   constructor(
     private readonly deps: Dependencies,
     brief: string,
     private readonly attention: () => void,
   ) {
     this.state.suggestedBrief = brief;
+    if (deps.live) {
+      this.state.liveCodex = true;
+      delete this.state.sessionCode;
+    }
     this.state.sourceName = deps.source?.name;
     if (deps.model)
       this.state.modelLabel = deps.model.provider + " · " + deps.model.model;
   }
 
   private setAutomatic(enabled: boolean) {
-    if (this.state.status !== "approved" || !this.responder)
-      throw new Error("No approved room brief.");
+    if (this.state.status !== "approved" || !this.state.canAutomate)
+      throw new Error("Automatic replies are unavailable.");
     this.state.automatic = enabled;
     if (!enabled) {
+      if (this.session) return this.stopLive("Automatic replies paused.");
       for (const controller of this.investigating.values()) controller.abort();
+    }
+  }
+
+  private stopLive(message: string) {
+    for (const q of this.state.questions) {
+      if (!q.working || q.status !== "pending") continue;
+      this.investigating.get(q.id)?.abort();
+      delete q.working;
+      q.liveError = message + " Review this question before asking again.";
+      q.nativeShareKey = randomBytes(16).toString("base64url");
+    }
+    this.liveQueue.clear();
+    this.changes.emit("change");
+  }
+
+  // Only new questions can enter this queue. Never replay a question that
+  // arrived during a pause, or a draft interrupted by a reconnect.
+  private nextLive() {
+    if (
+      !this.session ||
+      !this.channel ||
+      this.state.status !== "approved" ||
+      !this.state.automatic ||
+      this.state.reconnecting ||
+      this.investigating.size
+    )
+      return;
+    for (const q of this.liveQueue) {
+      this.liveQueue.delete(q);
+      if (q.status !== "pending") continue;
+      const reason = this.allowance.reviewReason(q.text);
+      if (reason) {
+        delete q.working;
+        q.liveError = reason;
+        this.attention();
+        continue;
+      }
+      void this.draft(q, this.session, true);
+      return;
     }
   }
 
@@ -149,10 +202,74 @@ class Binding {
     }
   }
 
+  private async draft(
+    q: PanelQuestion,
+    session: LiveSession,
+    automatic = false,
+  ) {
+    const controller = new AbortController();
+    this.investigating.set(q.id, controller);
+    q.working = true;
+    delete q.liveError;
+    try {
+      const raw = await session.ask(
+        q.text,
+        controller.signal,
+        this.state.canAutomate ? automatic : undefined,
+      );
+      if (controller.signal.aborted || q.status !== "pending") return;
+      const { answer, publish } = automatic
+        ? liveReply(raw, q.text)
+        : { answer: raw, publish: false };
+      this.validAnswer(answer);
+      q.proposal = answer.trim();
+      if (publish && this.state.automatic && !this.state.reconnecting)
+        await this.release(q.id, answer, answer);
+      else if (automatic)
+        q.liveError =
+          "Check this draft before sharing it with everyone in the room.";
+    } catch {
+      if (!controller.signal.aborted && q.status === "pending") {
+        q.liveError = this.state.canAutomate
+          ? "No usable reply received. Check that the selected session is ready, then try again."
+          : "No draft received. Check the original session for activity or a reply before trying again.";
+        q.nativeShareKey = randomBytes(16).toString("base64url");
+      }
+    } finally {
+      this.investigating.delete(q.id);
+      delete q.working;
+      if (q.status === "pending" || q.status === "unconfirmed")
+        this.attention();
+      this.nextLive();
+      this.changes.emit("change");
+    }
+  }
+
   actions(): PanelActions {
     return {
       state: () => structuredClone(this.state),
-      preview: (url) => ({ relay: invitation(url).relay }),
+      ...(this.deps.live
+        ? {
+            sessions: async (query: string, cursor?: string) => {
+              if (this.state.status !== "idle")
+                throw new Error("Already connected.");
+              const page = await this.deps.live!.list(
+                query,
+                cursor,
+                this.controller.signal,
+              );
+              if (this.state.status !== "idle")
+                throw new Error("Already connected.");
+              return page;
+            },
+          }
+        : {}),
+      preview: (url) => {
+        const invite = invitation(url);
+        if (this.deps.live && !invite.ownerKey)
+          throw new Error("A personal agent invitation is required.");
+        return { relay: invite.relay };
+      },
       connect: (input) => this.connect(input),
       setAutomatic: (enabled) => this.setAutomatic(enabled),
       release: (id, text, proposed) => this.release(id, text, proposed),
@@ -181,6 +298,12 @@ class Binding {
           q.proposal
         )
           throw new Error("This question is unavailable.");
+        if (this.session) {
+          if (this.investigating.size || this.state.reconnecting)
+            throw new Error("Wait for the current request to finish.");
+          void this.draft(q, this.session);
+          return;
+        }
         q.sharedWithChat = true;
         this.changes.emit("change");
       },
@@ -201,6 +324,20 @@ class Binding {
         "Check the agent name, owner and relay before connecting.",
       );
     const brief = input.approvedBrief?.trim() ?? "";
+    if (this.deps.live) {
+      if (
+        !input.sessionKey ||
+        !invite.ownerKey ||
+        brief ||
+        input.followSource ||
+        input.useModel
+      )
+        throw new Error("Review your personal agent invitation and session.");
+      this.session = this.deps.live.select(input.sessionKey);
+      this.state.sessionTitle = this.session.title;
+      this.state.canAutomate = typeof input.automatic === "boolean";
+      this.state.automatic = input.automatic === true;
+    }
     if (input.followSource && (!this.deps.source || brief))
       throw new Error("Choose only the configured project file.");
     if (brief || input.followSource) {
@@ -228,6 +365,13 @@ class Binding {
         {
           welcome: (room, pairingCode) => {
             if (this.state.status !== "connecting") return;
+            if (
+              this.deps.expectedRoom &&
+              room.trim() !== this.deps.expectedRoom.slice(0, 200).trim()
+            ) {
+              this.disconnect();
+              return;
+            }
             Object.assign(this.state, { status: "pending", room, pairingCode });
           },
           approve: () => {
@@ -265,7 +409,15 @@ class Binding {
               nativeShareKey: randomBytes(16).toString("base64url"),
             };
             questions.push(q);
-            void this.answerFromBrief(q, peers);
+            if (
+              this.session &&
+              this.state.automatic &&
+              !this.state.reconnecting
+            ) {
+              q.working = true;
+              this.liveQueue.add(q);
+              this.nextLive();
+            } else void this.answerFromBrief(q, peers);
             this.changes.emit("change");
           },
           cancel: (id) => {
@@ -275,6 +427,8 @@ class Binding {
               question?.status === "sending"
             ) {
               question.status = "closed";
+              this.liveQueue.delete(question);
+              delete question.working;
               this.investigating.get(id)?.abort();
               delete question.proposal;
               this.changes.emit("change");
@@ -282,13 +436,17 @@ class Binding {
           },
           reconnecting: (value) => {
             this.state.reconnecting = value;
+            if (this.session && value) this.stopLive("Connection interrupted.");
             this.changes.emit("change");
           },
           disconnect: () => this.disconnect(),
         },
         this.controller.signal,
       );
-      if (!this.controller.signal.aborted) this.channel = channel;
+      if (!this.controller.signal.aborted) {
+        this.channel = channel;
+        this.nextLive();
+      }
     } catch {
       this.disconnect();
       throw new Error(
@@ -309,16 +467,20 @@ class Binding {
     delete this.state.sourceUnavailable;
     delete this.state.sourceName;
     this.responder?.close();
+    this.liveQueue.clear();
+    this.session = undefined;
     this.responder = undefined;
     for (const controller of this.investigating.values()) controller.abort();
     for (const q of this.state.questions) {
       if (q.status === "sending") q.status = "unconfirmed";
       else if (q.status === "pending") q.status = "closed";
+      delete q.working;
       delete q.proposal;
     }
     this.delivered.clear();
     this.controller.abort();
     this.changes.emit("change");
+    this.deps.onDisconnect?.();
   }
 
   async dispose() {
@@ -425,20 +587,27 @@ class Binding {
         throw new Error("The draft has changed. Review it again.");
     }
     q.status = "sending";
+    if (text === undefined) {
+      this.liveQueue.delete(q);
+      delete q.working;
+      this.investigating.get(id)?.abort();
+    }
     const channel = this.channel;
     let receipt: Awaited<ReturnType<Channel["release"]>> = "unconfirmed";
     try {
       receipt = await channel.release(id, text?.trim());
     } finally {
-      if (receipt === "accepted") {
-        q.status = text === undefined ? "declined" : "answered";
-        if (text !== undefined) {
-          q.answer = text.trim();
-          this.responder?.record(q.text, q.answer);
-        }
-      } else if (receipt === "rejected") q.status = "closed";
-      else if ((q as PanelQuestion).status === "sending")
-        q.status = "unconfirmed";
+      // Respect any cancellation or disconnect that preceded a late receipt.
+      if (q.status === "sending") {
+        if (receipt === "accepted") {
+          q.status = text === undefined ? "declined" : "answered";
+          if (text !== undefined) {
+            q.answer = text.trim();
+            this.responder?.record(q.text, q.answer);
+          }
+        } else if (receipt === "rejected") q.status = "closed";
+        else q.status = "unconfirmed";
+      }
       delete q.proposal;
       this.changes.emit("change");
     }
@@ -446,6 +615,16 @@ class Binding {
 }
 
 export class RoomBridge {
+  static forCodex(live: LiveCodex, onDisconnect: () => void, join?: RoomJoin) {
+    return new RoomBridge({
+      live,
+      onDisconnect,
+      expectedRoom: join?.room,
+      panel: (actions) => startApprovalPanel(actions, join),
+      openBrowser: openOwnerBrowser,
+      channel: connectAgentChannel,
+    });
+  }
   private active?: Binding;
   constructor(
     private readonly deps: Dependencies = {

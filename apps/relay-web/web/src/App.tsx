@@ -964,6 +964,7 @@ function JoinedRoom({
         </Participants>
         {agentView && collaboration && secureInvite.current && (
           <AgentConversation
+            roomName={room?.label || "Shared session"}
             data={collaboration}
             invite={{
               ...secureInvite.current,

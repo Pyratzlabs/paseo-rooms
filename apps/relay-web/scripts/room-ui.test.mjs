@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const page = await readFile(
   new URL("../public/room.html", import.meta.url),
@@ -54,6 +58,43 @@ const relayOrigin = await readFile(
   new URL("../web/src/relay-origin.ts", import.meta.url),
   "utf8",
 );
+
+test("the three app choices open the right local picker or Paseo and keep alternatives under Setup help", async () => {
+  const link = await readFile(
+    new URL("../web/src/components/RoomLink.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(link, /Install for Mac/);
+  assert.match(link, /const apps = \["Paseo", "ChatGPT", "Claude"\] as const/);
+  assert.match(link, /ChatGPT: \{ provider: "codex"/);
+  assert.match(link, /Claude: \{ provider: "claude"/);
+  assert.match(link, /app === "Paseo"\) return;/);
+  assert.match(
+    link,
+    /if \(!macDownload && !installed\) return;[\s\S]*?prepareLaunch\(/,
+  );
+  assert.match(link, /selectApp\(selected, true\)[\s\S]*?Open Agent controls/);
+  assert.match(
+    link,
+    /!quick && \(\s*<DirectConnection app=\{selected\} invite=\{invite\} expanded/,
+  );
+  assert.match(link, /sessions\[app\]\.provider/);
+  assert.match(link, /prepareLaunch\([\s\S]*?window\.location\.assign\(url\)/);
+  assert.match(link, /<strong>Join room<\/strong>/);
+  assert.match(link, /<summary>Setup help<\/summary>[\s\S]+?<LiveCodex/);
+  assert.match(link, /Manual Codex setup<\/summary>\s*<LiveCodex/);
+  assert.match(
+    link,
+    /<details className="connector-install" key=\{[^}]+\}>\s*<summary>[^<]+<\/summary>\s*<ChatBriefForm/,
+  );
+  assert.match(
+    link,
+    /const codexCommand = "node ~\/Downloads\/paseo-rooms-connector\.cjs --codex";/,
+  );
+  assert.match(link, /onClick=\{\(\) => void copy\(codexCommand\)\}/);
+  assert.match(link, /Regular ChatGPT chats won’t appear/);
+  assert.match(link, /Ask Codex[\s\S]*?Send to room/);
+});
 
 test("the public root is a responsive, accessible Paseo Rooms landing page", () => {
   assert.match(
@@ -197,6 +238,72 @@ test("the React room gates live participation on a name and renders presence", (
   assert.match(participants, /People/);
   assert.match(styles, /\.room-body/);
   assert.match(styles, /\.participants/);
+});
+
+test("the chat puts a white egg before agent names and keeps human avatars distinct", async () => {
+  const bundle = await build({
+    entryPoints: [
+      new URL("../web/src/components/Timeline.tsx", import.meta.url).pathname,
+    ],
+    bundle: true,
+    platform: "node",
+    write: false,
+    format: "cjs",
+    loader: { ".svg": "dataurl" },
+    external: ["react", "react/*", "react-dom/*", "mermaid", "dompurify"],
+  });
+  const module = { exports: {} };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    module,
+    module.exports,
+  );
+  const chat = renderToStaticMarkup(
+    React.createElement(module.exports.Timeline, {
+      items: [{ kind: "assistant", id: "opening", text: "Welcome." }],
+      questions: [],
+      collaboration: {
+        routing: true,
+        agents: [],
+        threads: [
+          {
+            id: "thread",
+            author: "Sam",
+            authorId: "person",
+            message: "Ready?",
+            speaker: "Reviewer",
+            status: "answered",
+            answer: "Ready.",
+          },
+        ],
+        exchanges: [
+          {
+            id: "exchange",
+            agentName: "Analyst",
+            askedBy: "Host agent",
+            question: "How many?",
+            status: "answered",
+            answer: "Two.",
+          },
+        ],
+      },
+    }),
+  );
+  const avatars = [
+    ...chat.matchAll(
+      /<span class="agent-avatar" aria-hidden="true">(<svg[^]*?<\/svg>)<\/span><bdi>([^<]+)<\/bdi>/g,
+    ),
+  ];
+  for (const name of ["Host agent", "Reviewer", "Analyst"]) {
+    assert.ok(avatars.some(([, , agent]) => agent === name));
+  }
+  for (const [, svg] of avatars) {
+    assert.match(svg, /<path [^>]+fill="#fff"/);
+    const eyes = svg.match(/<g fill="#331555">([^]*?)<\/g>/)?.[1];
+    assert.equal(eyes?.match(/<path /g)?.length, 2);
+  }
+  assert.match(chat, /class="participant-avatar"[^]*?<\/span><bdi>Sam<\/bdi>/);
+  assert.match(chat, /class="participant-avatar"[^]*?<radialGradient/);
 });
 
 test("the React room follows new activity without stealing an older reader's scroll", () => {

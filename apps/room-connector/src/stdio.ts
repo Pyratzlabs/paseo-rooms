@@ -1,8 +1,40 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { RoomBridge } from "./bridge.js";
 import { createRoomMcp } from "./mcp.js";
+import { liveCodex } from "./live-codex.js";
+
+import { liveClaude } from "./live-claude.js";
+import { readLaunchKey, receiveJoin } from "./join.js";
+import type { RoomJoin } from "../panel/server.js";
+
+async function runCodexPanel(join?: RoomJoin) {
+  const sessions = join?.provider === "claude" ? liveClaude() : liveCodex();
+  const bridge = RoomBridge.forCodex(
+    sessions,
+    () => {
+      // Let the disconnect response finish before closing the local server.
+      setTimeout(stop, 1500).unref();
+    },
+    join,
+  );
+  function stop() {
+    void bridge.close().catch(() => {
+      process.exitCode = 1;
+    });
+  }
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  await bridge.start();
+  if (!join)
+    process.stderr.write(
+      "Paseo Rooms opened local Codex controls. Leave this process running. Press Ctrl+C to disconnect.\n",
+    );
+}
 
 async function main() {
+  if (process.argv[2] === "--join")
+    return runCodexPanel(await receiveJoin(await readLaunchKey(process.stdin)));
+  if (process.argv[2] === "--codex") return runCodexPanel();
   const bridge = new RoomBridge();
   const server = createRoomMcp(bridge);
   const transport = new StdioServerTransport(process.stdin, process.stdout, {
