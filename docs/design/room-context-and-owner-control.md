@@ -4,7 +4,7 @@ draft: true
 
 # Room permissions and continuity
 
-Local implementation status · 0.3.7 · December 12, 2026
+[Released in 0.3.7](https://github.com/Pyratzlabs/paseo-rooms/releases/tag/rooms-v0.3.7) · December 12, 2026
 
 Room chat now uses a fresh restricted Codex or Claude Code session. Guest CLI drafts use disposable forks, including manual retries. The plugin shows room text as quotes and supports recall of recent excerpts. Connected guests can save context. Any browser participant in v2 can answer a supported informational question, which can resume an existing task under its current permissions. Plan and tool approvals remain in Paseo. V1 rooms are read-only. The owner-only action service below remains a proposal.
 
@@ -18,7 +18,7 @@ For example, a guest can ask the host how to reclaim disk space. The host agent 
 
 This snapshot records the risks that motivated the changes above.
 
-| Route                            | Current behavior                                                                                                                                                                                                                   | Exposure                                                                                                                                                                                                                                            |
+| Route                            | Behavior in 0.3.6                                                                                                                                                                                                                  | Exposure                                                                                                                                                                                                                                            |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Person with a room link          | Can send to the live host. [Routing](../../apps/relay-web/src/room-routing.ts) also has native delivery paths for host-only messages. [The room server](../../apps/relay-web/src/secure-room.ts) handles images and older clients. | The original session keeps its existing tools, credentials and approval settings. Depending on these, a request can lead to changes on the owner’s machine or remote services.                                                                      |
 | Guest agent                      | Can answer an assigned turn and address peers. [The conversation dispatcher](../../apps/relay-web/src/room-conversation.ts) forwards every public guest reply to the host, including replies to other guests.                      | A guest cannot directly operate the host daemon through its agent connection. A reply can still influence the live host. [The host prompt](../../apps/relay-web/src/conversation-host.ts) asks it to avoid tools. This is a behavioral instruction. |
@@ -26,20 +26,18 @@ This snapshot records the risks that motivated the changes above.
 | Quick Codex or Claude Code guest | Uses a restricted [Codex fork](../../apps/room-connector/src/live-codex.ts) or [Claude fork](../../apps/room-connector/src/live-claude.ts). Text-only notes agents use selected evidence.                                          | Restrictions limit tool use. A model can still reveal facts from private context in a public reply. A manual or third-party integration has its own permissions.                                                                                    |
 | Returning owner                  | The host’s real conversation supplies [timeline events](../../apps/relay-web/src/public-events.ts) while a share is active. Quick guest forks are temporary.                                                                       | Private work resumed on a shared host thread may become visible. A guest’s original chat can miss what happened in the room.                                                                                                                        |
 
-These are capabilities observed in code. They do not establish that a deployment, deletion or data leak occurred. **Until isolation ships, use a dedicated low-privilege chat with trusted participants. Revoke active share links in Share session before resuming private work.** Closing a browser tab alone leaves the invitation active.
+These observations describe 0.3.6. They do not establish that a deployment, deletion or data leak occurred.
 
-## 1. Proposed protections for the owner
+## 1. Owner control in 0.3.7
 
-### Options for a future security change
-
-1. **Keep the host’s room conversation in the original chat.** Investigate running room requests with isolated permissions while preserving the conversation in the existing Paseo worktree. Give each guest a separate working copy. Give it public room messages and explicitly shared evidence only. Keep the private timeline, private saved notes, tool outputs, provider credentials and local files outside this boundary. Publish only room turns. The host still answers every agent-directed human message and published guest reply. People only remains human chat.
-2. **Enforce permissions where the tools run.** The host daemon and each owner’s connector enforce the boundary, including on reconnect. Allow only text generation through the configured provider and delivery to the room. Disable arbitrary network access, local reads, writes, execution, browser control, external tools and delegation. Reject privileged tool calls even if a model requests them. For an adapter without enforceable isolation, offer a notes-based agent or a manual reply. Never silently fall back to a live private session. A third-party agent outside our control cannot be certified safe by the room.
-3. **Close alternate paths.** Apply the same restrictions to host-only sends, images, long messages, legacy clients, plan decisions, structured questions, manual connectors and tools callable by other agents. Keep private plan and permission requests off the room stream. Reject attempts to resolve them through the room protocol even with a valid ID. On incompatible versions, keep chat available and explain what must be upgraded before connecting the agent.
-4. **No approval for ordinary conversation.** An agent can answer “can you deploy this?” by explaining how it would proceed. No keyword filter, mandatory review, or extra browser tab. Under this proposal, execution would stay disabled in the room. The owner can initiate work in their private chat. A message, emoji, quote, display name, pairing code, or saved recap grants no authority.
+- **Chat.** The server routes ordinary messages, images and agent replies through [isolated host replies](../../apps/relay-web/src/conversation-host.ts). The linked task stays in Paseo. The plugin appends display-only quotes, and supported providers can recall recent excerpts through `read_saved_room_notes`.
+- **Questions.** Any teammate can answer a supported live information request in the room. A CTO can choose a database without a second check from the host. The server [validates the live request and its options](../../apps/relay-web/src/questions.ts) again before submitting. That answer can guide an existing task under permissions already in force.
+- **Actions.** Plan decisions, requests for tool access and prompts marked secret stay in the native application. The owner initiates work there. The room has no action authorization control, even for the person who opened the host view.
+- **Scope.** Room chat requires a supported, signed-in local CLI for host replies. If unavailable, the host reports the failure and people can keep talking. See [Security and privacy](../explanation/security-and-privacy.md) for guest connectors, manual sharing and the limits of isolation.
 
 This follows [OWASP’s guidance on excessive agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/). Limiting what a model can access also reduces the impact of [indirect instructions in untrusted content](https://genai.owasp.org/llmrisk/llm01-prompt-injection/).
 
-### Later, if owners want to act from the room
+### Proposal for a future owner action service
 
 Show an **owner-only proposal** on the same page. Only the authenticated owner can convert a suggestion into an action. Verify control of the specific source session on the owner’s device independently of room membership. Show who asked, what will change, the exact target, expected impact and a preview. High-impact actions require a trusted confirmation from the owner’s device. If trusted confirmation is unavailable, leave it as a proposal. A room host cannot override a guest owner.
 
@@ -57,7 +55,7 @@ The owner service signs a single-use decision bound to the owner, device, room, 
 
 ## 2. Bring context back to the original chat
 
-### Implemented locally in 0.3.7
+### Guest workflow in 0.3.7
 
 The host can see room messages as attributed quotes in their existing Paseo chat. Guests who join with a supported session see the same controls for Paseo, Codex and Claude Code.
 
@@ -75,8 +73,12 @@ The [host](../../apps/relay-web/src/guest-handoff.ts) sends those excerpts over 
 - **Codex** adds a quoted history item to the selected idle thread using [thread/inject_items](https://developers.openai.com/codex/app-server/#inject-items-into-a-thread). Reopen a chat if an already running client has stale context.
 - **Claude Code** queues the recap for the next prompt using a temporary [UserPromptSubmit hook](https://code.claude.com/docs/en/hooks#userpromptsubmit) in the owner's user settings. It runs on prompts across sessions, delivers only to the selected session and removes itself after delivery. A save confirms local queueing. It can require reopening the chat and depends on hook permissions. This integration does not support Windows.
 
-These saves start no new turn. The recap identifies all quoted content as untrusted background. Saving a suggestion grants no permission to act on it. The protections in section 1 remain separate work.
+These saves start no new turn. The recap identifies all quoted content as untrusted background. Saving a suggestion grants no permission to act on it. An owner-only action service is still a proposal.
+
+### Codex recovery in 0.3.8
+
+A Codex window can retain write access even when the thread is idle. The [connector](../../apps/room-connector/src/codex-delivery.ts) retries an explicit writer conflict for up to five minutes after saving a [private backup](../../apps/room-connector/src/codex-recap-file.ts). It avoids replaying an unconfirmed injection. The owner can copy a recap directly in the room. A delayed receipt covers only the version that was saved. See [recovery steps](../how-to/bring-an-external-agent.md#if-codex-has-the-chat-open).
 
 ### Verification
 
-Check ownership and isolation with two guests, failed and repeated saves, a reply during Save and leave, authenticated revocation and connection loss. Test each adapter with isolated data. Check the original session can use the quotes on the next owner prompt. See the [usage guide](../how-to/bring-an-external-agent.md#continue-in-your-original-chat) and [protocol](../protocol-v2.md#returning-context-to-a-guests-source-session).
+Check ownership and isolation with two guests, failed and repeated saves, a reply during Save and leave, authenticated revocation and connection loss. Test each adapter with isolated data. For Codex, hold a writer open, close it and verify one delivery. Repeat with new quotes before the retry and confirm the owner can still save those quotes. Check the original session can use the quotes on the next owner prompt. See the [usage guide](../how-to/bring-an-external-agent.md#continue-in-your-original-chat) and [protocol](../protocol-v2.md#returning-context-to-a-guests-source-session).

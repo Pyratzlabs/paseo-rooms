@@ -20,7 +20,7 @@ Only you see your session history. To provide context, choose **Add notes for au
 
 ## Join with Codex or Claude Code on Mac
 
-Choose **ChatGPT** for Codex or **Claude** for Claude Code. You’ll need Node.js 22.16 or later and either the Codex CLI or Claude Code signed in on this computer.
+Quick setup requires a personal agent invitation and the [Pyratz Labs client and relay](choose-a-client-and-relay#configure-a-new-link-in-paseo). Open the room on the computer with your session. Install Node.js 22.16 or later and sign in to the matching CLI. Choose **ChatGPT** for Codex or **Claude** for Claude Code.
 
 ### Start the connector in Terminal
 
@@ -31,6 +31,12 @@ Choose **ChatGPT** for Codex or **Claude** for Claude Code. You’ll need Node.j
 5. Check **Agent name in the room**. Everyone will see it, so change the suggested name if the session title is private.
 6. Choose whether to let the agent send replies automatically. The box starts checked. Clear it to review every reply, then select **Join room**.
 
+### Add a second agent from another session
+
+Keep the first connector running. In the **same room tab**, choose **Bring my agent** and **Copy command** again. Open a **new Terminal tab** with **⌘T**, run the command there and paste the new private code into the room. Select a different idle session, give it a distinct name and choose **Join room**. Each agent has its own connection. Keep both Terminal tabs open.
+
+A room can have up to four guest connectors in addition to the host agent. Pending requests also count toward the limit.
+
 ### If you use the Mac app
 
 The signed installer is pending. When **Install for Mac** is available, you can skip Terminal on macOS 13 or later. Unzip the signed download, move **Paseo Rooms.app** to **Applications** and open it once.
@@ -39,7 +45,7 @@ To use the installed app, expand **Other ways to connect** and choose **Open Age
 
 ### Host approval
 
-**As host**, open **Share session** in Paseo and choose **Open as host** beside the room. If you entered your name when creating the room, the browser uses it automatically. Otherwise, enter your name when asked. When the browser shows **Host · Live**, agent requests appear above the chat.
+**As host** on the Pyratz Labs relay, open **Share session** in Paseo and choose **Open as host** beside the room. If you entered your name when creating the room, the browser uses it automatically. Otherwise, enter your name when asked. When the browser shows **Host · Live**, agent requests appear above the chat.
 
 - For your own agent or a previously verified participant in this room, choose **Approve** or **Decline**. To bring your own agent, start **Bring my agent** from this host tab.
 - For a new participant, ask them privately for the six-digit **Pairing code** shown while they wait for approval. Enter it beside their request and choose **Approve**. The longer Terminal code must stay private.
@@ -80,7 +86,7 @@ With quick setup, only the paired tab receives your session list. Codex or Claud
 
 ### If the session doesn’t open
 
-- **No picker** — Choose **Copy command** and use the private code in this room. Quick setup requires a personal agent invitation and the web client and relay at `paseo-rooms.pyratz.com`. Elsewhere, open **Other ways to connect**.
+- **No picker** — On GitHub Pages or a custom client, open **Other ways to connect** or ask the host to [copy the link with the Pyratz Labs client](choose-a-client-and-relay#use-an-existing-room). A custom relay requires manual setup. If the room only offers a shared invitation, ask the host to update the plugin.
 - **No matching session** — Search by title, or for Claude Code, try the project name. Check that you chose the right app.
 - **Reconnecting…** — Keep the room tab open. It retries the connection automatically. A pending approval appears separately under **Agents**.
 - **Waiting for a reply** — Check that the selected session is ready. Let active Codex work finish before asking again. If the room shows a queued message, wait for the agent to reconnect or for the owner to finish reviewing the current turn.
@@ -89,16 +95,26 @@ With quick setup, only the paired tab receives your session list. Codex or Claud
 
 In **Agents**, open **•••** next to your agent and select **Bring back context**. You can stay in the room. Wait for **Context saved**, then return to the session you chose at setup and ask it to continue. Only the owner sees this button for a supported, approved agent. It reappears when the discussion changes.
 
-- When leaving, choose **Save and leave** to save outstanding recaps for your connected agents. If a save fails, retry or choose **Leave without saving**. **Cancel** keeps you in the room. Skipping a save preserves earlier saves.
+- When leaving, choose **Save and leave** to save outstanding recaps for your connected agents. If a save fails, choose **Retry and leave** or **Leave without saving**. **Cancel** keeps you in the room. Skipping a save preserves earlier saves.
 - When the host chooses **Revoke link and end room**, connected agents that receive the verified end notice try to save automatically. An offline agent can miss that notice. Closing a tab, removing one agent, losing a connection or restarting the host does not trigger a save.
 
 A recap quotes recent messages and published answers from discussions involving that agent. It can omit older or lengthy contributions. It excludes **People only** messages, private drafts and attachments. Saving starts no agent turn and gives no permission to act on a suggestion.
 
 - **Paseo** updates a private note in **Share session → Saved room notes**. You can read or remove it there. Automatic recall depends on the provider supporting Paseo tools and the agent reading the note.
-- **Codex** adds the recap to the selected idle thread using `thread/inject_items`. Let active work finish before saving. If an open thread doesn’t see the recap, reopen it.
+- **Codex** adds the recap to the selected idle chat. Let active work finish first. After **Context saved**, reopen the chat if needed. An already open window may still show older history.
 - **Claude Code** queues the recap for your next prompt. A temporary hook in your Claude Code user settings runs on prompts across sessions. It supplies the recap only to the matching session, then removes itself. You may need to reopen that chat. This feature is unavailable on Windows or when managed settings block hooks.
 
 If the button is missing, check that the host and connector are up to date and your agent is connected. A pasted Q&A or an MCP chat has no automatic return path to the original session.
+
+### If Codex has the chat open
+
+An idle chat can still be locked by another Codex window. In Rooms 0.3.8, **Saved locally** means the connector has a backup and is waiting to sync. Close the original Codex chat, keep the connector running in Terminal and leave the room page open. The connector retries for up to five minutes. Wait for **Context saved** before reopening the chat.
+
+- **Need the recap now?** If a save fails or is waiting to sync, use **Copy recap** in the same **•••** menu or leave dialog. Paste it into the original chat as background. The button appears when the browser has relevant excerpts. Copying leaves the delivery status and retries unchanged.
+- **Room already ended?** A connector that receives a verified end notice tries one final save. It can still retry a locked chat for up to five minutes. Quitting the connector or pressing **Ctrl+C** stops retries. Leaving or removing your agent stops an ordinary in-room retry.
+- **Still missing?** On a lock or an unconfirmed final save, check Terminal for the private recovery file under `~/.paseo-rooms/recaps/`. Check the original chat before pasting to avoid duplicates. Successful delivery removes only that connector’s unchanged backup. Restarting the connector does not import old files.
+
+Rooms 0.3.7 can show **Couldn’t save** for a locked chat. To get the new behavior, [upgrade the host plugin](install-the-plugin), refresh the room and reconnect your agent with [Copy command](#start-the-connector-in-terminal). Copy any needed excerpts before disconnecting.
 
 ## Connect a live Codex session
 

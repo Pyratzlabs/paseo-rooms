@@ -2,8 +2,11 @@
 
 The public deployment contains the relay (`src/relay/`) and the built landing
 page/shared-room React bundle. The room server and Paseo daemon always stay on
-developers' laptops — see `docs/plan.md`. The laptop dials _out_ to the relay;
-the relay never sees daemon credentials.
+the host computer. The host connects out to the relay and keeps its daemon
+credentials locally. See [Architecture](../../../docs/explanation/architecture.md).
+
+Use this guide for your own relay. For the hosted service, see the
+[private deployment pipeline](../../../ops/gitlab/README.md).
 
 ## VPS prerequisites
 
@@ -76,18 +79,18 @@ RELAY_URL=wss://rooms.example.com/host npm start
 
 For a private relay, also set `RELAY_KEY` to the same secret as the VPS.
 
-The room server registers its share tokens with the relay on boot and on
-every room create/revoke, and reconnects with backoff if the relay restarts.
+The room server registers v2 route IDs on startup and when rooms are
+created. It unregisters revoked routes and reconnects with backoff after an
+outage. Browser invitation secrets stay out of route registration.
 See `apps/relay-web/deploy/paseo-rooms.service` for an example systemd **user** unit that
 keeps this running in the background.
 
 ## Legacy relay deployment (GitLab CI)
 
-New development and browser-client publication use the official GitHub repository.
-Its Pages workflow does not deploy the VPS or migrate relay secrets. The
-retained `.gitlab-ci.yml` documents the existing relay deployment. On
-`main`, it deploys the relay using the project runner tagged
-`paseo-rooms`. Configure these GitLab **Settings -> CI/CD -> Variables**:
+The following settings describe the legacy `.gitlab-ci.yml` kept in the
+public checkout. The hosted service now uses a separate, protected
+[deployment project](../../../ops/gitlab/README.md). Only use this list if you
+operate the older deployment yourself.
 
 - `DEPLOY_SSH_PRIVATE_KEY` — dedicated deploy key, preferably a _File_ type
   variable. Add its public key to the deployment user's `authorized_keys`.
@@ -167,8 +170,10 @@ New room routes carry an independent ownership proof, so knowledge of a room
 address does not permit registering it after its host disconnects or the relay
 restarts. A new link is returned only after the relay confirms registration.
 The invitation secret and encrypted room traffic remain separate from relay
-access. Rooms themselves remain in memory and disappear when the laptop room
-server restarts.
+access. On restart, the host restores saved invitations, approved agents and
+bounded recent discussions from its private data directory. Live sockets,
+image data and temporary timeline posts are lost. A private relay needs
+its configured or saved registration key to reconnect.
 
 For an older relay without discovery, select **Legacy private relay** in
 Advanced settings (standalone server: `RELAY_MODE=legacy-key`). Automatic

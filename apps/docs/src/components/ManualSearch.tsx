@@ -8,12 +8,14 @@ const searchTerms: Record<string, string> = {
   intro:
     "overview getting started collaboration teammate live coding conversation",
   "tutorials/share-your-first-room":
-    "invite join name start demo share session",
+    "invite join host name start demo share session auto tagged mention people only multiple choice question markdown image",
   "how-to/install-the-plugin":
-    "desktop daemon cli npm setup update reload install",
+    "desktop daemon cli npm setup update upgrade when idle reload install",
+  "how-to/bring-an-external-agent":
+    "codex claude chatgpt paseo bring my agent second another session multiple agents pairing code copy command terminal connector save and leave bring back context recap handoff saved room notes",
   "how-to/manage-share-links": "invite revoke close sharing permissions token",
   "how-to/choose-a-client-and-relay":
-    "origin settings public private browser frontend websocket",
+    "origin settings public private browser frontend websocket pyratz labs github pages inline picker",
   "how-to/run-your-own-relay":
     "self host self-hosted docker compose tls proxy deployment",
   "how-to/publish-github-pages":
@@ -24,8 +26,8 @@ const searchTerms: Record<string, string> = {
     "protocol encryption e2ee token handshake cryptography websocket",
   "explanation/architecture": "host browser relay diagram lifecycle workspace",
   "explanation/security-and-privacy":
-    "encryption e2ee capability token metadata trust permission",
-  "explanation/why-rooms": "background roadmap collaboration use cases",
+    "encryption e2ee capability token metadata trust permission owner approval question plan tools chat only",
+  "explanation/why-rooms": "background collaboration use cases team agents",
 };
 
 function fold(value: string) {

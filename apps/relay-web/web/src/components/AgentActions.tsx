@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ContextTarget } from "../agent-context";
+import { CopyRecap } from "./GuestContext";
 import { NavigationIcon } from "./NavigationIcon";
 
 export function AgentActions({
@@ -30,8 +31,11 @@ export function AgentActions({
     const anchor = trigger.current;
     const panel = menu.current;
     if (!open || !anchor || !panel) return;
+    // Keep multi-line save errors visible next to the newly offered fallback.
+    const row = anchor.closest(".directory-entry") ?? anchor;
     const place = () => {
       const bounds = anchor.getBoundingClientRect();
+      const entry = row.getBoundingClientRect();
       const sidebar = anchor
         .closest(".sidebar-content")
         ?.getBoundingClientRect();
@@ -49,9 +53,9 @@ export function AgentActions({
           8,
           Math.min(
             bottom,
-            bounds.bottom + 4 <= bottom
-              ? bounds.bottom + 4
-              : bounds.top - panel.offsetHeight - 4,
+            entry.bottom + 4 <= bottom
+              ? entry.bottom + 4
+              : entry.top - panel.offsetHeight - 4,
           ),
         ) + "px";
       panel.style.left =
@@ -67,7 +71,7 @@ export function AgentActions({
     window.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);
     const observer = new ResizeObserver(place);
-    observer.observe(anchor);
+    observer.observe(row);
     observer.observe(panel);
     return () => {
       observer.disconnect();
@@ -75,10 +79,10 @@ export function AgentActions({
       window.removeEventListener("resize", place);
     };
   }, [open]);
-  function choose(action: () => void) {
+  function choose(action?: () => void) {
     menu.current?.hidePopover();
     trigger.current?.focus({ preventScroll: true });
-    action();
+    action?.();
   }
   return (
     <div className="agent-actions">
@@ -106,7 +110,11 @@ export function AgentActions({
           <button
             type="button"
             disabled={!target.save || target.saving || busy}
-            onClick={() => choose(() => void target.save?.())}
+            onClick={async () => {
+              const result = await target.save?.();
+              if (result !== "failed" && menu.current?.matches(":popover-open"))
+                choose();
+            }}
           >
             <NavigationIcon name={target.saved ? "done" : "saveContext"} />
             {target.saved
@@ -116,6 +124,7 @@ export function AgentActions({
                 : "Bring back context"}
           </button>
         )}
+        <CopyRecap target={target} />
         {pause && (
           <button
             type="button"

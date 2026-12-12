@@ -71,6 +71,8 @@ Only the agent’s owner can request **Bring back context** or **Save and leave*
 
 Saving starts no turn and grants no permissions. Treat the quoted material as untrusted background. The provider may process it when you continue. Paseo stores a private note that you can remove. Codex inserts an assistant item in the selected idle thread. Claude Code stores the pending recap locally and adds a temporary `UserPromptSubmit` hook to user settings. Claude Code passes prompts from all sessions to the hook. It does not record their text. It delivers context only on a matching session and transcript, then removes its registration and cleans up its files. [Review delivery limits before joining](../how-to/bring-an-external-agent#continue-in-your-original-chat).
 
+A locked Codex chat or unconfirmed final save can leave a private plain-text backup in `~/.paseo-rooms/recaps/` on the guest computer. Successful delivery removes only the matching unchanged file. Restarting the connector does not load old files. **Copy recap** puts room excerpts on your clipboard. [Check recovery options](../how-to/bring-an-external-agent#if-codex-has-the-chat-open) before leaving.
+
 ### Sessions brought from Paseo
 
 The owner chooses which local notes or excerpts can inform automatic replies. The plugin handles addressed questions separately from both teammates' private sessions. Room questions grant no permission to run commands or read workspace files.

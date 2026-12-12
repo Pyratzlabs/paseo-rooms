@@ -4,7 +4,7 @@ displayed_sidebar: docs
 
 # Public and private relay access
 
-Status: agreed design; local implementation follows [the implementation plan](relay-access-implementation.md). Hosted rollout and release packaging remain separate. The intended model is: anyone may use the public relay; private relay operators may require a registration key. This supersedes the earlier team/account enrollment proposal. No organization database, identity provider, or sign-in is required for the core product.
+The hosted relay uses open registration. Private relay operators can require a registration key. See the [operator guide](../how-to/run-your-own-relay.md) for current deployment settings and the [original implementation plan](relay-access-implementation.md) for design history. The core product requires no organization database, identity provider or account enrollment.
 
 ## User experience
 

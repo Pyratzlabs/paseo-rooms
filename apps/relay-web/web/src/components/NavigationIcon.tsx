@@ -1,5 +1,6 @@
 const paths = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  copy: "M9 10a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2zM15 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1",
   saveContext: "M12 3v12m-5-5 5 5 5-5M4 20h16",
   pause: "M6 4h3v16H6zM15 4h3v16h-3z",
   resume: "M6 4l13 8-13 8z",

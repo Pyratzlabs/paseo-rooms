@@ -12,6 +12,8 @@ does not require a separate checkout path or a `roomsPath` configuration file.
 
 The daemon and connected app must each run **Paseo 0.21.1** or a **0.20.x release from 0.20.3 onward**. Guests join rooms in their browser. Building from source requires Node.js 22.16 or later.
 
+For automatic host replies, open a Codex or Claude session and sign in to the matching Codex or Claude Code CLI on the machine running the Paseo daemon. Rooms uses a separate, restricted session for chat. People can still chat if the CLI or provider is unavailable.
+
 ## Install in Paseo
 
 1. [Download Paseo Rooms](https://github.com/Pyratzlabs/paseo-rooms/releases/latest/download/paseo-rooms.zip). Unzip the folder and move it somewhere permanent on the machine running Paseo. Keep the folder in place.
@@ -24,7 +26,7 @@ Only install releases you trust. Plugins run with the privileges of the account 
 
 If **Share session** disappeared after moving to Paseo 0.21.1, use the [one-time update steps](#moving-from-an-older-plugin). Running 0.20.x installations with an **Upgrade** button can update directly in Paseo.
 
-**Share session** checks for a newer stable release in the background. Select **What’s new** to see the release notes. Choose **Upgrade**, wait for the tab to reload, then select **Create share link** and **Copy link**. The tab preserves your room title and description. Reenter any unsaved private relay credentials after reload.
+**Share session** checks for a newer stable release in the background. Select **What’s new** to see the release notes. Choose **Upgrade**, wait for the tab to reload, then select **Create share link** and **Copy link**. The tab preserves your name, room title and description. Reenter any unsaved private relay credentials after reload.
 
 If people or agents are connected, **Upgrade when idle** waits until they disconnect and pending discussions finish. Rooms allows a minute for interrupted connections to recover. You can close the panel, keep sharing, or choose **Cancel upgrade** while it waits. Restarting the daemon cancels a queued upgrade. You can also skip an update. A failed release check does not block sharing.
 
@@ -73,9 +75,7 @@ Open an agent in Paseo and select **Share session**. Creating a link should star
 
 If it cannot start, inspect the plugin server logs with `paseo plugin logs
 paseo-rooms`. The local runtime listens only on loopback by default and stores
-its local token under the Paseo data directory. It starts on the first Share
-session use and is stopped when the plugin reloads, is disabled or updated, or
-when the Paseo daemon shuts down—there is no separate service to install.
+its local token under the Paseo data directory. It starts automatically to restore saved invitations or on demand when you use the plugin. Reloading, disabling or updating the plugin or shutting down Paseo stops the runtime.
 
 The hosted Pyratz Labs relay at `https://paseo-rooms.pyratz.com` allows public registration: no registration key
 is needed. Keep **Automatic discovery** selected in the Share session panel.
@@ -84,12 +84,7 @@ configure `PASEO_ROOMS_RELAY_KEY` in the Paseo daemon's environment. For a
 custom default relay, set `PASEO_ROOMS_PUBLIC_URL` and
 `PASEO_ROOMS_RELAY_URL`, with a key only when that relay requires one.
 
-New public-room links use `https://pyratzlabs.github.io/paseo-rooms`, a GitHub Pages
-client that connects to the public relay. `PASEO_ROOMS_CLIENT_URL` overrides
-only the browser client origin placed in newly created links, for example for a
-separately hosted static client. The relay stays at `PASEO_ROOMS_PUBLIC_URL`.
-The Share session panel can also choose client and relay destinations per new
-link; see [Choose a room client and relay](choose-a-client-and-relay).
+By default, links in **Share session** open the GitHub Pages client at `https://pyratzlabs.github.io/paseo-rooms`. For the in-room Codex or Claude Code picker, select **Advanced settings → Open room with → Pyratz Labs** and use the Pyratz Labs relay. See [Choose a room client and relay](choose-a-client-and-relay). The server’s `PASEO_ROOMS_CLIENT_URL` controls its default client URL independently of the relay. The panel uses its selected client when copying links.
 
 ## Update an existing directory installation
 
@@ -105,5 +100,4 @@ Prepare dependencies and matching distribution bundles before reloading a
 changed directory checkout. Reloading temporarily stops the local room runtime.
 Rebuilding from an older source checkout replaces any newer downloaded bundles.
 
-Changes to default origins apply to new links. An explicitly saved relay or
-client in Advanced settings remains selected until you change it.
+The panel remembers the client and relay you choose in **Advanced settings**.

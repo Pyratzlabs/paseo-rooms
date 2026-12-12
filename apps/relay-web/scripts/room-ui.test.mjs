@@ -401,6 +401,49 @@ test("the sidebar offers context only to the approved agent’s owner and respec
   assert.match(directory(), /Bring back context/);
 });
 
+test("copying a failed recap is available only for the affected agent in both controls", () => {
+  const agent = {
+    id: "agent-1",
+    name: "QA",
+    ownerName: "Sam",
+    status: "approved",
+    canSaveContext: true,
+  };
+  const failed = {
+    ...agent,
+    supported: true,
+    failed: true,
+    status: "Couldn’t save.",
+    recap: "Private quoted recap",
+  };
+  const render = (target) => [
+    renderToStaticMarkup(
+      React.createElement(AgentDirectory, {
+        agents: [agent],
+        owned: [agent],
+        contextTargets: [target],
+        online: true,
+      }),
+    ),
+    renderToStaticMarkup(
+      React.createElement(LeaveWithContext, { targets: [target] }),
+    ),
+  ];
+  for (const html of render(failed)) {
+    assert.match(html, /aria-label="Copy recap for QA"/);
+    assert.doesNotMatch(html, /Private quoted recap/);
+  }
+  for (const override of [
+    { failed: false },
+    { recap: "" },
+    { supported: false },
+  ]) {
+    for (const html of render({ ...failed, ...override })) {
+      assert.doesNotMatch(html, /Copy recap|Private quoted recap/);
+    }
+  }
+});
+
 test("Save and leave joins in-flight saves, retries only failures, and accepts empty discussions", async () => {
   const agents = ["Paseo", "Claude", "Codex"].map((name) => ({
     id: name,
@@ -433,7 +476,14 @@ test("Save and leave joins in-flight saves, retries only failures, and accepts e
     renderToStaticMarkup(
       React.createElement(LeaveWithContext, { targets: targets() }),
     );
-  assert.match(offer(), /Save and leave.*Leave without saving.*Cancel/);
+  const initial = offer();
+  assert.match(
+    initial,
+    /<dialog [^>]*aria-labelledby="leave-heading" aria-describedby="leave-description"/,
+  );
+  assert.match(initial, /id="leave-heading"[^>]*>Save context before leaving/);
+  assert.match(initial, /id="leave-description"/);
+  assert.match(initial, /Save and leave.*Leave without saving.*Cancel/);
   const sidebar = targets()[0].save();
   assert.match(offer(), /Saving…/);
   const leaving = saveBeforeLeave(targets());
@@ -441,7 +491,11 @@ test("Save and leave joins in-flight saves, retries only failures, and accepts e
   release();
   assert.equal(await sidebar, "saved");
   assert.equal(await leaving, null);
-  assert.match(offer(), /Claude<\/bdi> · Couldn’t save\. Try again/);
+  const failed = offer();
+  const failedRows = failed.match(/<li data-failed="true".*?<\/li>/g);
+  assert.equal(failedRows?.length, 1);
+  assert.match(failedRows[0], /Claude<\/bdi><span role="status">Couldn’t save/);
+  assert.match(failed, /Retry and leave.*Leave without saving.*Cancel/);
   retry = true;
   assert.equal(await saveBeforeLeave(targets()), 1);
   assert.deepEqual(calls, ["Paseo", "Claude", "Codex", "Claude"]);
@@ -1570,4 +1624,69 @@ test("the React room uses Paseo-aligned semantic tokens and responsive layout", 
   assert.match(styles, /:root\s*\{\s*color-scheme: dark;/);
   assert.doesNotMatch(styles, /prefers-color-scheme/);
   assert.match(styles, /radial-gradient\([^;]*var\(--room-wash\)/);
+});
+
+test("queued context only previews this guest’s published turns and clears on sync", async () => {
+  const agent = {
+    id: "mine",
+    name: "QA",
+    status: "approved",
+    canSaveContext: true,
+    contextQueued: true,
+  };
+  const room = {
+    agents: [agent],
+    ownedAgents: [agent],
+    exchanges: [
+      {
+        id: "first",
+        agentId: "mine",
+        agentName: "QA",
+        askedBy: "Alex",
+        question: "Storage?",
+        answer: "<Ready>",
+        status: "answered",
+      },
+      {
+        id: "second",
+        agentId: "other",
+        agentName: "Other",
+        askedBy: "Pat",
+        question: "Unrelated",
+        answer: "Private",
+        status: "answered",
+      },
+      {
+        id: "third",
+        agentId: "mine",
+        agentName: "QA",
+        askedBy: "Alex",
+        question: "Anything else?",
+        answer: "Draft",
+        status: "pending",
+      },
+    ],
+  };
+  const progress = {};
+  const session = {
+    async saveAgentContext() {
+      throw Error("context_writer_busy");
+    },
+  };
+  const save = createContextSaver((id, state) => {
+    progress[id] = state;
+  });
+  const current = () =>
+    contextTargets(room, session, null, progress, save, "Team")[0];
+  assert.equal(await current().save(), "failed");
+  assert.match(current().status, /Saved locally/);
+  assert.match(current().recap, /Team.*\n.*\n.*Storage[?]/);
+  assert.match(current().recap, /yourContribution.*\\u003cReady/);
+  assert.doesNotMatch(current().recap, /Draft|Unrelated|Private"|<Ready>/);
+  agent.contextQueued = false;
+  agent.contextSaved = true;
+  assert.equal(current().recap, undefined);
+  assert.ok(current().saved);
+  agent.contextSaved = false;
+  assert.equal(current().status, undefined);
 });

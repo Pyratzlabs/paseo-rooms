@@ -47,6 +47,10 @@ export async function runInline() {
   function stop() {
     if (stopped) return;
     stopped = true;
+    // A final local delivery can outlive the room connection. Ctrl+C must
+    // still let the owner stop that wait and keep the private recovery file.
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
     clearInterval(timer);
     close?.();
     void bridge.close().catch(() => {

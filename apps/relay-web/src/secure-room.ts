@@ -1026,7 +1026,12 @@ function collaborationFor(
         ownedAgents: agents.ownedBy(member.id).map((a) => {
           const handoff = a.status === "approved" && guestHandoff(room, a.id);
           return handoff
-            ? { ...a, canSaveContext: true, contextSaved: handoff.upToDate }
+            ? {
+                ...a,
+                canSaveContext: true,
+                contextSaved: handoff.upToDate,
+                contextQueued: handoff.queued,
+              }
             : a;
         }),
         agentKey: member.agentKey,
@@ -1219,7 +1224,10 @@ async function handleClientRecord(
       client.close();
       return;
     }
-    client.handoff.confirm(payload.requestId, payload.ok);
+    if (client.handoff.confirm(payload.requestId, payload.ok, payload.code)) {
+      const browsers = liveSecureRooms.get(client.room.token);
+      if (browsers) broadcastCollaboration(client.room, browsers);
+    }
     return;
   }
   if (record.kind === "agent_ping" || record.kind === "agent_disconnect") {
@@ -1279,6 +1287,7 @@ async function handleClientRecord(
       .some((a) => a.id === payload.agentId && a.status === "approved");
     const destination = own && guestHandoff(room, payload.agentId);
     const requestId = payload.requestId;
+    const wasQueued = destination && destination.queued;
     const result = destination
       ? destination.request()
       : Promise.resolve("context_unavailable");
@@ -1289,7 +1298,8 @@ async function handleClientRecord(
         if (client.closed || participant.left || getRoom(room.token) !== room)
           return;
         const ok = status === "saved";
-        if (ok) broadcastCollaboration(room, live);
+        if (ok || status === "context_writer_busy" || wasQueued)
+          broadcastCollaboration(room, live);
         return sendSecure(live, client, "response", {
           requestId,
           ok,

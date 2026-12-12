@@ -527,6 +527,7 @@ class Binding {
     delete this.state.sourceName;
     this.responder?.close();
     this.liveQueue.clear();
+    this.session?.stopContextRetry?.();
     this.session = undefined;
     this.responder = undefined;
     for (const controller of this.investigating.values()) controller.abort();

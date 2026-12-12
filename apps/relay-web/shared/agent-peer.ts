@@ -27,7 +27,11 @@ export interface AgentChannelHandlers {
   enableActivity?(report: ReportActivity): void;
   reconnecting?(value: boolean): void;
   /** The owner chose the destination on this device before connecting. */
-  saveContext?(text: string): Promise<void>;
+  saveContext?(
+    text: string,
+    final?: boolean,
+    onDelivered?: () => void,
+  ): Promise<void>;
   disconnect(): void;
 }
 
@@ -42,6 +46,8 @@ const encode = (record: unknown) =>
   new TextEncoder().encode(JSON.stringify(record)).buffer;
 
 const MAX_RETRY_AGE = 7 * 24 * 60 * 60_000;
+const writerBusy = (error: unknown) =>
+  error instanceof Error && error.message === "context_writer_busy";
 
 /**
  * A connector owns one session in memory. Transports are disposable. Neither
@@ -278,8 +284,9 @@ export function createAgentPeer(
             clear();
             controller.abort();
             void recap
-              .deliver()
-              .catch(() => {
+              .deliver(true)
+              .catch((error: unknown) => {
+                if (writerBusy(error)) return;
                 console.error(
                   "Paseo Rooms could not save the final recap to the original chat.",
                 );
@@ -302,26 +309,34 @@ export function createAgentPeer(
           validId(p.requestId)
         ) {
           const requestId = p.requestId;
+          // A delayed receipt belongs to this approved transport, even if a
+          // newer connection has since resumed the same local agent.
+          const report = (ok: boolean, busy = false) => {
+            if (!approved || stopped || controller.signal.aborted) return;
+            void send("agent_context_result", {
+              requestId,
+              ok,
+              ...(busy && { code: "context_writer_busy" }),
+            }).catch(lost);
+          };
           if (saving) {
-            void send("agent_context_result", { requestId, ok: false }).catch(
-              lost,
-            );
+            report(false);
             return;
           }
           saving = true;
           void recap
-            .deliver()
+            .deliver(false, () => report(true))
             .then(
-              () => true,
-              () => false,
-            )
-            .then((ok) => {
-              saving = false;
-              if (!stopped && !controller.signal.aborted)
-                void send("agent_context_result", { requestId, ok }).catch(
-                  lost,
-                );
-            });
+              () => {
+                saving = false;
+                report(true);
+              },
+              // Never send provider errors or local session details to the host.
+              (error: unknown) => {
+                saving = false;
+                report(false, writerBusy(error));
+              },
+            );
         } else if (ticket && r.kind === "agent_pong") {
           keepAlive();
         } else if (

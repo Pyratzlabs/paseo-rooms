@@ -4,17 +4,18 @@ sidebar_position: 1
 
 # Paseo Rooms protocol v2 — pairwise encrypted shared rooms
 
-**Status:** proposed, version `2`
+**Status:** implemented in Rooms 0.3.8, wire version `2`
 **Audience:** implementers and security reviewers
 **Supersedes:** the _Relay protocol v1_ section of `docs/plan.md` for new,
 encrypted rooms only. Legacy v1 rooms remain read-only during migration.
 
 ## 1. Purpose and security claim
 
-Protocol v2 lets several browser participants collaborate on one Paseo agent
-session while the public relay forwards opaque records. The local room server
-on the host laptop is the room authority: it owns the only Paseo daemon
-connection, membership, and the allowlist of browser actions.
+Protocol v2 links a shared room to a Paseo session. The public relay forwards
+opaque records. The host's local room server manages the connection to Paseo,
+membership and allowed browser actions. Room chat uses a separate restricted
+model session. Answering a shared information request can resume existing
+work in Paseo under its current permissions.
 
 V2.0 uses one encrypted Paseo relay channel per browser-to-host connection.
 The host fans each authorised room event out to every live participant over
@@ -46,8 +47,8 @@ and [Run your own relay](how-to/run-your-own-relay) for the supported choices.
 | ---------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
 | **Host**               | Paseo extension plus local room server on the laptop.                  | Trusted authority                                            |
 | **Participant**        | One browser session with an invite.                                    | Trusted endpoint for content it can read                     |
-| **Relay**              | Public server serving the shell in phase one and forwarding records.   | Untrusted for content; trusted only for availability/routing |
-| **Route ID**           | Public random identifier selecting a registered host connection.       | Public metadata                                              |
+| **Relay**              | Public server forwarding records and optionally serving the client.    | Untrusted for content; trusted only for availability/routing |
+| **Route ID**           | Public identifier selecting a registered host connection.              | Public metadata                                              |
 | **Invite secret**      | 32-byte secret proving the participant holds the invitation.           | Secret capability                                            |
 | **Host transport key** | Per-room X25519 keypair; its public key is pinned in the URL fragment. | Host trust anchor                                            |
 
@@ -77,7 +78,7 @@ protection with a fresh random 24-byte nonce per record.
 | ----------------------------- | ----------------------------------------------------------------------------------------------- |
 | Pairwise key establishment    | Paseo encrypted channel, browser ephemeral Curve25519 key + per-room host Curve25519 key        |
 | Pairwise record protection    | XSalsa20-Poly1305 with a fresh random nonce per record                                          |
-| Route and invite randomness   | OS CSPRNG, 32 bytes each                                                                        |
+| Route and invite randomness   | Independent 32-byte values from the OS CSPRNG for route ownership and the invitation secret     |
 | Application replay protection | Authenticated session IDs, strictly increasing sequence numbers, IDs, and bounded replay caches |
 | Inner message encoding        | UTF-8 JSON with strict runtime validation and bounded records                                   |
 
@@ -101,11 +102,19 @@ decryption as authorisation.
 The host keeps the following state for a v2 room:
 
 ```text
-routeId       32 random bytes, base64url encoded
+routeId       public identifier derived from the route ownership secret on protected routes
 inviteSecret  32 random bytes
 hostTransport fresh Curve25519 keypair
 members       bounded participant records and agent ownership
 ```
+
+For a protected route, the host generates a separate 32-byte ownership
+secret. It hashes the UTF-8 bytes of `paseo-rooms:route-ownership:v1`,
+one zero byte and the raw secret in that order with SHA-256. The route ID
+is `o_` followed by the unpadded base64url digest. The host sends the
+base64url-encoded ownership secret to the relay during registration. The
+relay checks the digest. Local rooms and older relays without ownership
+support use 32 random bytes encoded as unpadded base64url for the route ID.
 
 After relay admission, the host atomically stores the route (including its
 ownership proof where applicable), invitation secret, keypair, selected relay,
@@ -152,16 +161,21 @@ refresh. The route ID is the only relay-visible room identifier.
 canonical `wss://` relay origin selected by the host when creating the room;
 clients connect to its fixed `/v2/rooms/<route-id>/ws` endpoint. Public relay
 origins must use TLS. `ws://` is permitted only for loopback development.
-Hosts authenticate their `/host` registration with a separate secret which is
-never included in the invitation. Links without `relay` retain the client's
+Only key-mode relays require a registration key on `/host`. Open relays
+require protected routes. The invitation contains neither the registration
+key nor the route ownership secret. Links without `relay` retain the client's
 configured relay fallback for backwards compatibility.
 
 ## 5. Relay boundary
 
-The public relay may expose only:
+The browser uses two room-specific paths on a v2 relay.
 
-- `GET /r/<route-id>` for the static room shell, including for protected room routes whose hosts are offline;
-- `WS /v2/rooms/<route-id>/ws` for canonical outer records.
+- `GET /r/<route-id>` serves the static room shell when the relay hosts the client. Protected routes can load the shell while the host is offline.
+- `WS /v2/rooms/<route-id>/ws` carries canonical outer records.
+
+Relay discovery, host registration and connector pairing use separate
+endpoints. Only the encrypted room channel carries v2 room messages and
+question responses.
 
 The outer record is strict canonical JSON, forwarded without interpretation:
 
@@ -279,9 +293,13 @@ On the owner’s encrypted connection, `remove_my_agent` with `{requestId,agentI
 
 The guest advertises `capabilities.returnContext` in `join_agent` and the host confirms `returnContext: true` in `agent_welcome`. On approval, the host sends encrypted `agent_context` records with `quotes` drawn from the bounded room history. Each quote carries `id`, `speaker`, `text` and `own`. The guest keeps recent excerpts from discussions involving that agent and its answered direct questions. This excludes people-only chat, private drafts, native history, tool events and attachments. Each excerpt is at most 2,000 characters. The guest keeps up to 10,000 characters of serialized quotes and skips repeat saves of an unchanged recap.
 
-The owner’s private `ownedAgents` entries can include `canSaveContext` and `contextSaved`. Only that membership can send `save_agent_context` with `{requestId,agentId}` for its approved agent. The host checks ownership and sends `agent_save_context` with a separate request ID to the connected agent. The connector uses the original locally selected destination and returns `agent_context_result` with `{requestId,ok}`. The browser receives a response with success or `context_empty`, `context_unavailable` or `context_failed`. Further contributions make a new save available. For **Save and leave**, the browser requests saves before sending `leave_room`.
+The owner’s private `ownedAgents` entries can include `canSaveContext`, `contextSaved` and, from 0.3.8, `contextQueued`. Only that membership can send `save_agent_context` with `{requestId,agentId}` for its approved agent. The host checks ownership and sends `agent_save_context` with a separate request ID to the connected agent. The connector uses the original locally selected destination and returns `agent_context_result` with `{requestId,ok}`. The browser receives success or a code such as `context_empty`, `context_unavailable` or `context_failed`. Further contributions make a new save available. For **Save and leave**, the browser requests saves before sending `leave_room`.
 
-An approved, connected agent that receives authenticated `room_revoked` also attempts to save its pending recap locally. This last save is best effort. There is no final delivery to disconnected agents. A restart, transport loss, agent removal or owner departure alone does not trigger it. The recap contains quoted background only. Delivery starts no model turn and grants no authority.
+In 0.3.8, when Codex refuses to resume a locked thread and the connector has saved a local backup, it returns `{requestId,ok:false,code:"context_writer_busy"}`. Only that error code can pass through to the requesting owner. Unknown connector errors map to `context_failed`. Older hosts can report the generic failure. Local paths, thread IDs and provider errors stay on the guest computer.
+
+The host marks only the requested version as queued. A successful retry can send `{requestId,ok:true}` on the same approved connection. A matching receipt updates the owner's `contextSaved` without polling. A newer request supersedes the old receipt. New quotes clear both flags for the current version. The browser builds **Copy recap** from its own available discussion excerpts.
+
+An approved, connected agent that receives authenticated `room_revoked` also attempts to save its pending recap locally. This last save is best effort. A locked Codex thread can still receive [local retries](how-to/bring-an-external-agent.md#if-codex-has-the-chat-open) after the channel closes. There is no final delivery to disconnected agents. A restart, transport loss, agent removal or owner departure alone does not trigger it. The recap contains quoted background only. Delivery starts no model turn and grants no authority.
 
 ### Pairing a local connector in the room tab
 
@@ -514,6 +532,9 @@ existing pairwise channels, sign canonical host events, rotate on each admitted
 join and explicit removal, and keep history and private actions pairwise.
 
 ## 9. Implementation gates
+
+These are the original design and verification requirements. They do not
+certify that a particular deployment has passed an independent review.
 
 1. Declare and pin `@getpaseo/relay` directly; verify its Node import and Vite
    browser bundle. Its published browser export currently names an unshipped

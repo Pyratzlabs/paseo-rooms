@@ -7,12 +7,17 @@ import { z } from "zod";
 import type { SessionPage } from "../panel/server.js";
 import { withCodex, type CodexClient } from "./codex-rpc.js";
 import { roomPrompt, type RoomContext } from "./room-prompt.js";
-import { returnedContext } from "./returned-context.js";
+import { codexDelivery, UnconfirmedInjection } from "./codex-delivery.js";
 import { hostImage, hostInstructions, type HostImage } from "./host-input.js";
 
 export interface LiveSession {
   title: string;
-  saveContext?(text: string): Promise<void>;
+  saveContext?(
+    text: string,
+    final?: boolean,
+    onDelivered?: () => void,
+  ): Promise<void>;
+  stopContextRetry?(): void;
   ask(
     question: string,
     signal: AbortSignal,
@@ -90,7 +95,9 @@ export function liveCodex(run = withCodex): LiveCodex {
       keys.clear();
       return {
         title: selected.title,
-        saveContext: (text) => saveCodexContext(run, selected, text),
+        ...codexDelivery((text, current) =>
+          saveCodexContext(run, selected, text, current),
+        ),
         ask: (question, signal, automatic, room) =>
           run(AbortSignal.any([signal, AbortSignal.timeout(180000)]), (c) =>
             draftReply(c, selected.id, question, automatic, room, selected.cwd),
@@ -170,8 +177,9 @@ async function saveCodexContext(
   run: typeof withCodex,
   selected: { id: string; cwd: string },
   text: string,
+  current: () => boolean,
 ) {
-  const content = [{ type: "output_text", text: returnedContext(text) }];
+  const content = [{ type: "output_text", text }];
   const signal = AbortSignal.timeout(13_000);
   const threadId = selected.id;
   for (let attempt = 0; ; ++attempt) {
@@ -197,14 +205,20 @@ async function saveCodexContext(
           }),
         }).parse(resumed);
         if ((await latest(c, threadId)) !== last) throw busy();
-        z.object({})
-          .strict()
-          .parse(
-            await c.request("thread/inject_items", {
-              threadId,
-              items: [{ type: "message", role: "assistant", content }],
-            }),
-          );
+        if (!current()) throw new Error("Save cancelled.");
+        try {
+          z.object({})
+            .strict()
+            .parse(
+              await c.request("thread/inject_items", {
+                threadId,
+                items: [{ type: "message", role: "assistant", content }],
+              }),
+            );
+        } catch {
+          // A dropped reply cannot tell us whether the item was persisted.
+          throw new UnconfirmedInjection();
+        }
       });
     } catch (error) {
       if (!(error instanceof ActiveThread) || attempt >= 4) throw error;
